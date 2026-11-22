@@ -10,7 +10,6 @@ import {
   Globe,
   MapPin,
   Radar,
-  Search,
   Send,
   SlidersHorizontal,
   Sparkles,
@@ -25,19 +24,24 @@ import {
   STATUS_LABELS,
   STATUS_META,
 } from "../utils";
+import type { JobsViewMode } from "./CommandBar";
+import { JobBentoCard } from "./JobBentoCard";
 import { JobCard } from "./JobCard";
-import { JobDetail } from "./JobDetail";
+import { JobInspector } from "./JobInspector";
+import { KanbanBoard } from "./KanbanBoard";
 import { AnimatedNumber } from "./ui/AnimatedNumber";
+import { SpatialTilt } from "./ui/SpatialTilt";
 import { ToggleSwitch } from "./ui/ToggleSwitch";
 
 interface JobsViewProps {
   jobs: Job[];
   stats: Stats | null;
   profile: Profile | null;
+  viewMode: JobsViewMode;
   selectedJob: Job | null;
   selectedJobId: number | null;
-  mobileDetailOpen: boolean;
-  onCloseMobileDetail: () => void;
+  inspectorOpen: boolean;
+  onCloseInspector: () => void;
   onSelectJob: (id: number) => void;
   activeStatus: string;
   onStatusFilterChange: (status: string) => void;
@@ -85,10 +89,11 @@ export function JobsView(props: JobsViewProps) {
     jobs,
     stats,
     profile,
+    viewMode,
     selectedJob,
     selectedJobId,
-    mobileDetailOpen,
-    onCloseMobileDetail,
+    inspectorOpen,
+    onCloseInspector,
     onSelectJob,
     activeStatus,
     onStatusFilterChange,
@@ -181,309 +186,201 @@ export function JobsView(props: JobsViewProps) {
     onSortChange("score");
   };
 
-  const profileInitials = (profile?.name || "KR")
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() || "")
-    .join("");
+  const firstName = (profile?.name || "Explorador").split(/\s+/)[0] || "Explorador";
+  const selectedIndex = jobs.findIndex((j) => j.id === selectedJobId);
+  const hasPrev = selectedIndex > 0;
+  const hasNext = selectedIndex !== -1 && selectedIndex < jobs.length - 1;
+
+  const handlePrevJob = () => {
+    if (hasPrev) onSelectJob(jobs[selectedIndex - 1].id);
+  };
+  const handleNextJob = () => {
+    if (hasNext) onSelectJob(jobs[selectedIndex + 1].id);
+  };
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* Atmospheric Hero & Career Bento Banner */}
-      <section className="glass-panel rounded-3xl p-6 sm:p-8 relative overflow-hidden">
-        <div className="hero-grid-pattern absolute inset-0 pointer-events-none opacity-80" />
-        <div
-          className="absolute -right-24 -top-24 w-72 h-72 rounded-full blur-3xl pointer-events-none opacity-55"
-          style={{
-            background: "radial-gradient(circle, var(--accent-emerald-soft), transparent 70%)",
-          }}
-        />
-
-        <div className="relative z-10 grid grid-cols-1 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-7 items-center">
-          {/* Esquerda: Identidade + Headline + Busca unificada estilo Glassdoor */}
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-wrap items-center gap-2.5">
+    <div className="flex flex-col gap-5">
+      {/* Open Editorial Spatial Header (no heavy outer box) */}
+      <section className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] gap-5 items-center pt-1">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="text-xs font-extrabold uppercase tracking-[0.12em]"
+                style={{ color: "var(--accent-emerald)" }}
+              >
+                Olá, {firstName}
+              </span>
+              <span style={{ color: "var(--border-strong)" }}>•</span>
               <button
                 type="button"
                 onClick={onGoToProfile}
-                className="inline-flex items-center gap-2.5 pr-3.5 pl-1.5 py-1 rounded-full text-xs font-semibold cursor-pointer transition-transform hover:scale-[1.02]"
-                style={{
-                  backgroundColor: "var(--bg-card)",
-                  border: "1px solid var(--border-hairline)",
-                  color: "var(--text-primary)",
-                }}
+                className="text-xs font-semibold hover:underline cursor-pointer truncate max-w-[260px]"
+                style={{ color: "var(--text-muted)" }}
               >
-                <span
-                  className="w-6 h-6 rounded-full flex items-center justify-center font-display font-bold text-[10px]"
-                  style={{
-                    background: "linear-gradient(135deg, var(--accent-emerald), var(--accent-cobalt))",
-                    color: "#ffffff",
-                  }}
-                >
-                  {profileInitials || "KR"}
-                </span>
-                <span className="truncate max-w-[200px]">
-                  {profile?.name || "Seu Perfil"}
-                </span>
-                <span style={{ color: "var(--border-strong)" }}>·</span>
-                <span style={{ color: "var(--accent-emerald)" }}>
-                  {profile?.target_role || "Desenvolvedor"}
-                </span>
+                {profile?.target_role || "Ajustar objetivo profissional"}
               </button>
             </div>
 
-            <div>
-              <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-[1.12]">
-                Oportunidades{" "}
-                <span
-                  className="bg-clip-text text-transparent"
-                  style={{
-                    backgroundImage:
-                      "linear-gradient(120deg, var(--accent-emerald) 0%, var(--accent-cobalt) 100%)",
-                  }}
-                >
-                  selecionadas
-                </span>
-              </h1>
-              <p className="text-sm sm:text-[15px] mt-1.5" style={{ color: "var(--text-secondary)" }}>
-                Curadoria inteligente alinhada às suas trilhas, níveis e locais de trabalho
-              </p>
-            </div>
+            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-[1.1]">
+              Radar de{" "}
+              <span
+                className="bg-clip-text text-transparent"
+                style={{
+                  backgroundImage:
+                    "linear-gradient(120deg, var(--accent-emerald) 0%, var(--accent-indigo) 50%, var(--accent-cobalt) 100%)",
+                }}
+              >
+                Oportunidades
+              </span>
+            </h1>
 
-            {/* Unified Search & Quick Filter Bar */}
-            <div className="flex flex-col gap-2.5 pt-1">
-              <div className="relative">
-                <Search
-                  className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
-                  style={{ color: "var(--text-muted)" }}
-                />
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(e) => onQueryChange(e.target.value)}
-                  placeholder="Busque por cargo, empresa, tecnologia ou cidade..."
-                  className="input-modern w-full rounded-2xl pl-11 pr-10 py-3 text-sm shadow-xs"
-                  style={{ backgroundColor: "var(--bg-card)" }}
-                />
-                {query && (
-                  <button
-                    type="button"
-                    onClick={() => onQueryChange("")}
-                    aria-label="Limpar termo de busca"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--bg-subtle)",
-                      color: "var(--text-muted)",
-                    }}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {/* Quick Filter Pills */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onModalityChange(modality === "remoto" ? "" : "remoto")}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-all"
-                  style={{
-                    backgroundColor:
-                      modality === "remoto" ? "var(--accent-emerald)" : "var(--bg-card)",
-                    color:
-                      modality === "remoto"
-                        ? "var(--accent-emerald-ink)"
-                        : "var(--text-secondary)",
-                    border:
-                      modality === "remoto"
-                        ? "1px solid var(--accent-emerald)"
-                        : "1px solid var(--border-hairline)",
-                  }}
-                >
-                  <Globe className="w-3 h-3" />
-                  <span>Remoto</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    onModalityChange(modality === "hibrido" ? "" : "hibrido")
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-all"
-                  style={{
-                    backgroundColor:
-                      modality === "hibrido" ? "var(--accent-cobalt)" : "var(--bg-card)",
-                    color:
-                      modality === "hibrido" ? "#ffffff" : "var(--text-secondary)",
-                    border:
-                      modality === "hibrido"
-                        ? "1px solid var(--accent-cobalt)"
-                        : "1px solid var(--border-hairline)",
-                  }}
-                >
-                  <MapPin className="w-3 h-3" />
-                  <span>Híbrido</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onMinScoreChange(minScore === 70 ? 0 : 70)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-all"
-                  style={{
-                    backgroundColor:
-                      minScore === 70 ? "var(--status-success-bg)" : "var(--bg-card)",
-                    color:
-                      minScore === 70 ? "var(--status-success)" : "var(--text-secondary)",
-                    border:
-                      minScore === 70
-                        ? "1px solid var(--accent-emerald)"
-                        : "1px solid var(--border-hairline)",
-                  }}
-                >
-                  <Sparkles className="w-3 h-3" />
-                  <span>Match ≥ 70%</span>
-                </button>
-
-                {hasAnyFilter && (
-                  <button
-                    type="button"
-                    onClick={clearAllFilters}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer transition-opacity hover:opacity-80"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    <X className="w-3 h-3" />
-                    <span>Limpar</span>
-                  </button>
-                )}
-              </div>
-            </div>
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              {trackOptions.length > 0
+                ? `Monitorando ${trackOptions.map((t) => t.name).join(" · ")}`
+                : "Curadoria inteligente alinhada às suas trilhas, níveis e locais"}
+            </p>
           </div>
 
-          {/* Direita: 4 Interactive Bento KPI Cards */}
-          <div className="grid grid-cols-2 gap-3">
+          {/* Floating Running Mascot Medallion */}
+          <div
+            className="hidden sm:flex items-center justify-center w-20 h-20 rounded-3xl p-2 shrink-0 glass-panel"
+            style={{
+              background:
+                "linear-gradient(145deg, rgba(249, 231, 168, 0.45) 0%, var(--bg-card) 100%)",
+            }}
+          >
+            <img
+              src={`${import.meta.env.BASE_URL}brand/mascot-running.png`}
+              alt="Mascote Karreira correndo"
+              className="float-weightless w-full h-full object-contain"
+            />
+          </div>
+        </div>
+
+        {/* 4 Floating 3D Metric Capsules */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4 gap-3">
+          <SpatialTilt maxTilt={5} liftPx={4}>
             <motion.button
               type="button"
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.98 }}
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.34, delay: 0.0, ease: [0.22, 1, 0.36, 1] }}
               onClick={() => onStatusFilterChange("")}
-              className="rounded-2xl p-4 text-left cursor-pointer transition-colors"
+              className="glass-panel w-full h-full rounded-2xl p-3.5 text-left cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-card)",
-                border:
-                  activeStatus === ""
-                    ? "1px solid var(--border-strong)"
-                    : "1px solid var(--border-hairline)",
-                boxShadow: "var(--shadow-card)",
+                borderColor:
+                  activeStatus === "" ? "var(--border-strong)" : "var(--border-hairline)",
               }}
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
-                  Total de vagas
+                <span className="text-[11px] font-bold" style={{ color: "var(--text-muted)" }}>
+                  Total
                 </span>
-                <Briefcase className="w-4 h-4" style={{ color: "var(--text-muted)" }} />
+                <Briefcase className="w-3.5 h-3.5" style={{ color: "var(--text-muted)" }} />
               </div>
-              <div className="font-mono-num text-2xl font-extrabold mt-2">
+              <div className="font-mono-num text-2xl font-extrabold mt-1.5">
                 <AnimatedNumber value={totalCount} />
               </div>
-              <div className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>
-                {byStatus.nova ?? 0} novas aguardando
+              <div className="text-[11px] mt-0.5 truncate" style={{ color: "var(--text-muted)" }}>
+                {byStatus.nova ?? 0} novas
               </div>
             </motion.button>
+          </SpatialTilt>
 
+          <SpatialTilt maxTilt={5} liftPx={4}>
             <motion.button
               type="button"
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.98 }}
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.34, delay: 0.07, ease: [0.22, 1, 0.36, 1] }}
               onClick={() => onMinScoreChange(minScore === 70 ? 0 : 70)}
-              className="rounded-2xl p-4 text-left cursor-pointer transition-colors"
+              className="glass-panel w-full h-full rounded-2xl p-3.5 text-left cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-card)",
-                border:
-                  minScore === 70
-                    ? "1px solid var(--accent-emerald)"
-                    : "1px solid var(--border-hairline)",
-                boxShadow: "var(--shadow-card)",
+                borderColor:
+                  minScore === 70 ? "var(--accent-emerald)" : "var(--border-hairline)",
               }}
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+                <span className="text-[11px] font-bold" style={{ color: "var(--text-muted)" }}>
                   Alta aderência
                 </span>
-                <CheckCircle2 className="w-4 h-4" style={{ color: "var(--status-success)" }} />
+                <CheckCircle2
+                  className="w-3.5 h-3.5"
+                  style={{ color: "var(--status-success)" }}
+                />
               </div>
               <div
-                className="font-mono-num text-2xl font-extrabold mt-2"
+                className="font-mono-num text-2xl font-extrabold mt-1.5"
                 style={{ color: "var(--status-success)" }}
               >
                 <AnimatedNumber value={highMatchCount} />
               </div>
-              <div className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>
-                Match ≥ 75% do perfil
+              <div className="text-[11px] mt-0.5 truncate" style={{ color: "var(--text-muted)" }}>
+                Match ≥ 75%
               </div>
             </motion.button>
+          </SpatialTilt>
 
+          <SpatialTilt maxTilt={5} liftPx={4}>
             <motion.button
               type="button"
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.98 }}
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.34, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
               onClick={() =>
                 onStatusFilterChange(activeStatus === "aplicada" ? "" : "aplicada")
               }
-              className="rounded-2xl p-4 text-left cursor-pointer transition-colors"
+              className="glass-panel w-full h-full rounded-2xl p-3.5 text-left cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-card)",
-                border:
-                  activeStatus === "aplicada"
-                    ? "1px solid var(--accent-cobalt)"
-                    : "1px solid var(--border-hairline)",
-                boxShadow: "var(--shadow-card)",
+                borderColor:
+                  activeStatus === "aplicada" ? "var(--accent-cobalt)" : "var(--border-hairline)",
               }}
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+                <span className="text-[11px] font-bold" style={{ color: "var(--text-muted)" }}>
                   Em processo
                 </span>
-                <Send className="w-4 h-4" style={{ color: "var(--accent-link)" }} />
+                <Send className="w-3.5 h-3.5" style={{ color: "var(--accent-link)" }} />
               </div>
               <div
-                className="font-mono-num text-2xl font-extrabold mt-2"
+                className="font-mono-num text-2xl font-extrabold mt-1.5"
                 style={{ color: "var(--accent-link)" }}
               >
                 <AnimatedNumber value={activeProcessCount} />
               </div>
-              <div className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>
-                {byStatus.entrevista ?? 0} em entrevista
+              <div className="text-[11px] mt-0.5 truncate" style={{ color: "var(--text-muted)" }}>
+                {byStatus.entrevista ?? 0} entrevistas
               </div>
             </motion.button>
+          </SpatialTilt>
 
-            <div
-              className="rounded-2xl p-4 text-left"
-              style={{
-                backgroundColor: "var(--bg-card)",
-                border: "1px solid var(--border-hairline)",
-                boxShadow: "var(--shadow-card)",
-              }}
+          <SpatialTilt maxTilt={5} liftPx={4}>
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.34, delay: 0.21, ease: [0.22, 1, 0.36, 1] }}
+              className="glass-panel w-full h-full rounded-2xl p-3.5 text-left"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
-                  Avaliadas com IA
+                <span className="text-[11px] font-bold" style={{ color: "var(--text-muted)" }}>
+                  Com Gemini IA
                 </span>
-                <Sparkles className="w-4 h-4" style={{ color: "var(--accent-indigo)" }} />
+                <Sparkles className="w-3.5 h-3.5" style={{ color: "var(--accent-indigo)" }} />
               </div>
-              <div className="flex items-baseline gap-1.5 mt-2">
+              <div className="flex items-baseline gap-1 mt-1.5">
                 <span
                   className="font-mono-num text-2xl font-extrabold"
                   style={{ color: "var(--accent-indigo)" }}
                 >
                   <AnimatedNumber value={geminiAnalyzedCount} />
                 </span>
-                <span className="font-mono-num text-xs" style={{ color: "var(--text-muted)" }}>
-                  / {totalCount}
+                <span className="font-mono-num text-[11px]" style={{ color: "var(--text-muted)" }}>
+                  /{totalCount}
                 </span>
               </div>
               <div
-                className="h-1.5 w-full rounded-full overflow-hidden mt-2"
+                className="h-1.5 w-full rounded-full overflow-hidden mt-1.5"
                 style={{ backgroundColor: "var(--bg-subtle)" }}
               >
                 <motion.div
@@ -497,12 +394,12 @@ export function JobsView(props: JobsViewProps) {
                   }}
                 />
               </div>
-            </div>
-          </div>
+            </motion.div>
+          </SpatialTilt>
         </div>
       </section>
 
-      {/* Live Search Radar Scanner Banner */}
+      {/* Live Search Radar Banner */}
       <AnimatePresence>
         {searchRunning && (
           <motion.div
@@ -513,9 +410,7 @@ export function JobsView(props: JobsViewProps) {
           >
             <div
               className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              style={{
-                border: "1px solid var(--accent-emerald)",
-              }}
+              style={{ border: "1px solid var(--accent-emerald)" }}
             >
               <div className="flex items-center gap-3.5">
                 <div className="relative w-10 h-10 flex items-center justify-center shrink-0">
@@ -562,7 +457,7 @@ export function JobsView(props: JobsViewProps) {
                   className="h-full w-1/2 rounded-full"
                   style={{
                     background:
-                      "linear-gradient(90deg, var(--accent-emerald), var(--accent-cobalt))",
+                      "linear-gradient(90deg, var(--accent-emerald), var(--accent-indigo))",
                   }}
                   animate={{ x: ["-100%", "220%"] }}
                   transition={{ repeat: Infinity, duration: 1.15, ease: "easeInOut" }}
@@ -573,69 +468,133 @@ export function JobsView(props: JobsViewProps) {
         )}
       </AnimatePresence>
 
-      {/* Pipeline Status Bar + Popovers + Active Filter Chips */}
-      <section className="flex flex-col gap-3">
+      {/* Floating Frosted Filter Toolbar */}
+      <section className="glass-panel rounded-2xl p-3 flex flex-col gap-3 relative z-20">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Status Pills */}
+          {/* Left: Status Pills (hidden in kanban since columns already group by status) or Quick Filters */}
           <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              { key: "", label: "Todas", count: totalCount, dotColor: "var(--text-primary)" },
-              ...ALL_STATUSES.map((s) => ({
-                key: s,
-                label: STATUS_LABELS[s],
-                count: byStatus[s] ?? 0,
-                dotColor: STATUS_META[s].dotColor,
-              })),
-            ].map((item) => {
-              const active = activeStatus === item.key;
-              return (
-                <button
-                  key={item.key || "all"}
-                  type="button"
-                  onClick={() => onStatusFilterChange(item.key)}
-                  className="relative px-3.5 py-1.5 rounded-full text-xs sm:text-[13px] font-semibold cursor-pointer transition-colors"
-                  style={{
-                    color: active ? "#ffffff" : "var(--text-secondary)",
-                    backgroundColor: active ? "transparent" : "var(--bg-glass)",
-                    border: active
-                      ? "1px solid transparent"
-                      : "1px solid var(--border-hairline)",
-                  }}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="status-bg"
-                      transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                      className="absolute inset-0 rounded-full shadow-sm"
+            {viewMode !== "kanban" && (
+              <>
+                {[
+                  { key: "", label: "Todas", count: totalCount, dotColor: "var(--text-primary)" },
+                  ...ALL_STATUSES.map((s) => ({
+                    key: s,
+                    label: STATUS_LABELS[s],
+                    count: byStatus[s] ?? 0,
+                    dotColor: STATUS_META[s].dotColor,
+                  })),
+                ].map((item) => {
+                  const active = activeStatus === item.key;
+                  return (
+                    <button
+                      key={item.key || "all"}
+                      type="button"
+                      onClick={() => onStatusFilterChange(item.key)}
+                      className="relative px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors"
                       style={{
-                        background:
-                          "linear-gradient(135deg, var(--accent-emerald) 0%, var(--accent-cobalt) 100%)",
+                        color: active ? "#ffffff" : "var(--text-secondary)",
+                        backgroundColor: active ? "transparent" : "var(--bg-card)",
+                        border: active
+                          ? "1px solid transparent"
+                          : "1px solid var(--border-hairline)",
                       }}
-                    />
-                  )}
-                  <span className="relative z-10 flex items-center gap-1.5">
-                    {!active && (
-                      <span
-                        className="w-1.5 h-1.5 rounded-full"
-                        style={{ backgroundColor: item.dotColor }}
-                      />
-                    )}
-                    <span>{item.label}</span>
-                    <span className="font-mono-num text-[11px] opacity-80">{item.count}</span>
-                  </span>
-                </button>
-              );
-            })}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="status-bg"
+                          transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                          className="absolute inset-0 rounded-full shadow-xs"
+                          style={{
+                            background:
+                              "linear-gradient(135deg, var(--accent-emerald) 0%, var(--accent-cobalt) 100%)",
+                          }}
+                        />
+                      )}
+                      <span className="relative z-10 flex items-center gap-1.5">
+                        {!active && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full"
+                            style={{ backgroundColor: item.dotColor }}
+                          />
+                        )}
+                        <span>{item.label}</span>
+                        <span className="font-mono-num text-[11px] opacity-80">{item.count}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+                <span
+                  className="hidden sm:inline-block h-5 w-px mx-1"
+                  style={{ backgroundColor: "var(--border-hairline)" }}
+                />
+              </>
+            )}
+
+            {/* Quick inline filters */}
+            <button
+              type="button"
+              onClick={() => onModalityChange(modality === "remoto" ? "" : "remoto")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all"
+              style={{
+                backgroundColor:
+                  modality === "remoto" ? "var(--accent-emerald)" : "var(--bg-card)",
+                color:
+                  modality === "remoto" ? "var(--accent-emerald-ink)" : "var(--text-secondary)",
+                border:
+                  modality === "remoto"
+                    ? "1px solid var(--accent-emerald)"
+                    : "1px solid var(--border-hairline)",
+              }}
+            >
+              <Globe className="w-3 h-3" />
+              <span>Remoto</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onModalityChange(modality === "hibrido" ? "" : "hibrido")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all"
+              style={{
+                backgroundColor:
+                  modality === "hibrido" ? "var(--accent-cobalt)" : "var(--bg-card)",
+                color: modality === "hibrido" ? "#ffffff" : "var(--text-secondary)",
+                border:
+                  modality === "hibrido"
+                    ? "1px solid var(--accent-cobalt)"
+                    : "1px solid var(--border-hairline)",
+              }}
+            >
+              <MapPin className="w-3 h-3" />
+              <span>Híbrido</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onMinScoreChange(minScore === 70 ? 0 : 70)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all"
+              style={{
+                backgroundColor:
+                  minScore === 70 ? "var(--status-success-bg)" : "var(--bg-card)",
+                color: minScore === 70 ? "var(--status-success)" : "var(--text-secondary)",
+                border:
+                  minScore === 70
+                    ? "1px solid var(--accent-emerald)"
+                    : "1px solid var(--border-hairline)",
+              }}
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Match ≥ 70%</span>
+            </button>
           </div>
 
-          {/* Popovers: Filtros, Fontes & IA, Exportar */}
+          {/* Right: Popovers */}
           <div ref={popoverWrapRef} className="relative flex flex-wrap items-center gap-2">
             {/* Popover Filtros */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setOpenPopover(openPopover === "filters" ? null : "filters")}
-                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs sm:text-[13px] font-semibold cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-card)",
                   border:
@@ -660,7 +619,10 @@ export function JobsView(props: JobsViewProps) {
                     className="glass-panel-strong absolute right-0 mt-2 w-80 rounded-2xl p-4 z-40 flex flex-col gap-3.5"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                      <span
+                        className="text-xs font-bold uppercase tracking-wider"
+                        style={{ color: "var(--text-muted)" }}
+                      >
                         Refinar busca
                       </span>
                       {activeFiltersCount > 0 && (
@@ -779,7 +741,7 @@ export function JobsView(props: JobsViewProps) {
               <button
                 type="button"
                 onClick={() => setOpenPopover(openPopover === "sources" ? null : "sources")}
-                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs sm:text-[13px] font-semibold cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-card)",
                   border: "1px solid var(--border-hairline)",
@@ -845,7 +807,7 @@ export function JobsView(props: JobsViewProps) {
               <button
                 type="button"
                 onClick={() => setOpenPopover(openPopover === "export" ? null : "export")}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs sm:text-[13px] font-semibold cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-card)",
                   border: "1px solid var(--border-hairline)",
@@ -871,7 +833,10 @@ export function JobsView(props: JobsViewProps) {
                       className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors hover:opacity-85"
                       style={{ color: "var(--text-primary)" }}
                     >
-                      <FileText className="w-4 h-4 shrink-0" style={{ color: "var(--accent-cobalt)" }} />
+                      <FileText
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: "var(--accent-cobalt)" }}
+                      />
                       <div className="flex flex-col leading-tight">
                         <span>Relatório Markdown</span>
                         <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
@@ -910,7 +875,8 @@ export function JobsView(props: JobsViewProps) {
               initial={{ opacity: 0, y: -4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
-              className="flex flex-wrap items-center gap-2 text-xs"
+              className="flex flex-wrap items-center gap-2 text-xs pt-2"
+              style={{ borderTop: "1px solid var(--border-hairline)" }}
             >
               <span style={{ color: "var(--text-muted)" }}>Filtros ativos:</span>
               {query.trim() && (
@@ -999,12 +965,20 @@ export function JobsView(props: JobsViewProps) {
                   <X className="w-3 h-3" />
                 </button>
               )}
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="ml-auto text-xs font-semibold cursor-pointer hover:underline"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Limpar tudo
+              </button>
             </motion.div>
           )}
         </AnimatePresence>
       </section>
 
-      {/* Empty State ou Master-Detail */}
+      {/* Main View Stage */}
       {jobs.length === 0 ? (
         <motion.div
           initial={{ opacity: 0, scale: 0.98 }}
@@ -1013,13 +987,18 @@ export function JobsView(props: JobsViewProps) {
         >
           <div className="hero-grid-pattern absolute inset-0 pointer-events-none opacity-70" />
           <div
-            className="relative w-14 h-14 mx-auto rounded-2xl flex items-center justify-center mb-4"
+            className="relative w-24 h-24 mx-auto rounded-3xl flex items-center justify-center mb-4 p-2"
             style={{
-              backgroundColor: "var(--accent-emerald-soft)",
-              color: "var(--accent-emerald)",
+              background:
+                "linear-gradient(145deg, rgba(249, 231, 168, 0.48) 0%, var(--accent-emerald-soft) 100%)",
+              border: "1px solid var(--border-hairline)",
             }}
           >
-            <Search className="w-6 h-6" />
+            <img
+              src={`${import.meta.env.BASE_URL}brand/mascot-front.png`}
+              alt="Mascote Karreira acenando"
+              className="float-weightless w-full h-full object-contain"
+            />
           </div>
           <h3 className="relative text-xl font-bold">Nenhuma vaga encontrada</h3>
           <p
@@ -1053,9 +1032,71 @@ export function JobsView(props: JobsViewProps) {
             </button>
           </div>
         </motion.div>
+      ) : viewMode === "grid" ? (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-5">
+            {jobs.map((job, idx) => (
+              <JobBentoCard
+                key={job.id}
+                job={job}
+                index={idx}
+                selected={inspectorOpen && job.id === selectedJobId}
+                onSelect={onSelectJob}
+                onToggleSave={(id, nextStatus) => onChangeJobStatus(id, nextStatus)}
+                trackName={job.track ? trackNames[job.track] : undefined}
+              />
+            ))}
+          </div>
+
+          <JobInspector
+            job={selectedJob}
+            mode="drawer"
+            open={inspectorOpen}
+            onClose={onCloseInspector}
+            hasPrev={hasPrev}
+            hasNext={hasNext}
+            onPrev={handlePrevJob}
+            onNext={handleNextJob}
+            onChangeStatus={onChangeJobStatus}
+            onSaveNotes={onSaveNotes}
+            onAnalyzeAi={onAnalyzeAi}
+            onDelete={onDeleteJob}
+            analyzing={selectedJob !== null && analyzingJobId === selectedJob.id}
+            feedback={detailFeedback}
+            trackName={selectedJob?.track ? trackNames[selectedJob.track] : undefined}
+          />
+        </>
+      ) : viewMode === "kanban" ? (
+        <>
+          <KanbanBoard
+            jobs={jobs}
+            selectedJobId={inspectorOpen ? selectedJobId : null}
+            onSelectJob={onSelectJob}
+            onChangeJobStatus={onChangeJobStatus}
+            trackNames={trackNames}
+          />
+
+          <JobInspector
+            job={selectedJob}
+            mode="drawer"
+            open={inspectorOpen}
+            onClose={onCloseInspector}
+            hasPrev={hasPrev}
+            hasNext={hasNext}
+            onPrev={handlePrevJob}
+            onNext={handleNextJob}
+            onChangeStatus={onChangeJobStatus}
+            onSaveNotes={onSaveNotes}
+            onAnalyzeAi={onAnalyzeAi}
+            onDelete={onDeleteJob}
+            analyzing={selectedJob !== null && analyzingJobId === selectedJob.id}
+            feedback={detailFeedback}
+            trackName={selectedJob?.track ? trackNames[selectedJob.track] : undefined}
+          />
+        </>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-[430px_minmax(0,1fr)] gap-6 items-start">
-          {/* Feed à Esquerda */}
+        /* Split Mode ("Foco") */
+        <div className="grid grid-cols-1 lg:grid-cols-[400px_minmax(0,1fr)] gap-5 items-start">
           <div className="flex flex-col gap-3">
             <div
               className="flex items-center justify-between px-1 text-xs font-semibold"
@@ -1105,11 +1146,15 @@ export function JobsView(props: JobsViewProps) {
             </div>
           </div>
 
-          {/* Leitura à Direita */}
-          <JobDetail
+          <JobInspector
             job={selectedJob}
-            mobileOpen={mobileDetailOpen}
-            onCloseMobile={onCloseMobileDetail}
+            mode="docked"
+            open={inspectorOpen}
+            onClose={onCloseInspector}
+            hasPrev={hasPrev}
+            hasNext={hasNext}
+            onPrev={handlePrevJob}
+            onNext={handleNextJob}
             onChangeStatus={onChangeJobStatus}
             onSaveNotes={onSaveNotes}
             onAnalyzeAi={onAnalyzeAi}

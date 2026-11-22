@@ -12,6 +12,7 @@ import {
   STATUS_META,
 } from "../utils";
 import { ScoreRing } from "./ui/ScoreRing";
+import { SpatialTilt } from "./ui/SpatialTilt";
 
 interface JobCardProps {
   job: Job;
@@ -54,47 +55,47 @@ export function JobCard({ job, index, selected, onSelect, onToggleSave, trackNam
   const statusMeta = STATUS_META[job.status];
 
   return (
-    <motion.article
-      ref={cardRef}
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{
-        duration: 0.28,
-        delay: Math.min(index, 10) * 0.03,
-        ease: [0.22, 1, 0.36, 1],
-      }}
-      whileHover={{ y: -2 }}
-      onMouseMove={handleMouseMove}
-      onClick={() => onSelect(job.id)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onSelect(job.id);
-        }
-      }}
-      tabIndex={0}
-      role="button"
-      aria-pressed={selected}
-      className="spotlight-card rounded-2xl p-4 sm:p-5 cursor-pointer outline-none"
-      style={{
-        backgroundColor: selected ? "var(--bg-card)" : "var(--bg-glass)",
-        border: selected
-          ? "1px solid var(--accent-emerald)"
-          : "1px solid var(--border-hairline)",
-        boxShadow: selected ? "var(--shadow-elevated)" : "var(--shadow-card)",
-      }}
-    >
-      {selected && (
-        <motion.span
-          layoutId="active-job-bar"
-          transition={{ type: "spring", stiffness: 420, damping: 32 }}
-          className="absolute left-0 top-3.5 bottom-3.5 w-1 rounded-r-full z-20"
-          style={{
-            background: "linear-gradient(180deg, var(--accent-emerald), var(--accent-cobalt))",
-            boxShadow: "0 0 12px rgba(0, 184, 92, 0.5)",
-          }}
-        />
-      )}
+    <SpatialTilt maxTilt={2.5} liftPx={2}>
+      <motion.article
+        ref={cardRef}
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: 0.28,
+          delay: Math.min(index, 10) * 0.03,
+          ease: [0.22, 1, 0.36, 1],
+        }}
+        onMouseMove={handleMouseMove}
+        onClick={() => onSelect(job.id)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onSelect(job.id);
+          }
+        }}
+        tabIndex={0}
+        role="button"
+        aria-pressed={selected}
+        className="spotlight-card rounded-2xl p-4 sm:p-5 cursor-pointer outline-none"
+        style={{
+          backgroundColor: selected ? "var(--bg-card)" : "var(--bg-glass)",
+          border: selected
+            ? "1px solid var(--accent-emerald)"
+            : "1px solid var(--border-hairline)",
+          boxShadow: selected ? "var(--shadow-elevated)" : "var(--shadow-card)",
+        }}
+      >
+        {selected && (
+          <motion.span
+            layoutId="active-job-bar"
+            transition={{ type: "spring", stiffness: 420, damping: 32 }}
+            className="absolute left-0 top-3.5 bottom-3.5 w-1 rounded-r-full z-20"
+            style={{
+              background: "linear-gradient(180deg, var(--accent-emerald), var(--accent-cobalt))",
+              boxShadow: "0 0 10px rgba(104, 115, 84, 0.45)",
+            }}
+          />
+        )}
 
       <div className="flex items-start gap-3.5">
         <div
@@ -143,7 +144,7 @@ export function JobCard({ job, index, selected, onSelect, onToggleSave, trackNam
                 title={isSaved ? "Remover dos salvos" : "Salvar vaga"}
                 className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors"
                 style={{
-                  backgroundColor: isSaved ? "rgba(99, 102, 241, 0.14)" : "var(--bg-subtle)",
+                  backgroundColor: isSaved ? "var(--accent-indigo-soft)" : "var(--bg-subtle)",
                   color: isSaved ? "var(--accent-indigo)" : "var(--text-muted)",
                 }}
               >
@@ -260,6 +261,7 @@ export function JobCard({ job, index, selected, onSelect, onToggleSave, trackNam
           </div>
         </div>
       </div>
-    </motion.article>
+      </motion.article>
+    </SpatialTilt>
   );
 }

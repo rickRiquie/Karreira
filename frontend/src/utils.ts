@@ -87,7 +87,7 @@ export const STATUS_META: Record<
   salva: {
     label: "Salva",
     dotColor: "var(--accent-indigo)",
-    softBg: "rgba(99, 102, 241, 0.14)",
+    softBg: "var(--accent-indigo-soft)",
     textColor: "var(--accent-indigo)",
   },
   aplicada: {
@@ -119,14 +119,14 @@ export const ALL_STATUSES: JobStatus[] = [
 ];
 
 const AVATAR_SWATCHES = [
-  { from: "#00b85c", to: "#0d9488", fg: "#ffffff", softBg: "rgba(0, 184, 92, 0.14)", accent: "#00b85c" },
-  { from: "#0a66c2", to: "#2563eb", fg: "#ffffff", softBg: "rgba(10, 102, 194, 0.14)", accent: "#0a66c2" },
-  { from: "#6366f1", to: "#4f46e5", fg: "#ffffff", softBg: "rgba(99, 102, 241, 0.14)", accent: "#6366f1" },
-  { from: "#0891b2", to: "#0284c7", fg: "#ffffff", softBg: "rgba(8, 145, 178, 0.14)", accent: "#0891b2" },
-  { from: "#d97706", to: "#ea580c", fg: "#ffffff", softBg: "rgba(217, 119, 6, 0.14)", accent: "#d97706" },
-  { from: "#e11d48", to: "#be185d", fg: "#ffffff", softBg: "rgba(225, 29, 72, 0.14)", accent: "#e11d48" },
-  { from: "#7c3aed", to: "#9333ea", fg: "#ffffff", softBg: "rgba(124, 58, 237, 0.14)", accent: "#7c3aed" },
-  { from: "#059669", to: "#10b981", fg: "#ffffff", softBg: "rgba(5, 150, 105, 0.14)", accent: "#059669" },
+  { from: "#687354", to: "#545e43", fg: "#ffffff", softBg: "rgba(104, 115, 84, 0.14)", accent: "#687354" },
+  { from: "#3b4a55", to: "#2b363f", fg: "#ffffff", softBg: "rgba(59, 74, 85, 0.14)", accent: "#3b4a55" },
+  { from: "#a47a52", to: "#85603e", fg: "#ffffff", softBg: "rgba(164, 122, 82, 0.15)", accent: "#a47a52" },
+  { from: "#c29b59", to: "#9e7b3e", fg: "#ffffff", softBg: "rgba(194, 155, 89, 0.16)", accent: "#c29b59" },
+  { from: "#7f916c", to: "#5e704c", fg: "#ffffff", softBg: "rgba(127, 145, 108, 0.15)", accent: "#7f916c" },
+  { from: "#4a6b73", to: "#365158", fg: "#ffffff", softBg: "rgba(74, 107, 115, 0.14)", accent: "#4a6b73" },
+  { from: "#b35c47", to: "#8f4534", fg: "#ffffff", softBg: "rgba(179, 92, 71, 0.14)", accent: "#b35c47" },
+  { from: "#7c634d", to: "#5e4937", fg: "#ffffff", softBg: "rgba(124, 99, 77, 0.15)", accent: "#7c634d" },
 ];
 
 export function safeHttpUrl(raw?: string): string {

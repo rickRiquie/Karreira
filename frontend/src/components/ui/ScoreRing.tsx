@@ -29,7 +29,7 @@ export function ScoreRing({ score, size = "sm", showGlow = false }: ScoreRingPro
 
   const glowFilter =
     showGlow && clamped >= 75
-      ? "drop-shadow(0 0 8px rgba(0, 184, 92, 0.38))"
+      ? "drop-shadow(0 0 8px rgba(104, 115, 84, 0.36))"
       : undefined;
 
   return (

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AnimatePresence, MotionConfig, motion } from "framer-motion";
+import { AnimatePresence, MotionConfig, motion, useScroll, useTransform } from "framer-motion";
 import { api } from "./api";
+import { CommandBar, type JobsViewMode } from "./components/CommandBar";
 import { JobsView } from "./components/JobsView";
 import { ManualJobModal } from "./components/ManualJobModal";
-import { Navbar } from "./components/Navbar";
 import { ProfileView } from "./components/ProfileView";
 import { RunsView } from "./components/RunsView";
 import { SettingsView } from "./components/SettingsView";
+import { SidebarRail } from "./components/SidebarRail";
 import { ToastStack } from "./components/ToastStack";
 import type {
   HealthResponse,
@@ -40,7 +41,8 @@ export function App() {
 
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
-  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<JobsViewMode>("grid");
+  const [inspectorOpen, setInspectorOpen] = useState(false);
 
   const [activeStatus, setActiveStatus] = useState("");
   const [query, setQuery] = useState("");
@@ -72,6 +74,8 @@ export function App() {
 
   const pollTimerRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const { scrollY } = useScroll();
+  const isoGridY = useTransform(scrollY, [0, 1200], [0, -72]);
 
   const pushToast = useCallback((text: string, type: ToastMessage["type"] = "info") => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -180,9 +184,7 @@ export function App() {
       setDetailFeedback(null);
       const localMatch = jobs.find((j) => j.id === jobId) || null;
       if (localMatch) setSelectedJob(localMatch);
-      if (!window.matchMedia("(min-width: 1024px)").matches) {
-        setMobileDetailOpen(true);
-      }
+      setInspectorOpen(true);
       try {
         const res = await api.getJob(jobId);
         setSelectedJob(res.job);
@@ -193,7 +195,7 @@ export function App() {
     [jobs, pushToast]
   );
 
-  // Navegação por teclado (↑ / ↓, Escape e Cmd/Ctrl+K / / para busca)
+  // Navegação por teclado (↑ / ↓ / ← / →, Escape e Cmd/Ctrl+K / / para busca)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -216,19 +218,25 @@ export function App() {
 
       if (e.key === "Escape") {
         setManualModalOpen(false);
-        setMobileDetailOpen(false);
+        setInspectorOpen(false);
         return;
       }
 
       if (inInput || activeTab !== "jobs" || jobs.length === 0) return;
 
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (
+        e.key === "ArrowDown" ||
+        e.key === "ArrowUp" ||
+        e.key === "ArrowRight" ||
+        e.key === "ArrowLeft"
+      ) {
         e.preventDefault();
+        const forward = e.key === "ArrowDown" || e.key === "ArrowRight";
         const curIdx = jobs.findIndex((j) => j.id === selectedJobId);
         const nextIdx =
           curIdx === -1
             ? 0
-            : e.key === "ArrowDown"
+            : forward
               ? Math.min(jobs.length - 1, curIdx + 1)
               : Math.max(0, curIdx - 1);
         handleSelectJob(jobs[nextIdx].id);
@@ -346,7 +354,7 @@ export function App() {
     try {
       const res = await api.deleteJob(jobId);
       setStats(res.stats);
-      setMobileDetailOpen(false);
+      setInspectorOpen(false);
       setSelectedJobId(null);
       await loadJobs();
       pushToast("Vaga removida.", "success");
@@ -386,9 +394,7 @@ export function App() {
       await loadJobs();
       setSelectedJobId(res.job.id);
       setSelectedJob(res.job);
-      if (!window.matchMedia("(min-width: 1024px)").matches) {
-        setMobileDetailOpen(true);
-      }
+      setInspectorOpen(true);
       if (res.ai_error) {
         pushToast(`Vaga salva (heurística). Aviso Gemini: ${res.ai_error}`, "error");
       } else {
@@ -440,127 +446,154 @@ export function App() {
     );
   };
 
+  const highMatchRatio =
+    stats && stats.total > 0 ? Math.round((stats.high_match / stats.total) * 100) : 0;
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="relative min-h-screen flex flex-col">
+      <div className="relative min-h-screen">
         <div className="ambient-bg" aria-hidden="true" />
-
-        <Navbar
-          activeTab={activeTab}
-          onSelectTab={setActiveTab}
-          searchQuery={query}
-          onSearchQueryChange={setQuery}
-          searchInputRef={searchInputRef}
-          newJobsCount={stats?.by_status?.nova ?? 0}
-          theme={theme}
-          onToggleTheme={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
-          health={health}
-          searchRunning={searchRunning}
-          onStartSearch={handleStartSearch}
-          onOpenManual={() => setManualModalOpen(true)}
-          onGoToSettings={() => setActiveTab("settings")}
+        <motion.div
+          className="iso-grid-plane"
+          style={{ y: isoGridY }}
+          aria-hidden="true"
         />
 
-        <main className="relative z-10 max-w-[1440px] w-full mx-auto px-4 sm:px-8 py-6 pb-16 flex-1">
-          <AnimatePresence mode="wait">
-            {activeTab === "jobs" && (
-              <motion.div
-                key="jobs"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <JobsView
-                  jobs={jobs}
-                  stats={stats}
-                  profile={profile}
-                  selectedJob={selectedJob}
-                  selectedJobId={selectedJobId}
-                  mobileDetailOpen={mobileDetailOpen}
-                  onCloseMobileDetail={() => setMobileDetailOpen(false)}
-                  onSelectJob={handleSelectJob}
-                  activeStatus={activeStatus}
-                  onStatusFilterChange={setActiveStatus}
-                  query={query}
-                  onQueryChange={setQuery}
-                  modality={modality}
-                  onModalityChange={setModality}
-                  source={source}
-                  onSourceChange={setSource}
-                  track={track}
-                  onTrackChange={setTrack}
-                  trackOptions={trackOptions}
-                  trackNames={trackNames}
-                  minScore={minScore}
-                  onMinScoreChange={setMinScore}
-                  sort={sort}
-                  onSortChange={setSort}
-                  enabledSources={enabledSources}
-                  onToggleSource={toggleSource}
-                  useAiOnSearch={useAiOnSearch}
-                  onToggleUseAiOnSearch={setUseAiOnSearch}
-                  searchRunning={searchRunning}
-                  onStartSearch={handleStartSearch}
-                  onGoToSettings={() => setActiveTab("settings")}
-                  onGoToProfile={() => setActiveTab("profile")}
-                  onChangeJobStatus={handleChangeJobStatus}
-                  onSaveNotes={handleSaveNotes}
-                  onAnalyzeAi={handleAnalyzeAi}
-                  onDeleteJob={handleDeleteJob}
-                  onPruneJobs={handlePruneJobs}
-                  analyzingJobId={analyzingJobId}
-                  detailFeedback={detailFeedback}
-                />
-              </motion.div>
-            )}
+        {/* 2-Zone Spatial Studio Frame */}
+        <div className="relative z-10 max-w-[1600px] mx-auto px-3 sm:px-6 py-4 flex flex-col lg:flex-row gap-5 items-start">
+          <SidebarRail
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            newJobsCount={stats?.by_status?.nova ?? 0}
+            highMatchRatio={highMatchRatio}
+            profile={profile}
+            health={health}
+            theme={theme}
+            onToggleTheme={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+            searchRunning={searchRunning}
+            onStartSearch={handleStartSearch}
+            onOpenManual={() => setManualModalOpen(true)}
+            onGoToSettings={() => setActiveTab("settings")}
+          />
 
-            {activeTab === "runs" && (
-              <motion.div
-                key="runs"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <RunsView runs={runs} onRefresh={loadRuns} />
-              </motion.div>
-            )}
+          <div className="flex-1 min-w-0 w-full flex flex-col gap-5 pb-24 lg:pb-12">
+            <CommandBar
+              activeTab={activeTab}
+              onSelectTab={setActiveTab}
+              searchQuery={query}
+              onSearchQueryChange={setQuery}
+              searchInputRef={searchInputRef}
+              viewMode={viewMode}
+              onViewModeChange={(nextMode) => {
+                setViewMode(nextMode);
+                if (nextMode === "split") setInspectorOpen(false);
+              }}
+              onOpenManual={() => setManualModalOpen(true)}
+            />
 
-            {activeTab === "profile" && (
-              <motion.div
-                key="profile"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <ProfileView profile={profile} tracks={tracks} onSave={handleSaveProfile} />
-              </motion.div>
-            )}
+            <main className="w-full flex-1">
+              <AnimatePresence mode="wait">
+                {activeTab === "jobs" && (
+                  <motion.div
+                    key="jobs"
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    <JobsView
+                      jobs={jobs}
+                      stats={stats}
+                      profile={profile}
+                      viewMode={viewMode}
+                      selectedJob={selectedJob}
+                      selectedJobId={selectedJobId}
+                      inspectorOpen={inspectorOpen}
+                      onCloseInspector={() => setInspectorOpen(false)}
+                      onSelectJob={handleSelectJob}
+                      activeStatus={activeStatus}
+                      onStatusFilterChange={setActiveStatus}
+                      query={query}
+                      onQueryChange={setQuery}
+                      modality={modality}
+                      onModalityChange={setModality}
+                      source={source}
+                      onSourceChange={setSource}
+                      track={track}
+                      onTrackChange={setTrack}
+                      trackOptions={trackOptions}
+                      trackNames={trackNames}
+                      minScore={minScore}
+                      onMinScoreChange={setMinScore}
+                      sort={sort}
+                      onSortChange={setSort}
+                      enabledSources={enabledSources}
+                      onToggleSource={toggleSource}
+                      useAiOnSearch={useAiOnSearch}
+                      onToggleUseAiOnSearch={setUseAiOnSearch}
+                      searchRunning={searchRunning}
+                      onStartSearch={handleStartSearch}
+                      onGoToSettings={() => setActiveTab("settings")}
+                      onGoToProfile={() => setActiveTab("profile")}
+                      onChangeJobStatus={handleChangeJobStatus}
+                      onSaveNotes={handleSaveNotes}
+                      onAnalyzeAi={handleAnalyzeAi}
+                      onDeleteJob={handleDeleteJob}
+                      onPruneJobs={handlePruneJobs}
+                      analyzingJobId={analyzingJobId}
+                      detailFeedback={detailFeedback}
+                    />
+                  </motion.div>
+                )}
 
-            {activeTab === "settings" && (
-              <motion.div
-                key="settings"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <SettingsView
-                  settings={settings}
-                  onSave={handleSaveSettings}
-                  onTestGemini={async (key, model) => {
-                    const res = await api.testGemini({ gemini_api_key: key, gemini_model: model });
-                    pushToast("Conexão Gemini validada!", "success");
-                    return res.models;
-                  }}
-                  onClearGeminiKey={handleClearGemini}
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </main>
+                {activeTab === "runs" && (
+                  <motion.div
+                    key="runs"
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    <RunsView runs={runs} onRefresh={loadRuns} />
+                  </motion.div>
+                )}
+
+                {activeTab === "profile" && (
+                  <motion.div
+                    key="profile"
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    <ProfileView profile={profile} tracks={tracks} onSave={handleSaveProfile} />
+                  </motion.div>
+                )}
+
+                {activeTab === "settings" && (
+                  <motion.div
+                    key="settings"
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    <SettingsView
+                      settings={settings}
+                      onSave={handleSaveSettings}
+                      onTestGemini={async (key, model) => {
+                        const res = await api.testGemini({ gemini_api_key: key, gemini_model: model });
+                        pushToast("Conexão Gemini validada!", "success");
+                        return res.models;
+                      }}
+                      onClearGeminiKey={handleClearGemini}
+                    />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </main>
+          </div>
+        </div>
 
         <ManualJobModal
           open={manualModalOpen}
