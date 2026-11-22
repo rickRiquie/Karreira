@@ -2,22 +2,22 @@
 
 # Karreira
 
-**Agente que busca, filtra e avalia vagas de Back-end Júnior por você, com análise de aderência via Gemini e um painel web local.**
+**Agente que busca, filtra e avalia vagas de tecnologia por você, do estágio ao sênior, com análise de aderência via Gemini e um painel web local.**
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias%20Python-0-success)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![Gemini](https://img.shields.io/badge/Gemini%20API-opcional-8E75B2?logo=googlegemini&logoColor=white)
-![Testes](https://img.shields.io/badge/testes-72%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-119%20passando-brightgreen)
 
 </div>
 
 ---
 
-Procurar a primeira vaga júnior significa abrir os mesmos portais todos os dias, descartar dezenas de vagas "júnior" que pedem 3 anos de experiência e reescrever a mesma mensagem para recrutadores. O **Karreira** automatiza esse ciclo:
+Procurar vaga significa abrir os mesmos portais todos os dias, descartar dezenas de anúncios de outra área ou de outro nível e reescrever a mesma mensagem para recrutadores. O **Karreira** automatiza esse ciclo para **qualquer área de tecnologia**, do estágio ao sênior:
 
 1. **Coleta** vagas de vários portais e repositórios da comunidade.
-2. **Filtra** o que não combina com o seu perfil (local, modalidade, senioridade, stack).
+2. **Filtra** o que não combina com o seu perfil (área, nível, local e modalidade).
 3. **Pontua** cada vaga de 0 a 100, aponta pontos fortes, lacunas, dicas de currículo e escreve uma mensagem pronta para o recrutador.
 4. **Organiza** tudo num painel local para você acompanhar as candidaturas.
 
@@ -26,6 +26,7 @@ O back-end é escrito **só com a biblioteca padrão do Python**: nada de `pip i
 ## Sumário
 
 - [Funcionalidades](#funcionalidades)
+- [Trilhas](#trilhas)
 - [Como funciona](#como-funciona)
 - [Início rápido](#início-rápido)
 - [Configuração](#configuração)
@@ -42,28 +43,53 @@ O back-end é escrito **só com a biblioteca padrão do Python**: nada de `pip i
 | --- | --- |
 | **LinkedIn** | Busca pública de vagas (sem login), com descrição completa das mais promissoras |
 | **Gupy** | Portal público `portal.gupy.io` |
-| **ProgramaThor** | Listagem de vagas júnior |
-| **Vagas.com.br** | Listagens de Node.js, TypeScript e back-end júnior |
-| **GitHub** | Issues abertas em [`backend-br/vagas`](https://github.com/backend-br/vagas) e [`nodejsdevbr/vagas`](https://github.com/nodejsdevbr/vagas) |
+| **ProgramaThor** | Listagem de vagas nos níveis escolhidos |
+| **Vagas.com.br** | Listagens pelos termos das suas trilhas e pela sua cidade |
+| **GitHub** | Issues abertas nos repositórios de vagas da comunidade de cada trilha (ex.: [`backend-br/vagas`](https://github.com/backend-br/vagas), [`frontendbr/vagas`](https://github.com/frontendbr/vagas), [`qa-brasil/vagas`](https://github.com/qa-brasil/vagas)) |
 | **Busca web com Gemini** | Google Search Grounding (opcional, exige chave) |
 | **Cadastro manual** | Cole no painel qualquer vaga (LinkedIn, Indeed...) e receba a análise na hora |
 
-### Filtros pensados para quem está começando
+As buscas são montadas a partir do seu perfil (trilhas, níveis e cidades), com um limite de requisições por fonte em cada execução.
 
-- **Local e modalidade:** aceita vagas **remotas no Brasil** e **híbridas/presenciais nas cidades permitidas** do seu perfil. O classificador local foi calibrado para Santos/SP e evita falsos positivos como *Espírito Santo*, *Santo André* e *Santos Dumont*.
-- **Senioridade real:** descarta vagas Pleno/Sênior/Staff e "júnior" que exigem mais anos de experiência do que você definiu.
-- **Relevância técnica:** ignora vagas fora de desenvolvimento e vagas só para a América Latina em espanhol.
+### Filtros que respeitam o seu perfil
+
+- **Área:** a vaga precisa pertencer a uma das trilhas escolhidas; um anúncio de "Desenvolvedor Java" não aparece para quem busca front-end.
+- **Nível real:** aceita só os níveis escolhidos (estágio, júnior, pleno, sênior, liderança) e descarta vagas que exigem mais anos de experiência do que o seu limite.
+- **Local e modalidade:** aceita vagas **remotas no Brasil** e **híbridas/presenciais nas cidades do perfil**, sem confundir cidades parecidas (*Santos* × *Santo André* × *Santos Dumont - MG*).
+- **Remoto internacional (opcional):** vagas em inglês de empresas do exterior que contratam no Brasil. Anúncios "US only" continuam fora, e a nota considera o seu nível de inglês.
+- **Idioma:** descarta vagas só para a América Latina em espanhol.
 - **Deduplicação:** a mesma vaga vinda de fontes diferentes vira um único registro (URL normalizada, sem parâmetros de rastreamento).
 
 ### Análise de aderência
 
-- **Sem chave de API:** pontuação heurística instantânea e offline, com base nas tecnologias da vaga.
+- **Sem chave de API:** pontuação heurística instantânea e offline. Ponto forte é uma tecnologia que a vaga pede e que está no seu perfil; lacuna é uma que a vaga pede e você ainda não tem.
 - **Com a [Gemini API](https://aistudio.google.com/apikey)** (há cota gratuita): score de 0 a 100 com rubrica rigorosa, **resumo**, **pontos fortes**, **lacunas**, **dicas para adaptar o currículo** e **mensagem para o recrutador**.
 - A descrição da vaga é tratada como dado não confiável, com proteção contra *prompt injection*.
 
 ### Painel web local
 
 Painel em React + TypeScript + Tailwind com busca e filtros, detalhes da vaga, análise com IA sob demanda, anotações, histórico de execuções e acompanhamento por status: `nova` → `salva` → `aplicada` → `entrevista` (ou `ignorada`). Exporta relatórios em **Markdown** e **CSV**.
+
+## Trilhas
+
+Cada área de tecnologia é uma **trilha**: um arquivo JSON em [`job_agent/tracks/`](job_agent/tracks) com as tecnologias da área (e o peso de cada uma), os cargos aceitos e descartados, os termos de busca e os repositórios de vagas do GitHub. Você escolhe uma ou mais na aba **Perfil**; full-stack, por exemplo, é Back-end + Front-end.
+
+| Trilha | Cobre |
+| --- | --- |
+| `backend-node` | Back-end Node.js / TypeScript |
+| `backend-java` | Back-end Java / Kotlin (Spring) |
+| `backend-python` | Back-end Python (Django, FastAPI, Flask) |
+| `backend-dotnet` | Back-end .NET / C# |
+| `frontend` | React, Angular, Vue, TypeScript, CSS |
+| `mobile` | Android, iOS, Flutter, React Native |
+| `dados` | Engenharia, análise e ciência de dados, BI, machine learning |
+| `ia-aplicada` | Produtos sobre LLMs: RAG, embeddings, agentes, APIs de modelos |
+| `qa` | Testes manuais e automatizados, qualidade |
+| `devops-cloud` | DevOps, SRE, Kubernetes, Terraform, nuvem |
+| `seguranca` | AppSec, pentest, SOC, cloud security |
+| `ux-ui` | Product design, UX research, UI |
+
+**Criar uma trilha nova:** adicione `job_agent/tracks/<id>.json` seguindo o formato das existentes (o arquivo é validado ao carregar: regex, pesos de 1 a 30, pelo menos 8 tecnologias) e inclua um par de exemplos aceita/rejeita em `tests/test_tracks.py`. Não é preciso mexer em código Python.
 
 ## Como funciona
 
@@ -118,10 +144,12 @@ Define quem você é e o que procura. Também pode ser editado na aba **Perfil**
 | --- | --- |
 | `name`, `location`, `target_role`, `summary` | Identificação e resumo usados na análise e na mensagem ao recrutador |
 | `core_skills`, `differentials`, `experience` | Base da comparação com os requisitos da vaga |
+| `preferences.tracks` | Trilhas (áreas) buscadas, ex.: `["backend-node", "ia-aplicada"]` |
+| `preferences.target_levels` | Níveis buscados: `estagio`, `junior`, `pleno`, `senior`, `lideranca` (vazio = todos) |
 | `preferences.allowed_local_cities` / `allowed_local_states` | Onde você aceita vagas híbridas ou presenciais |
-| `preferences.max_required_years` | Máximo de anos de experiência exigidos |
-| `preferences.exclude_seniority` | Níveis descartados (ex.: `pleno`, `senior`) |
-| `preferences.search_queries` | Termos de busca usados nas fontes |
+| `preferences.allow_remote_international` | Aceita vagas remotas de empresas do exterior que contratam no Brasil (padrão: `false`) |
+| `preferences.max_required_years` | Máximo de anos de experiência exigidos (0 = sem limite; padrão conforme o nível) |
+| `preferences.search_queries` | Termos de busca extras, somados aos termos das trilhas |
 | `preferences.enabled_sources` | Fontes usadas por padrão |
 | `preferences.min_keyword_score` | Pontuação heurística mínima para salvar a vaga |
 
@@ -212,8 +240,11 @@ Karreira/
 ├── job_agent/
 │   ├── cli.py              # comandos web, search, export, prune, doctor
 │   ├── pipeline.py         # orquestra coleta → filtros → banco → IA
-│   ├── filters.py          # local, modalidade, senioridade e relevância
-│   ├── scorer.py           # pontuação heurística offline
+│   ├── filters.py          # área, nível, local, modalidade e idioma
+│   ├── scorer.py           # pontuação heurística offline por trilha
+│   ├── tracks/             # trilhas por área (JSON) e carregador
+│   ├── profile_prefs.py    # preferências do perfil com padrões e migração
+│   ├── search_plan.py      # termos e limites de busca derivados do perfil
 │   ├── gemini_client.py    # cliente REST da Gemini API
 │   ├── http_security.py    # HTTP de saída com proteção contra SSRF
 │   ├── db.py               # SQLite (WAL) e deduplicação
