@@ -7,6 +7,7 @@ import { JobsView } from "./components/JobsView";
 import { ManualJobModal } from "./components/ManualJobModal";
 import { ProfileView } from "./components/ProfileView";
 import { RunsView } from "./components/RunsView";
+import { SearchProgress } from "./components/SearchProgress";
 import { SettingsView } from "./components/SettingsView";
 import { SidebarRail } from "./components/SidebarRail";
 import { ToastStack } from "./components/ToastStack";
@@ -282,7 +283,7 @@ export function App() {
       pushToast("Selecione ao menos uma fonte de busca.", "error");
       return;
     }
-    setActiveTab("jobs");
+    setActiveTab("runs");
     setSearchRunning(true);
     try {
       await api.startSearch(enabledSources, useAiOnSearch);
@@ -541,7 +542,15 @@ export function App() {
                     exit={{ opacity: 0, y: -6 }}
                     transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                   >
-                    <RunsView runs={runs} onRefresh={loadRuns} />
+                    <div className="flex flex-col gap-5">
+                      <SearchProgress
+                        running={searchRunning}
+                        sources={enabledSources}
+                        lastRun={runs[0] ?? null}
+                        onBack={() => setActiveTab("jobs")}
+                      />
+                      <RunsView runs={runs} onRefresh={loadRuns} />
+                    </div>
                   </motion.div>
                 )}
 
