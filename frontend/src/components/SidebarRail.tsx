@@ -85,7 +85,7 @@ export function SidebarRail({
               className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 overflow-hidden p-1.5 shadow-sm"
               style={{
                 background:
-                  "linear-gradient(145deg, rgba(249, 231, 168, 0.58) 0%, var(--bg-card) 100%)",
+                  "rgba(249, 231, 168, 0.58)",
                 border: "1px solid var(--border-hairline)",
               }}
             >
@@ -264,7 +264,7 @@ export function SidebarRail({
             ) : (
               <Zap className="w-4 h-4" />
             )}
-            <span>{searchRunning ? "Varredura ativa..." : "Buscar vagas"}</span>
+            <span>{searchRunning ? "Buscando vagas..." : "Buscar vagas"}</span>
           </motion.button>
 
           <div className="flex items-center gap-2">
@@ -328,7 +328,7 @@ export function SidebarRail({
             className="w-9 h-9 rounded-xl flex items-center justify-center overflow-hidden p-1"
             style={{
               background:
-                "linear-gradient(145deg, rgba(249, 231, 168, 0.55) 0%, var(--bg-card) 100%)",
+                "rgba(249, 231, 168, 0.55)",
               border: "1px solid var(--border-hairline)",
             }}
           >

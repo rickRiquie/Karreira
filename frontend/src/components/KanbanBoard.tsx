@@ -176,7 +176,7 @@ export function KanbanBoard({
                             <span
                               className="w-8 h-8 rounded-xl flex items-center justify-center font-display font-extrabold text-xs shrink-0"
                               style={{
-                                background: `linear-gradient(135deg, ${avatar.from}, ${avatar.to})`,
+                                background: `${avatar.from}`,
                                 color: avatar.fg,
                               }}
                             >

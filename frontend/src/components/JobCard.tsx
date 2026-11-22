@@ -91,7 +91,7 @@ export function JobCard({ job, index, selected, onSelect, onToggleSave, trackNam
             transition={{ type: "spring", stiffness: 420, damping: 32 }}
             className="absolute left-0 top-3.5 bottom-3.5 w-1 rounded-r-full z-20"
             style={{
-              background: "linear-gradient(180deg, var(--accent-emerald), var(--accent-cobalt))",
+              background: "var(--accent-emerald)",
               boxShadow: "0 0 10px rgba(104, 115, 84, 0.45)",
             }}
           />
@@ -101,7 +101,7 @@ export function JobCard({ job, index, selected, onSelect, onToggleSave, trackNam
         <div
           className="w-11 h-11 rounded-xl flex items-center justify-center font-display font-extrabold text-sm shrink-0 shadow-sm"
           style={{
-            background: `linear-gradient(135deg, ${avatar.from}, ${avatar.to})`,
+            background: `${avatar.from}`,
             color: avatar.fg,
           }}
           aria-hidden="true"

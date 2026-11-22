@@ -259,14 +259,14 @@ export function ProfileView({ profile, tracks, onSave }: ProfileViewProps) {
                 className="h-24 w-full relative overflow-hidden"
                 style={{
                   background:
-                    "linear-gradient(125deg, var(--accent-emerald) 0%, var(--accent-indigo) 52%, var(--accent-cobalt) 100%)",
+                    "var(--accent-emerald)",
                 }}
               >
                 <div className="hero-grid-pattern absolute inset-0 opacity-45" />
                 <img
                   src={`${import.meta.env.BASE_URL}brand/mascot-front.png`}
                   alt="Mascote Karreira"
-                  className="float-weightless absolute right-4 bottom-1 w-16 h-16 object-contain opacity-95"
+                  className="mascot-breathe absolute right-4 bottom-1 w-16 h-16 object-contain opacity-95"
                 />
               </div>
 
@@ -276,7 +276,7 @@ export function ProfileView({ profile, tracks, onSave }: ProfileViewProps) {
                     className="w-18 h-18 rounded-2xl flex items-center justify-center font-display font-extrabold text-2xl shadow-lg ring-4"
                     style={{
                       background:
-                        "linear-gradient(135deg, var(--accent-cobalt), var(--accent-emerald))",
+                        "var(--accent-cobalt)",
                       color: "#ffffff",
                       // @ts-expect-error Tailwind ring color token
                       "--tw-ring-color": "var(--bg-card)",

@@ -130,14 +130,14 @@ export function JobInspector({
             className="relative w-24 h-24 rounded-3xl flex items-center justify-center mb-4 p-2"
             style={{
               background:
-                "linear-gradient(145deg, rgba(249, 231, 168, 0.48) 0%, var(--accent-emerald-soft) 100%)",
+                "rgba(249, 231, 168, 0.48)",
               border: "1px solid var(--border-hairline)",
             }}
           >
             <img
               src={`${import.meta.env.BASE_URL}brand/mascot-front.png`}
               alt="Mascote Karreira acenando"
-              className="float-weightless w-full h-full object-contain"
+              className="mascot-breathe w-full h-full object-contain"
             />
           </div>
           <p className="relative font-display text-xl font-bold">
@@ -169,18 +169,18 @@ export function JobInspector({
         ? {
             label: "Combina muito com você",
             color: "var(--status-success)",
-            gradient: "linear-gradient(90deg, var(--accent-emerald), var(--accent-ochre))",
+            gradient: "var(--accent-emerald)",
           }
         : job.match_score >= 50
           ? {
               label: "Combina em parte",
               color: "var(--status-warn)",
-              gradient: "linear-gradient(90deg, var(--status-warn), var(--accent-ochre))",
+              gradient: "var(--status-warn)",
             }
           : {
               label: "Combina pouco",
               color: "var(--text-muted)",
-              gradient: "linear-gradient(90deg, var(--text-muted), var(--border-strong))",
+              gradient: "var(--text-muted)",
             };
 
     return (
@@ -255,7 +255,7 @@ export function JobInspector({
             <div
               className="h-20 w-full relative overflow-hidden"
               style={{
-                background: `linear-gradient(135deg, ${avatar.softBg} 0%, var(--accent-cobalt-soft) 55%, var(--accent-emerald-soft) 100%)`,
+                background: `${avatar.softBg}`,
                 borderBottom: "1px solid var(--border-hairline)",
               }}
             >
@@ -276,7 +276,7 @@ export function JobInspector({
                 <div
                   className="w-16 h-16 rounded-2xl flex items-center justify-center font-display font-extrabold text-xl shadow-lg ring-4"
                   style={{
-                    background: `linear-gradient(135deg, ${avatar.from}, ${avatar.to})`,
+                    background: `${avatar.from}`,
                     color: avatar.fg,
                     // @ts-expect-error Tailwind ring color token
                     "--tw-ring-color": "var(--bg-card)",

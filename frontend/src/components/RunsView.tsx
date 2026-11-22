@@ -57,14 +57,14 @@ export function RunsView({ runs, onRefresh }: RunsViewProps) {
                 className="w-14 h-14 rounded-2xl flex items-center justify-center p-1.5 shrink-0"
                 style={{
                   background:
-                    "linear-gradient(145deg, rgba(249, 231, 168, 0.5) 0%, var(--accent-emerald-soft) 100%)",
+                    "rgba(249, 231, 168, 0.5)",
                   border: "1px solid var(--border-hairline)",
                 }}
               >
                 <img
                   src={`${import.meta.env.BASE_URL}brand/mascot-running.png`}
                   alt="Mascote Karreira"
-                  className="float-weightless w-full h-full object-contain"
+                  className="mascot-breathe w-full h-full object-contain"
                 />
               </div>
               <div>
@@ -72,7 +72,7 @@ export function RunsView({ runs, onRefresh }: RunsViewProps) {
                   Histórico de buscas
                 </h1>
                 <p className="text-xs sm:text-sm mt-0.5" style={{ color: "var(--text-muted)" }}>
-                  Desempenho recente das varreduras e análises Gemini.
+                  O que cada busca trouxe e quantas vagas a IA leu.
                 </p>
               </div>
             </div>
@@ -283,14 +283,14 @@ export function RunsView({ runs, onRefresh }: RunsViewProps) {
             className="w-20 h-20 rounded-2xl flex items-center justify-center p-2"
             style={{
               background:
-                "linear-gradient(145deg, rgba(249, 231, 168, 0.45) 0%, var(--accent-emerald-soft) 100%)",
+                "rgba(249, 231, 168, 0.45)",
               border: "1px solid var(--border-hairline)",
             }}
           >
             <img
               src={`${import.meta.env.BASE_URL}brand/mascot-running.png`}
               alt="Mascote Karreira"
-              className="float-weightless w-full h-full object-contain"
+              className="mascot-breathe w-full h-full object-contain"
             />
           </div>
           <p className="max-w-md">

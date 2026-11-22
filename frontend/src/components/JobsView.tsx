@@ -230,7 +230,7 @@ export function JobsView(props: JobsViewProps) {
             <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
               {trackOptions.length > 0
                 ? `Monitorando ${trackOptions.map((t) => t.name).join(" · ")}`
-                : "Curadoria inteligente alinhada às suas trilhas, níveis e locais"}
+                : "Vagas escolhidas pelas suas áreas, níveis e cidades"}
             </p>
           </div>
 
@@ -376,7 +376,7 @@ export function JobsView(props: JobsViewProps) {
                   className="h-full rounded-full"
                   style={{
                     background:
-                      "linear-gradient(90deg, var(--accent-indigo), var(--accent-emerald))",
+                      "var(--accent-indigo)",
                   }}
                 />
               </div>
@@ -416,7 +416,7 @@ export function JobsView(props: JobsViewProps) {
                 </div>
                 <div>
                   <p className="text-sm font-bold">
-                    Varredura em andamento nas fontes selecionadas
+                    A capivara está buscando vagas nas fontes escolhidas
                   </p>
                   <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                     {enabledSources.map((src) => (
@@ -443,7 +443,7 @@ export function JobsView(props: JobsViewProps) {
                   className="h-full w-1/2 rounded-full"
                   style={{
                     background:
-                      "linear-gradient(90deg, var(--accent-emerald), var(--accent-indigo))",
+                      "var(--accent-emerald)",
                   }}
                   animate={{ x: ["-100%", "220%"] }}
                   transition={{ repeat: Infinity, duration: 1.15, ease: "easeInOut" }}
@@ -492,7 +492,7 @@ export function JobsView(props: JobsViewProps) {
                           className="absolute inset-0 rounded-full shadow-xs"
                           style={{
                             background:
-                              "linear-gradient(135deg, var(--accent-emerald) 0%, var(--accent-cobalt) 100%)",
+                              "var(--accent-emerald)",
                           }}
                         />
                       )}
@@ -976,7 +976,7 @@ export function JobsView(props: JobsViewProps) {
             className="relative w-24 h-24 mx-auto rounded-3xl flex items-center justify-center mb-4 p-2"
             style={{
               background:
-                "linear-gradient(145deg, rgba(249, 231, 168, 0.48) 0%, var(--accent-emerald-soft) 100%)",
+                "rgba(249, 231, 168, 0.48)",
               border: "1px solid var(--border-hairline)",
             }}
           >

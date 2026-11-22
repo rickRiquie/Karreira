@@ -88,7 +88,7 @@ export function JobBentoCard({
         <div
           className="h-1 w-full shrink-0"
           style={{
-            background: `linear-gradient(90deg, ${avatar.from}, ${avatar.to})`,
+            background: `${avatar.from}`,
           }}
         />
 
@@ -99,7 +99,7 @@ export function JobBentoCard({
               <div
                 className="w-11 h-11 rounded-2xl flex items-center justify-center font-display font-extrabold text-sm shrink-0 shadow-sm"
                 style={{
-                  background: `linear-gradient(135deg, ${avatar.from}, ${avatar.to})`,
+                  background: `${avatar.from}`,
                   color: avatar.fg,
                 }}
                 aria-hidden="true"

@@ -280,7 +280,7 @@ export function SettingsView({
                 <Lock className="w-4 h-4" />
               </span>
               <div>
-                <h2 className="text-lg font-bold">Cofre de Credenciais</h2>
+                <h2 className="text-lg font-bold">Chaves de acesso</h2>
                 <p className="text-xs" style={{ color: "var(--text-muted)" }}>
                   Armazenamento local seguro em <code>.env</code>.
                 </p>
