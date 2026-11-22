@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from job_agent.config import load_profile
-from job_agent.filters import detect_seniority, evaluate_filters, match_tracks
+from job_agent.filters import detect_seniority, evaluate_filters, extract_salary, match_tracks
 from job_agent.models import RawJob
 from job_agent.tracks import resolve_tracks
 
@@ -252,6 +252,60 @@ class TestJobFilters(unittest.TestCase):
         self.assertEqual(match_tracks("Desenvolvedor Java Júnior", "Spring Boot, APIs REST.", tracks), [])
         accepted = match_tracks("Desenvolvedor Back-end Júnior", "APIs REST em Node.js.", tracks)
         self.assertEqual([t.id for t in accepted], ["backend-node"])
+
+    def test_remote_international(self) -> None:
+        def remote(title: str, location: str, description: str) -> RawJob:
+            return RawJob(
+                source="linkedin",
+                title=title,
+                company="Global Corp",
+                location=location,
+                is_remote_hint=True,
+                description=description,
+            )
+
+        worldwide = remote(
+            "Junior Node.js Engineer",
+            "Remote",
+            "We are hiring worldwide. You will build APIs with Node.js and TypeScript with our team. Paid in USD.",
+        )
+        austin = remote(
+            "Junior Node.js Engineer",
+            "Remote",
+            "You will join our team in Austin and build APIs with Node.js and TypeScript. The role requires experience.",
+        )
+        us_only = remote(
+            "Junior Node.js Engineer",
+            "Remote - US only",
+            "Must reside in the US. You will build Node.js and TypeScript APIs with our team.",
+        )
+
+        intl_prefs = {**self.prefs, "allow_remote_international": True}
+        ok_w, reason_w, meta_w = evaluate_filters(worldwide, intl_prefs)
+        self.assertTrue(ok_w, reason_w)
+        self.assertEqual(meta_w["modality"], "remoto_internacional")
+        self.assertEqual(meta_w["location"], "Remote")
+        ok_a, reason_a, _ = evaluate_filters(austin, intl_prefs)
+        self.assertFalse(ok_a)
+        self.assertIn("Brasil", reason_a)
+        self.assertFalse(evaluate_filters(us_only, intl_prefs)[0])
+
+        off_prefs = {**self.prefs, "allow_remote_international": False}
+        ok_off, reason_off, meta_off = evaluate_filters(worldwide, off_prefs)
+        self.assertTrue(ok_off, reason_off)
+        self.assertEqual(meta_off["modality"], "remoto")
+        self.assertFalse(evaluate_filters(us_only, off_prefs)[0])
+
+        no_loc = remote("Junior Node.js Engineer", "", worldwide.description)
+        self.assertEqual(evaluate_filters(no_loc, intl_prefs)[2]["location"], "Remoto (Internacional)")
+
+    def test_extract_foreign_salary(self) -> None:
+        self.assertTrue(extract_salary("Salary: USD 4k - 6k per month"))
+        self.assertTrue(extract_salary("Compensation US$ 5,000 monthly"))
+        self.assertTrue(extract_salary("Salário: €3.500/mês"))
+        self.assertEqual(extract_salary("Salário: 3.500 € por mês"), "3.500 €")
+        self.assertTrue(extract_salary("Pay range $4k-$6k"))
+        self.assertEqual(extract_salary("R$ 4.000"), "R$ 4.000")
 
     def test_rejects_excessive_years_experience(self) -> None:
         for desc in [

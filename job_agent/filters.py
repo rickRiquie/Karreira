@@ -50,6 +50,17 @@ _BRAZIL_PT_MARKERS = (
     r"\brequisitos\s+e\s+qualificacoes\b",
 )
 
+# Marcadores de texto em português (sem "brasil/brazil", que também aparece em vagas em inglês)
+_PT_LANGUAGE_MARKERS = tuple(m for m in _BRAZIL_PT_MARKERS if "bra" not in m)
+
+_ENGLISH_MARKERS_RE = re.compile(
+    r"\b(?:we|you|our|the|and|with|experience|requirements|team|years)\b"
+)
+_ACCEPTS_BRAZIL_RE = re.compile(
+    r"\b(?:brazil|brasil|latam|latin\s+america|south\s+america|americas|worldwide|anywhere|global(?:ly)?|contractor)\b"
+    r"|\busd\b|us\$"
+)
+
 _REMOTE_NEGATION_PATTERNS = (
     r"\bnao\s+(?:e|eh|sera|aceita)?\s*remoto\b",
     r"\bsem\s+(?:modelo|opcao|regime)\s+remoto\b",
@@ -187,6 +198,19 @@ def is_spanish_only_latam(raw_text: str, normalized_text: str | None = None) -> 
     return spanish_hits >= 2
 
 
+def is_english_text(raw_text: str) -> bool:
+    """Texto predominantemente em inglês (≥ 3 marcadores e nenhum marcador de português)."""
+    norm = normalize_text(raw_text)
+    if _matches_any(_PT_LANGUAGE_MARKERS, norm):
+        return False
+    return len(_ENGLISH_MARKERS_RE.findall(norm)) >= 3
+
+
+def accepts_brazil_candidates(combined_norm: str) -> bool:
+    """Sinais de que uma vaga remota do exterior aceita candidatos do Brasil."""
+    return bool(_ACCEPTS_BRAZIL_RE.search(combined_norm))
+
+
 def _classify(
     title: str,
     location: str,
@@ -237,6 +261,10 @@ def _classify(
             is_remote = True
 
     if is_remote:
+        if resolved.allow_remote_international and is_english_text(f"{title}\n{location}\n{description}"):
+            if accepts_brazil_candidates(combined_norm):
+                return "remoto_internacional", "", "Remoto (Internacional)"
+            return None, "Vaga remota internacional sem indicação de aceitar candidatos do Brasil", ""
         if not allow_remote:
             return None, "Modalidade remota desabilitada nas preferências", ""
         return "remoto", "", "Remoto (Brasil)"
@@ -410,19 +438,25 @@ def extract_tags(text: str, tracks: list[Track] | tuple[Track, ...] | None = Non
     return tags
 
 
+_AMOUNT = r"\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})?(?:\s*[kK])?"
+_SALARY_PATTERNS = (
+    # R$ 4.000 | R$ 4.000 - R$ 6.000 | R$ 5k
+    rf"R\$\s*{_AMOUNT}(?:\s*(?:-|a|até)\s*R?\$?\s*{_AMOUNT})?",
+    # US$ 5,000 | USD 4k - 6k | $4k-$6k | € 3.500 | EUR 3500 | 3.500 €
+    rf"(?:US\$|USD|EUR|€|\$)\s*{_AMOUNT}(?:\s*(?:-|a|até|to)\s*(?:US\$|USD|EUR|€|\$)?\s*{_AMOUNT})?",
+    rf"{_AMOUNT}\s*(?:€|\bEUR\b|\bUSD\b)",
+    r"\b\d{1,2}\s*[kK]\s*(?:-|a|até)\s*\d{1,2}\s*[kK]\b",
+)
+
+
 def extract_salary(text: str) -> str:
-    """Extrai menção a faixa salarial em reais (R$) se presente."""
+    """Extrai faixa salarial em reais, dólares ou euros, se presente."""
     if not text:
         return ""
-    match = re.search(
-        r"(R\$\s*\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})?(?:\s*(?:-|a|até)\s*R?\$?\s*\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})?)?(?:\s*[kK])?)",
-        text,
-    )
-    if match:
-        return " ".join(match.group(1).split())
-    match_k = re.search(r"\b(\d{1,2}\s*[kK]\s*(?:-|a|até)\s*\d{1,2}\s*[kK])\b", text)
-    if match_k:
-        return " ".join(match_k.group(1).split())
+    for pattern in _SALARY_PATTERNS:
+        match = re.search(pattern, text)
+        if match:
+            return " ".join(match.group(0).split())
     return ""
 
 
