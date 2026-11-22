@@ -68,7 +68,15 @@ class TestTrackLoader(unittest.TestCase):
         def mutate_few_skills(d: dict) -> None:
             d["skills"] = d["skills"][:7]
 
+        def mutate_empty_relevance(d: dict) -> None:
+            d["relevance"] = []
+
+        def mutate_bad_relevance(d: dict) -> None:
+            d["relevance"] = ["(unclosed"]
+
         cases = [
+            mutate_empty_relevance,
+            mutate_bad_relevance,
             mutate_unknown_key,
             mutate_id,
             mutate_regex,
@@ -88,6 +96,17 @@ class TestTrackLoader(unittest.TestCase):
                 with self.assertRaises(TrackValidationError, msg=mutate.__name__) as ctx:
                     load_track_file(path)
                 self.assertIn("exemplo.json", str(ctx.exception))
+
+    def test_relevance_defaults_to_skills_and_can_be_overridden(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "exemplo.json"
+            path.write_text(json.dumps(_valid_track()), encoding="utf-8")
+            default = load_track_file(path)
+            self.assertEqual([p.pattern for p in default.relevance], [s.pattern.pattern for s in default.skills])
+            data = _valid_track()
+            data["relevance"] = ["\\bforte\\b"]
+            path.write_text(json.dumps(data), encoding="utf-8")
+            self.assertEqual([p.pattern for p in load_track_file(path).relevance], ["\\bforte\\b"])
 
     def test_resolve_tracks_ignores_unknown_and_falls_back(self) -> None:
         self.assertEqual(

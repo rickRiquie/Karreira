@@ -102,10 +102,15 @@ _NON_DEV_TITLE_ROLES = (
     r"\benfermagem\b",
     r"\batendimento\s+ao\s+cliente\b",
     r"\bsuporte\s+n1\b",
+)
+
+# Cargos de design: fora de TI, exceto quando a trilha de UX/UI está ativa
+_DESIGN_TITLE_ROLES = (
     r"\bdesigner\b",
     r"\bux/ui\b",
     r"\bui/ux\b",
 )
+DESIGN_TRACK_ID = "ux-ui"
 
 def normalize_text(text: str) -> str:
     """Remove acentos, converte para minúsculas e normaliza espaços."""
@@ -128,10 +133,24 @@ _UF_NAMES: dict[str, str] = {
 _NAME_TO_UF = {name: uf for uf, name in _UF_NAMES.items()}
 
 _LOCAL_CONTEXT_RE = r"\b(?:presencial|hibrid[oa]|atuacao|escritorio|unidade|em|para)\s+(?:em\s+)?"
+# Regiões metropolitanas citadas no lugar do estado (ex.: "Santos (Baixada Santista)")
+_REGION_ALIASES: dict[str, str] = {
+    "baixada santista": "sp",
+    "grande sao paulo": "sp",
+    "abc paulista": "sp",
+    "vale do paraiba": "sp",
+    "grande rio": "rj",
+    "grande bh": "mg",
+    "grande porto alegre": "rs",
+    "grande recife": "pe",
+    "grande curitiba": "pr",
+    "grande florianopolis": "sc",
+}
+_NEAR_CITY_CHARS = 40
 
 
 def _expand_states(states: list[str] | tuple[str, ...]) -> set[str]:
-    """Normaliza estados do perfil incluindo sigla e nome por extenso (SP <-> São Paulo)."""
+    """Normaliza estados do perfil: sigla, nome por extenso e regiões metropolitanas do estado."""
     expanded: set[str] = set()
     for raw in states:
         norm = normalize_text(raw)
@@ -142,6 +161,8 @@ def _expand_states(states: list[str] | tuple[str, ...]) -> set[str]:
             expanded.add(_UF_NAMES[norm])
         if norm in _NAME_TO_UF:
             expanded.add(_NAME_TO_UF[norm])
+    ufs = {s for s in expanded if s in _UF_NAMES}
+    expanded.update(region for region, uf in _REGION_ALIASES.items() if uf in ufs)
     return expanded
 
 
@@ -166,6 +187,11 @@ def matches_allowed_city(
     text_norm = normalize_text(text)
     state_alt = "|".join(re.escape(s) for s in sorted(states_norm, key=len, reverse=True))
 
+    # A cidade precisa terminar o nome do lugar ("Santos -", "Santos,", "Santos (", fim do texto ou estado),
+    # para não casar "Santos Dumont" nem "São José dos Campos"
+    state_follow = rf"|\s+(?:{state_alt})\b" if state_alt else ""
+    end_of_place = rf"(?=\s*(?:[-/,|(.;:]|$){state_follow})"
+
     for allowed in allowed_cities:
         target = normalize_text(allowed)
         if not target:
@@ -174,12 +200,14 @@ def matches_allowed_city(
         city_re = re.escape(target)
         if city_norm == target and (not states_norm or not state_norm or state_norm in states_norm):
             return label
-        if state_alt and re.search(rf"\b{city_re}\s*[-/,|]\s*(?:{state_alt})\b", text_norm):
+        if state_alt and re.search(rf"\b{city_re}\s*[-/,|(]\s*(?:{state_alt})\b", text_norm):
             return label
-        if re.search(rf"{_LOCAL_CONTEXT_RE}{city_re}\b", text_norm) and (
-            not states_norm or re.search(rf"\b(?:{state_alt})\b", text_norm)
-        ):
-            return label
+        for match in re.finditer(rf"{_LOCAL_CONTEXT_RE}{city_re}{end_of_place}", text_norm):
+            if not states_norm:
+                return label
+            nearby = text_norm[match.end() : match.end() + _NEAR_CITY_CHARS]
+            if re.search(rf"\b(?:{state_alt})\b", nearby):
+                return label
     return None
 
 
@@ -198,12 +226,20 @@ def is_spanish_only_latam(raw_text: str, normalized_text: str | None = None) -> 
     return spanish_hits >= 2
 
 
+_PORTUGUESE_STOPWORDS_RE = re.compile(
+    r"\b(?:voce|para|com|nao|vaga|que|de|da|do|em|uma|um|os|as|na|no|pelo|pela|sera|sobre|"
+    r"experiencia|conhecimento|requisitos|atuacao|trabalho|empresa)\b"
+)
+
+
 def is_english_text(raw_text: str) -> bool:
-    """Texto predominantemente em inglês (≥ 3 marcadores e nenhum marcador de português)."""
+    """Texto predominantemente em inglês: ≥ 3 marcadores em inglês e mais do que palavras comuns em português."""
     norm = normalize_text(raw_text)
     if _matches_any(_PT_LANGUAGE_MARKERS, norm):
         return False
-    return len(_ENGLISH_MARKERS_RE.findall(norm)) >= 3
+    english = len(_ENGLISH_MARKERS_RE.findall(norm))
+    portuguese = len(_PORTUGUESE_STOPWORDS_RE.findall(norm))
+    return english >= 3 and english > portuguese
 
 
 def accepts_brazil_candidates(combined_norm: str) -> bool:
@@ -269,10 +305,11 @@ def _classify(
             return None, "Modalidade remota desabilitada nas preferências", ""
         return "remoto", "", "Remoto (Brasil)"
 
+    labels_place = ", ".join(labels)
     local_label = matches_allowed_city(
         city,
         state,
-        f"{location} {title} {description}",
+        f"{location}\n{labels_place}\n{title}\n{description}",
         resolved.allowed_cities,
         resolved.allowed_states,
     )
@@ -459,15 +496,19 @@ def _relevant_tracks(
     title_norm = normalize_text(title)
     combined_norm = normalize_text(f"{title} {description}")
 
-    title_hits = [t for t in tracks if any(p.search(title_norm) for p in t.titles)]
-    if _matches_any(_NON_DEV_TITLE_ROLES, title_norm) and not title_hits:
+    if _matches_any(_NON_DEV_TITLE_ROLES, title_norm):
         return [], "Cargo fora da área de tecnologia"
+    design_active = any(t.id == DESIGN_TRACK_ID for t in tracks)
+    if _matches_any(_DESIGN_TITLE_ROLES, title_norm) and not design_active:
+        return [], "Cargo fora da área de tecnologia"
+
+    title_hits = [t for t in tracks if any(p.search(title_norm) for p in t.titles)]
 
     accepted: list[Track] = []
     for track in tracks:
         if any(p.search(title_norm) for p in track.title_exclude):
             continue
-        if track in title_hits or any(s.pattern.search(combined_norm) for s in track.skills):
+        if track in title_hits or any(p.search(combined_norm) for p in track.relevance):
             accepted.append(track)
     if not accepted:
         names = ", ".join(t.name for t in tracks)

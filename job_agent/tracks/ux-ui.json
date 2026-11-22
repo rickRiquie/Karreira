@@ -100,5 +100,15 @@
     "UI Designer",
     "UX/UI"
   ],
-  "github_repos": []
+  "github_repos": [],
+  "relevance": [
+    "\\bfigma\\b",
+    "\\bux\\b",
+    "\\bui\\s+design\\b",
+    "\\bpesquisa\\s+com\\s+usuarios\\b|\\buser\\s+research\\b|\\bux\\s+research\\b",
+    "\\busabilidade\\b|\\busability\\b",
+    "\\bdesign\\s+system\\b",
+    "\\bprototip\\w*\\b|\\bprototyp\\w*\\b|\\bwireframes?\\b",
+    "\\badobe\\s+xd\\b"
+  ]
 }

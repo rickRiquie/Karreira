@@ -16,9 +16,11 @@ MAX_TRACK_FILE_BYTES = 64 * 1024
 MAX_PATTERN_LENGTH = 300
 MIN_SKILLS = 8
 
-_ALLOWED_KEYS = frozenset(
+_REQUIRED_KEYS = frozenset(
     {"id", "name", "description", "titles", "title_exclude", "skills", "off_stack", "search_terms", "github_repos"}
 )
+# "relevance" (opcional): padrões que tornam a vaga relevante para a trilha; sem ele, valem os de "skills"
+_ALLOWED_KEYS = _REQUIRED_KEYS | {"relevance"}
 _ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
@@ -52,6 +54,7 @@ class Track:
     off_stack: tuple[TrackPenalty, ...]
     search_terms: tuple[str, ...]
     github_repos: tuple[str, ...]
+    relevance: tuple[re.Pattern[str], ...] = ()
 
 
 class _Validator:
@@ -120,7 +123,7 @@ def load_track_file(path: Path) -> Track:
     unknown = set(data) - _ALLOWED_KEYS
     if unknown:
         raise v.fail(", ".join(sorted(unknown)), "chave não permitida")
-    missing = _ALLOWED_KEYS - set(data)
+    missing = _REQUIRED_KEYS - set(data)
     if missing:
         raise v.fail(", ".join(sorted(missing)), "chave obrigatória ausente")
 
@@ -140,6 +143,14 @@ def load_track_file(path: Path) -> Track:
     if len(skills) < MIN_SKILLS:
         raise v.fail("skills", f"precisa de pelo menos {MIN_SKILLS} itens")
     off_stack = v.weighted(data["off_stack"], "off_stack", "penalty")
+    if "relevance" in data:
+        relevance = [
+            v.pattern(p, f"relevance[{i}]") for i, p in enumerate(v.str_list(data["relevance"], "relevance"))
+        ]
+        if not relevance:
+            raise v.fail("relevance", "se informado, precisa de pelo menos 1 padrão")
+    else:
+        relevance = [pattern for _label, pattern, _weight in skills]
 
     terms = v.str_list(data["search_terms"], "search_terms")
     if not 1 <= len(terms) <= 10:
@@ -161,6 +172,7 @@ def load_track_file(path: Path) -> Track:
         off_stack=tuple(TrackPenalty(label, pattern, penalty) for label, pattern, penalty in off_stack),
         search_terms=tuple(terms),
         github_repos=tuple(repos),
+        relevance=tuple(relevance),
     )
 
 

@@ -11,7 +11,10 @@
     "\\bmachine\\s+learning\\b",
     "\\betl\\b"
   ],
-  "title_exclude": [],
+  "title_exclude": [
+    "\\bentrada\\s+de\\s+dados\\b",
+    "\\bdigitad[oa]r?\\b"
+  ],
   "skills": [
     {
       "label": "SQL",

@@ -307,6 +307,95 @@ class TestJobFilters(unittest.TestCase):
         self.assertTrue(extract_salary("Pay range $4k-$6k"))
         self.assertEqual(extract_salary("R$ 4.000"), "R$ 4.000")
 
+    def test_review_non_tech_titles_stay_rejected(self) -> None:
+        for title in (
+            "Recrutador Tech - Developer hiring Node.js",
+            "Analista de Marketing JavaScript",
+            "Designer / Desenvolvedor Front-end",
+            "Desenvolvedor de Negócios (Vendas)",
+        ):
+            job = RawJob(
+                source="linkedin",
+                title=title,
+                company="X",
+                is_remote_hint=True,
+                description="Vaga remota. Node.js, TypeScript e APIs REST no dia a dia do time.",
+            )
+            self.assertFalse(evaluate_filters(job, self.prefs)[0], title)
+
+    def test_review_city_context_and_regions(self) -> None:
+        def onsite(location: str, description: str) -> RawJob:
+            return RawJob(
+                source="gupy",
+                title="Desenvolvedor Node.js Júnior",
+                company="X",
+                location=location,
+                is_remote_hint=False,
+                description=description,
+            )
+
+        ok, reason, meta = evaluate_filters(
+            onsite("", "Vaga presencial em Santos (Baixada Santista). Node.js e TypeScript."), self.prefs
+        )
+        self.assertTrue(ok, reason)
+        self.assertEqual(meta["modality"], "presencial")
+        self.assertFalse(
+            evaluate_filters(
+                onsite("", "Presencial em Santos Dumont - MG. Empresa com sede em São Paulo. Node.js."), self.prefs
+            )[0]
+        )
+        sj_prefs = {**self.prefs, "allowed_local_cities": ["São José"], "allowed_local_states": ["SC"]}
+        self.assertFalse(evaluate_filters(onsite("", "Híbrido em São José dos Campos, SP. Node.js."), sj_prefs)[0])
+        no_state = {**self.prefs, "allowed_local_states": []}
+        self.assertFalse(evaluate_filters(onsite("", "Presencial em Santos Dumont. Node.js."), no_state)[0])
+
+    def test_review_relevance_parity_backend_node(self) -> None:
+        container_job = RawJob(
+            source="gupy",
+            title="Conferente de Containers",
+            company="Porto",
+            location="Santos - SP",
+            is_remote_hint=False,
+            description="Presencial em Santos - SP. Conferência de containers no porto, SQL básico.",
+        )
+        self.assertFalse(evaluate_filters(container_job, self.prefs)[0])
+        apis_job = RawJob(
+            source="github",
+            title="Analista Jr",
+            company="X",
+            is_remote_hint=True,
+            description="Desenvolvimento de APIs e manutenção de integrações.",
+        )
+        self.assertTrue(evaluate_filters(apis_job, self.prefs)[0])
+
+    def test_review_portuguese_remote_kept_with_international_on(self) -> None:
+        job = RawJob(
+            source="linkedin",
+            title="Backend Engineer Jr (Node.js)",
+            company="X",
+            is_remote_hint=True,
+            description=(
+                "Vaga 100% remota para pessoa dev júnior. O que você vai fazer: criar APIs com Node "
+                "and TypeScript, trabalhar com o team de produto. Experience com Docker é diferencial."
+            ),
+        )
+        intl = {**self.prefs, "allow_remote_international": True}
+        ok, reason, meta = evaluate_filters(job, intl)
+        self.assertTrue(ok, reason)
+        self.assertEqual(meta["modality"], "remoto")
+
+    def test_review_github_location_labels(self) -> None:
+        job = RawJob(
+            source="github",
+            title="[Presencial] Desenvolvedor Node.js Júnior",
+            company="X",
+            labels=["Santos", "SP", "Node.js", "Júnior"],
+            description="Atuação presencial com Node.js e TypeScript.",
+        )
+        ok, reason, meta = evaluate_filters(job, self.prefs)
+        self.assertTrue(ok, reason)
+        self.assertEqual(meta["modality"], "presencial")
+
     def test_rejects_excessive_years_experience(self) -> None:
         for desc in [
             "Requisitos: 3+ anos de experiência com Node.js e TypeScript.",
