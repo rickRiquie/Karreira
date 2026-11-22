@@ -1,0 +1,111 @@
+{
+  "id": "dados",
+  "name": "Dados (engenharia, análise e ciência)",
+  "description": "Pipelines, análise, BI e modelos de machine learning.",
+  "titles": [
+    "\\bdados\\b",
+    "\\bdata\\b",
+    "\\b(?:analytics|bi)\\b",
+    "\\bcientista\\b",
+    "\\bscientist\\b",
+    "\\bmachine\\s+learning\\b",
+    "\\betl\\b"
+  ],
+  "title_exclude": [],
+  "skills": [
+    {
+      "label": "SQL",
+      "pattern": "\\bsql\\b",
+      "weight": 16
+    },
+    {
+      "label": "Python",
+      "pattern": "\\bpython\\b",
+      "weight": 14
+    },
+    {
+      "label": "Spark",
+      "pattern": "\\bspark\\b|\\bpyspark\\b|\\bdatabricks\\b",
+      "weight": 12
+    },
+    {
+      "label": "Airflow",
+      "pattern": "\\bairflow\\b",
+      "weight": 8
+    },
+    {
+      "label": "dbt",
+      "pattern": "\\bdbt\\b",
+      "weight": 6
+    },
+    {
+      "label": "Pandas",
+      "pattern": "\\bpandas\\b|\\bnumpy\\b",
+      "weight": 8
+    },
+    {
+      "label": "BI (Power BI / Tableau / Looker)",
+      "pattern": "\\bpower\\s*bi\\b|\\btableau\\b|\\blooker\\b|\\bmetabase\\b",
+      "weight": 8
+    },
+    {
+      "label": "Data Warehouse",
+      "pattern": "\\bbigquery\\b|\\bredshift\\b|\\bsnowflake\\b|\\bdata\\s+warehouse\\b|\\blakehouse\\b",
+      "weight": 8
+    },
+    {
+      "label": "Machine Learning",
+      "pattern": "\\bmachine\\s+learning\\b|\\bscikit[\\s-]?learn\\b|\\bxgboost\\b",
+      "weight": 10
+    },
+    {
+      "label": "Estatística",
+      "pattern": "\\bestatistica\\b|\\bstatistics\\b",
+      "weight": 6
+    },
+    {
+      "label": "Deep Learning (PyTorch / TensorFlow)",
+      "pattern": "\\bpytorch\\b|\\btensorflow\\b|\\bdeep\\s+learning\\b",
+      "weight": 6
+    },
+    {
+      "label": "Nuvem (AWS / Azure / GCP)",
+      "pattern": "\\baws\\b|\\bazure\\b|\\bgcp\\b|\\bgoogle\\s+cloud\\b",
+      "weight": 6
+    },
+    {
+      "label": "Kafka / Streaming",
+      "pattern": "\\bkafka\\b|\\bstreaming\\b",
+      "weight": 4
+    },
+    {
+      "label": "Git / GitHub",
+      "pattern": "\\bgit(?:hub|lab)?\\b",
+      "weight": 3
+    }
+  ],
+  "off_stack": [
+    {
+      "label": "Front-end (React / Angular / Vue)",
+      "pattern": "\\breact(?:\\.js|js)?\\b|\\bangular\\b|\\bvue(?:\\.js|js)?\\b",
+      "penalty": 8
+    },
+    {
+      "label": "PHP / Laravel",
+      "pattern": "\\bphp\\b|\\blaravel\\b",
+      "penalty": 12
+    },
+    {
+      "label": "C# / .NET",
+      "pattern": "\\bc#(?!\\w)|(?<!\\w)\\.net\\b|\\bdotnet\\b",
+      "penalty": 12
+    }
+  ],
+  "search_terms": [
+    "Engenheiro de Dados",
+    "Analista de Dados",
+    "Cientista de Dados",
+    "Data Engineer"
+  ],
+  "github_repos": []
+}

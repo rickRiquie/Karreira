@@ -1,0 +1,102 @@
+{
+  "id": "qa",
+  "name": "QA / Qualidade de Software",
+  "description": "Testes manuais e automatizados, qualidade e confiabilidade de software.",
+  "titles": [
+    "\\bqa\\b",
+    "\\bquality\\s+assurance\\b",
+    "\\bqualidade\\s+de\\s+software\\b",
+    "\\btestes?\\b",
+    "\\btester\\b",
+    "\\bsdet\\b"
+  ],
+  "title_exclude": [],
+  "skills": [
+    {
+      "label": "Automação de testes",
+      "pattern": "\\btestes?\\s+automatizados\\b|\\bautomacao\\s+de\\s+testes\\b|\\btest\\s+automation\\b",
+      "weight": 16
+    },
+    {
+      "label": "Cypress",
+      "pattern": "\\bcypress\\b",
+      "weight": 14
+    },
+    {
+      "label": "Selenium",
+      "pattern": "\\bselenium\\b",
+      "weight": 12
+    },
+    {
+      "label": "Playwright",
+      "pattern": "\\bplaywright\\b",
+      "weight": 12
+    },
+    {
+      "label": "Testes de API (Postman / REST Assured)",
+      "pattern": "\\bpostman\\b|\\brest\\s+assured\\b|\\binsomnia\\b|\\btestes?\\s+de\\s+api\\b",
+      "weight": 10
+    },
+    {
+      "label": "BDD / Cucumber",
+      "pattern": "\\bbdd\\b|\\bcucumber\\b|\\bgherkin\\b",
+      "weight": 8
+    },
+    {
+      "label": "Testes de performance",
+      "pattern": "\\bjmeter\\b|\\bk6\\b|\\bgatling\\b|\\bperformance\\b",
+      "weight": 6
+    },
+    {
+      "label": "Testes mobile (Appium)",
+      "pattern": "\\bappium\\b",
+      "weight": 6
+    },
+    {
+      "label": "JavaScript / TypeScript",
+      "pattern": "\\bjavascript\\b|\\btypescript\\b",
+      "weight": 6
+    },
+    {
+      "label": "Java",
+      "pattern": "\\bjava\\b",
+      "weight": 5
+    },
+    {
+      "label": "Gestão de testes (Jira / Xray)",
+      "pattern": "\\bjira\\b|\\bxray\\b|\\btestrail\\b|\\bzephyr\\b",
+      "weight": 4
+    },
+    {
+      "label": "SQL",
+      "pattern": "\\bsql\\b|\\bpostgres(?:ql)?\\b|\\bmysql\\b|\\bsql\\s+server\\b|\\boracle\\b",
+      "weight": 6
+    },
+    {
+      "label": "CI/CD",
+      "pattern": "\\bci/cd\\b|\\bgithub\\s+actions\\b|\\bjenkins\\b|\\bgitlab\\s+ci\\b",
+      "weight": 4
+    },
+    {
+      "label": "Git / GitHub",
+      "pattern": "\\bgit(?:hub|lab)?\\b",
+      "weight": 3
+    }
+  ],
+  "off_stack": [
+    {
+      "label": "PHP / Laravel",
+      "pattern": "\\bphp\\b|\\blaravel\\b",
+      "penalty": 12
+    }
+  ],
+  "search_terms": [
+    "Analista de QA",
+    "QA Automation",
+    "Analista de Testes",
+    "Quality Assurance"
+  ],
+  "github_repos": [
+    "qa-brasil/vagas"
+  ]
+}

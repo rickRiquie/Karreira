@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from job_agent.filters import normalize_text
+from job_agent.filters import match_tracks, normalize_text
 from job_agent.tracks import (
     TrackValidationError,
     get_tracks,
@@ -102,6 +102,53 @@ class TestTrackLoader(unittest.TestCase):
         self.assertEqual(len(ai), 1)
         self.assertIsNone(ai[0].pattern.search(normalize_text("a empresa ia contratar")))
         self.assertIsNotNone(ai[0].pattern.search("experiencia com ia generativa e llms"))
+
+
+
+TRACK_EXAMPLES = {
+    "backend-java": (("Desenvolvedor Java Júnior", "Spring Boot, APIs REST"), ("Designer de Produto", "Figma")),
+    "backend-python": (("Desenvolvedor Python", "Django, FastAPI"), ("Analista de Marketing", "Campanhas")),
+    "backend-dotnet": (("Desenvolvedor .NET", "C#, ASP.NET Core"), ("Desenvolvedor PHP", "Laravel")),
+    "frontend": (("Desenvolvedor Front-end React", "React, TypeScript, CSS"), ("Desenvolvedor Java", "Spring")),
+    "mobile": (("Desenvolvedor Android", "Kotlin, Jetpack Compose"), ("Analista de BI", "Power BI")),
+    "dados": (("Engenheiro de Dados", "Spark, Airflow, SQL"), ("Desenvolvedor Front-end", "CSS, HTML")),
+    "ia-aplicada": (("AI Engineer", "LLMs, RAG, LangChain, embeddings"), ("Analista de BI", "Power BI, Excel")),
+    "qa": (("Analista de QA", "Cypress, testes automatizados"), ("Vendedor Comercial", "Metas de vendas")),
+    "devops-cloud": (("Engenheiro DevOps", "Kubernetes, Terraform, AWS"), ("Designer UX", "Figma")),
+    "seguranca": (
+        ("Analista de Segurança da Informação", "SIEM, pentest, OWASP"),
+        ("Desenvolvedor Front-end", "React"),
+    ),
+    "ux-ui": (("Product Designer", "Figma, pesquisa com usuários"), ("Engenheiro de Dados", "Spark")),
+}
+
+
+class TestTrackExamples(unittest.TestCase):
+    def test_all_twelve_tracks_ship(self) -> None:
+        self.assertEqual(set(get_tracks()), {"backend-node", *TRACK_EXAMPLES})
+
+    def test_track_examples(self) -> None:
+        tracks = get_tracks()
+        for track_id, (accept, reject) in TRACK_EXAMPLES.items():
+            with self.subTest(track=track_id):
+                track = tracks[track_id]
+                self.assertGreaterEqual(len(track.skills), 12)
+                self.assertTrue(3 <= len(track.search_terms) <= 6)
+                self.assertEqual([t.id for t in match_tracks(*accept, [track])], [track_id], accept)
+                self.assertEqual(match_tracks(*reject, [track]), [], reject)
+
+    def test_ai_track_ignores_verb(self) -> None:
+        track = get_tracks()["ia-aplicada"]
+        self.assertEqual(match_tracks("Assistente Administrativo", "a empresa ia contratar", [track]), [])
+        for skill in track.skills:
+            self.assertIsNone(skill.pattern.search("a empresa ia contratar"), skill.label)
+            self.assertIsNone(skill.pattern.search("ele ai ficou"), skill.label)
+
+    def test_ml_engineer_targets_ai_track_only(self) -> None:
+        tracks = get_tracks()
+        title, desc = "Machine Learning Engineer", "LLMs, RAG e Python."
+        self.assertEqual(match_tracks(title, desc, [tracks["backend-node"]]), [])
+        self.assertEqual([t.id for t in match_tracks(title, desc, [tracks["ia-aplicada"]])], ["ia-aplicada"])
 
 
 if __name__ == "__main__":

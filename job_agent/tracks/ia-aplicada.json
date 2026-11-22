@@ -1,0 +1,140 @@
+{
+  "id": "ia-aplicada",
+  "name": "IA aplicada (LLMs, RAG, agentes)",
+  "description": "Produtos e sistemas construídos sobre modelos de IA: LLMs, RAG, agentes e integrações.",
+  "titles": [
+    "\\bai\\s+(?:engineer|developer)\\b",
+    "\\bengenheir[oa]\\s+(?:de\\s+)?(?:ia|inteligencia\\s+artificial)\\b",
+    "\\bdesenvolvedor[a]?\\s+(?:de\\s+)?(?:ia|inteligencia\\s+artificial)\\b",
+    "\\bllms?\\b",
+    "\\bgen\\s*ai\\b|\\bgenerative\\s+ai\\b|\\bia\\s+generativa\\b",
+    "\\bapplied\\s+ai\\b|\\bia\\s+aplicada\\b",
+    "\\bmachine\\s+learning\\s+engineer\\b|\\bml\\s+engineer\\b",
+    "\\bprompt\\s+engineer\\b"
+  ],
+  "title_exclude": [
+    "\\bcomputer\\s+vision\\b|\\bvisao\\s+computacional\\b"
+  ],
+  "skills": [
+    {
+      "label": "LLMs",
+      "pattern": "\\bllms?\\b|\\blarge\\s+language\\s+models?\\b",
+      "weight": 18
+    },
+    {
+      "label": "RAG",
+      "pattern": "\\brag\\b|\\bretrieval[\\s-]augmented\\b",
+      "weight": 16
+    },
+    {
+      "label": "APIs de LLM (OpenAI / Gemini / Claude)",
+      "pattern": "\\bopenai\\b|\\bgpt[\\s-]?\\d|\\bgemini\\b|\\bclaude\\b|\\banthropic\\b|\\bbedrock\\b|\\bazure\\s+openai\\b",
+      "weight": 14
+    },
+    {
+      "label": "Embeddings",
+      "pattern": "\\bembeddings?\\b",
+      "weight": 10
+    },
+    {
+      "label": "Bancos vetoriais",
+      "pattern": "\\bpgvector\\b|\\bpinecone\\b|\\bchroma(?:db)?\\b|\\bqdrant\\b|\\bweaviate\\b|\\bvector\\s+(?:db|database|store)\\b|\\bbanco\\s+vetorial\\b",
+      "weight": 10
+    },
+    {
+      "label": "LangChain / LlamaIndex",
+      "pattern": "\\blangchain\\b|\\blanggraph\\b|\\bllama[\\s-]?index\\b",
+      "weight": 10
+    },
+    {
+      "label": "Agentes e tool calling",
+      "pattern": "\\bagent(?:e)?s?\\s+de\\s+ia\\b|\\bai\\s+agents?\\b|\\bagentic\\b|\\btool\\s+(?:calling|use)\\b|\\bfunction\\s+calling\\b",
+      "weight": 10
+    },
+    {
+      "label": "MCP",
+      "pattern": "\\bmcp\\b|\\bmodel\\s+context\\s+protocol\\b",
+      "weight": 6
+    },
+    {
+      "label": "Prompt engineering",
+      "pattern": "\\bprompt\\s+engineering\\b|\\bengenharia\\s+de\\s+prompt\\b",
+      "weight": 6
+    },
+    {
+      "label": "Avaliação de LLMs (evals)",
+      "pattern": "\\bevals?\\b|\\bllm\\s+evaluation\\b|\\bavaliacao\\s+de\\s+(?:llms?|modelos)\\b",
+      "weight": 6
+    },
+    {
+      "label": "Fine-tuning",
+      "pattern": "\\bfine[\\s-]?tuning\\b",
+      "weight": 5
+    },
+    {
+      "label": "Hugging Face",
+      "pattern": "\\bhugging\\s*face\\b|\\btransformers\\b",
+      "weight": 5
+    },
+    {
+      "label": "IA generativa",
+      "pattern": "\\bia\\s+generativa\\b|\\bgenerative\\s+ai\\b|\\bgen\\s*ai\\b|\\binteligencia\\s+artificial\\b",
+      "weight": 6
+    },
+    {
+      "label": "Python",
+      "pattern": "\\bpython\\b",
+      "weight": 10
+    },
+    {
+      "label": "FastAPI",
+      "pattern": "\\bfastapi\\b",
+      "weight": 6
+    },
+    {
+      "label": "Node.js / TypeScript",
+      "pattern": "\\bnode(?:\\.js|js)?\\b|\\btypescript\\b",
+      "weight": 6
+    },
+    {
+      "label": "APIs REST",
+      "pattern": "\\b(?:api\\s*rest|apis?\\s*rest|restful|rest\\s*api)\\b",
+      "weight": 8
+    },
+    {
+      "label": "Git / GitHub",
+      "pattern": "\\bgit(?:hub|lab)?\\b",
+      "weight": 3
+    },
+    {
+      "label": "Docker",
+      "pattern": "\\bdocker\\b|\\bcontainers?\\b",
+      "weight": 5
+    }
+  ],
+  "off_stack": [
+    {
+      "label": "Visão computacional",
+      "pattern": "\\bcomputer\\s+vision\\b|\\bvisao\\s+computacional\\b|\\bopencv\\b",
+      "penalty": 8
+    },
+    {
+      "label": "BI / relatórios",
+      "pattern": "\\bpower\\s*bi\\b|\\btableau\\b",
+      "penalty": 8
+    },
+    {
+      "label": "Pesquisa acadêmica (doutorado)",
+      "pattern": "\\bphd\\b|\\bdoutorado\\b",
+      "penalty": 10
+    }
+  ],
+  "search_terms": [
+    "AI Engineer",
+    "Engenheiro de IA",
+    "LLM",
+    "IA Generativa",
+    "Machine Learning Engineer"
+  ],
+  "github_repos": []
+}

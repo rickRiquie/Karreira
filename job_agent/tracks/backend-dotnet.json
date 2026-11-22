@@ -1,0 +1,119 @@
+{
+  "id": "backend-dotnet",
+  "name": "Back-end .NET / C#",
+  "description": "APIs e sistemas em C# e .NET (ASP.NET Core).",
+  "titles": [
+    "(?<!\\w)\\.net\\b",
+    "\\bdotnet\\b",
+    "\\bc#(?!\\w)",
+    "\\basp\\.?net\\b"
+  ],
+  "title_exclude": [],
+  "skills": [
+    {
+      "label": "C#",
+      "pattern": "\\bc#(?!\\w)",
+      "weight": 20
+    },
+    {
+      "label": ".NET",
+      "pattern": "(?<!\\w)\\.net\\b|\\bdotnet\\b",
+      "weight": 18
+    },
+    {
+      "label": "ASP.NET Core",
+      "pattern": "\\basp\\.?net(?:\\s+core)?\\b",
+      "weight": 12
+    },
+    {
+      "label": "Entity Framework",
+      "pattern": "\\bentity\\s+framework\\b|\\bef\\s+core\\b",
+      "weight": 8
+    },
+    {
+      "label": "SQL Server",
+      "pattern": "\\bsql\\s+server\\b",
+      "weight": 6
+    },
+    {
+      "label": "Azure",
+      "pattern": "\\bazure\\b",
+      "weight": 6
+    },
+    {
+      "label": "Microsserviços",
+      "pattern": "\\bmicros?servi[cç]os?\\b|\\bmicroservices?\\b",
+      "weight": 6
+    },
+    {
+      "label": "APIs REST",
+      "pattern": "\\b(?:api\\s*rest|apis?\\s*rest|restful|rest\\s*api)\\b",
+      "weight": 8
+    },
+    {
+      "label": "xUnit / NUnit",
+      "pattern": "\\bxunit\\b|\\bnunit\\b",
+      "weight": 4
+    },
+    {
+      "label": "Mensageria (RabbitMQ / Service Bus)",
+      "pattern": "\\brabbitmq\\b|\\bservice\\s+bus\\b|\\bkafka\\b",
+      "weight": 5
+    },
+    {
+      "label": "Git / GitHub",
+      "pattern": "\\bgit(?:hub|lab)?\\b",
+      "weight": 3
+    },
+    {
+      "label": "Docker",
+      "pattern": "\\bdocker\\b|\\bcontainers?\\b",
+      "weight": 5
+    },
+    {
+      "label": "Testes automatizados",
+      "pattern": "\\btestes?\\s+(?:automatizados|unitarios)\\b|\\btdd\\b|\\bunit\\s+tests?\\b",
+      "weight": 4
+    },
+    {
+      "label": "CI/CD",
+      "pattern": "\\bci/cd\\b|\\bgithub\\s+actions\\b|\\bjenkins\\b|\\bgitlab\\s+ci\\b",
+      "weight": 4
+    }
+  ],
+  "off_stack": [
+    {
+      "label": "Java / Spring",
+      "pattern": "\\bjava\\b|\\bspring\\b",
+      "penalty": 12
+    },
+    {
+      "label": "Node.js",
+      "pattern": "\\bnode(?:\\.js|js)?\\b",
+      "penalty": 8
+    },
+    {
+      "label": "PHP / Laravel",
+      "pattern": "\\bphp\\b|\\blaravel\\b",
+      "penalty": 12
+    },
+    {
+      "label": "Go / Golang",
+      "pattern": "\\bgolang\\b",
+      "penalty": 12
+    },
+    {
+      "label": "Ruby / Rails",
+      "pattern": "\\bruby\\b|\\brails\\b",
+      "penalty": 12
+    }
+  ],
+  "search_terms": [
+    "Desenvolvedor .NET",
+    "Desenvolvedor C#",
+    "ASP.NET Core"
+  ],
+  "github_repos": [
+    "dotnetdevbr/vagas"
+  ]
+}

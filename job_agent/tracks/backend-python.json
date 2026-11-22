@@ -1,0 +1,127 @@
+{
+  "id": "backend-python",
+  "name": "Back-end Python",
+  "description": "APIs e serviços em Python (Django, FastAPI, Flask).",
+  "titles": [
+    "\\bpython\\b",
+    "\\bdjango\\b",
+    "\\bfastapi\\b",
+    "\\bflask\\b"
+  ],
+  "title_exclude": [
+    "\\bdata\\s+(?:scientist|analyst)\\b",
+    "\\bcientista\\s+de\\s+dados\\b",
+    "\\banalista\\s+de\\s+dados\\b"
+  ],
+  "skills": [
+    {
+      "label": "Python",
+      "pattern": "\\bpython\\b",
+      "weight": 20
+    },
+    {
+      "label": "Django",
+      "pattern": "\\bdjango\\b",
+      "weight": 14
+    },
+    {
+      "label": "FastAPI",
+      "pattern": "\\bfastapi\\b",
+      "weight": 14
+    },
+    {
+      "label": "Flask",
+      "pattern": "\\bflask\\b",
+      "weight": 10
+    },
+    {
+      "label": "Celery",
+      "pattern": "\\bcelery\\b",
+      "weight": 4
+    },
+    {
+      "label": "SQLAlchemy / ORM",
+      "pattern": "\\bsqlalchemy\\b|\\bdjango\\s+orm\\b",
+      "weight": 5
+    },
+    {
+      "label": "APIs REST",
+      "pattern": "\\b(?:api\\s*rest|apis?\\s*rest|restful|rest\\s*api)\\b",
+      "weight": 8
+    },
+    {
+      "label": "SQL",
+      "pattern": "\\bsql\\b|\\bpostgres(?:ql)?\\b|\\bmysql\\b|\\bsql\\s+server\\b|\\boracle\\b",
+      "weight": 6
+    },
+    {
+      "label": "Nuvem (AWS / Azure / GCP)",
+      "pattern": "\\baws\\b|\\bazure\\b|\\bgcp\\b|\\bgoogle\\s+cloud\\b",
+      "weight": 6
+    },
+    {
+      "label": "Redis",
+      "pattern": "\\bredis\\b",
+      "weight": 4
+    },
+    {
+      "label": "Pytest",
+      "pattern": "\\bpytest\\b",
+      "weight": 4
+    },
+    {
+      "label": "Git / GitHub",
+      "pattern": "\\bgit(?:hub|lab)?\\b",
+      "weight": 3
+    },
+    {
+      "label": "Docker",
+      "pattern": "\\bdocker\\b|\\bcontainers?\\b",
+      "weight": 5
+    },
+    {
+      "label": "Testes automatizados",
+      "pattern": "\\btestes?\\s+(?:automatizados|unitarios)\\b|\\btdd\\b|\\bunit\\s+tests?\\b",
+      "weight": 4
+    },
+    {
+      "label": "CI/CD",
+      "pattern": "\\bci/cd\\b|\\bgithub\\s+actions\\b|\\bjenkins\\b|\\bgitlab\\s+ci\\b",
+      "weight": 4
+    }
+  ],
+  "off_stack": [
+    {
+      "label": "Java / Spring",
+      "pattern": "\\bjava\\b|\\bspring\\b",
+      "penalty": 12
+    },
+    {
+      "label": "C# / .NET",
+      "pattern": "\\bc#(?!\\w)|(?<!\\w)\\.net\\b|\\bdotnet\\b",
+      "penalty": 12
+    },
+    {
+      "label": "PHP / Laravel",
+      "pattern": "\\bphp\\b|\\blaravel\\b",
+      "penalty": 12
+    },
+    {
+      "label": "Go / Golang",
+      "pattern": "\\bgolang\\b",
+      "penalty": 12
+    },
+    {
+      "label": "Node.js",
+      "pattern": "\\bnode(?:\\.js|js)?\\b",
+      "penalty": 8
+    }
+  ],
+  "search_terms": [
+    "Desenvolvedor Python",
+    "Python Backend",
+    "Django",
+    "FastAPI"
+  ],
+  "github_repos": []
+}

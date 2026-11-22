@@ -1,0 +1,96 @@
+{
+  "id": "devops-cloud",
+  "name": "DevOps / Cloud / SRE",
+  "description": "Infraestrutura em nuvem, automação, containers e confiabilidade.",
+  "titles": [
+    "\\bdevops\\b",
+    "\\bdevsecops\\b",
+    "\\bsre\\b",
+    "\\bsite\\s+reliability\\b",
+    "\\bcloud\\b",
+    "\\binfraestrutura\\b",
+    "\\bplatform\\s+engineer\\b"
+  ],
+  "title_exclude": [],
+  "skills": [
+    {
+      "label": "Kubernetes",
+      "pattern": "\\bkubernetes\\b|\\bk8s\\b|\\beks\\b|\\baks\\b|\\bgke\\b",
+      "weight": 16
+    },
+    {
+      "label": "Terraform / IaC",
+      "pattern": "\\bterraform\\b|\\bpulumi\\b|\\bcloudformation\\b|\\biac\\b",
+      "weight": 14
+    },
+    {
+      "label": "AWS",
+      "pattern": "\\baws\\b",
+      "weight": 14
+    },
+    {
+      "label": "Azure",
+      "pattern": "\\bazure\\b",
+      "weight": 12
+    },
+    {
+      "label": "GCP",
+      "pattern": "\\bgcp\\b|\\bgoogle\\s+cloud\\b",
+      "weight": 12
+    },
+    {
+      "label": "Docker",
+      "pattern": "\\bdocker\\b|\\bcontainers?\\b",
+      "weight": 10
+    },
+    {
+      "label": "CI/CD",
+      "pattern": "\\bci/cd\\b|\\bgithub\\s+actions\\b|\\bjenkins\\b|\\bgitlab\\s+ci\\b|\\bargo\\s*cd\\b",
+      "weight": 10
+    },
+    {
+      "label": "Linux",
+      "pattern": "\\blinux\\b",
+      "weight": 8
+    },
+    {
+      "label": "Observabilidade",
+      "pattern": "\\bprometheus\\b|\\bgrafana\\b|\\bdatadog\\b|\\bnew\\s+relic\\b|\\bobservabilidade\\b|\\bobservability\\b",
+      "weight": 8
+    },
+    {
+      "label": "Ansible",
+      "pattern": "\\bansible\\b",
+      "weight": 6
+    },
+    {
+      "label": "Scripting (Bash / Python)",
+      "pattern": "\\bbash\\b|\\bshell\\s+script\\b|\\bpython\\b",
+      "weight": 5
+    },
+    {
+      "label": "Helm",
+      "pattern": "\\bhelm\\b",
+      "weight": 4
+    },
+    {
+      "label": "Redes",
+      "pattern": "\\bredes\\b|\\bnetworking\\b|\\bvpc\\b|\\bdns\\b",
+      "weight": 4
+    }
+  ],
+  "off_stack": [
+    {
+      "label": "Front-end (React / Angular / Vue)",
+      "pattern": "\\breact(?:\\.js|js)?\\b|\\bangular\\b|\\bvue(?:\\.js|js)?\\b",
+      "penalty": 8
+    }
+  ],
+  "search_terms": [
+    "DevOps",
+    "SRE",
+    "Engenheiro Cloud",
+    "Analista de Infraestrutura Cloud"
+  ],
+  "github_repos": []
+}

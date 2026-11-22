@@ -1,0 +1,104 @@
+{
+  "id": "mobile",
+  "name": "Mobile (Android / iOS / multiplataforma)",
+  "description": "Apps nativos (Kotlin, Swift) e multiplataforma (Flutter, React Native).",
+  "titles": [
+    "\\bmobile\\b",
+    "\\bandroid\\b",
+    "\\bios\\b",
+    "\\bflutter\\b",
+    "\\breact\\s+native\\b",
+    "\\bswift\\b"
+  ],
+  "title_exclude": [],
+  "skills": [
+    {
+      "label": "Kotlin",
+      "pattern": "\\bkotlin\\b",
+      "weight": 16
+    },
+    {
+      "label": "Android",
+      "pattern": "\\bandroid\\b",
+      "weight": 16
+    },
+    {
+      "label": "Swift",
+      "pattern": "\\bswift\\b|\\bswiftui\\b",
+      "weight": 16
+    },
+    {
+      "label": "iOS",
+      "pattern": "\\bios\\b",
+      "weight": 14
+    },
+    {
+      "label": "Flutter / Dart",
+      "pattern": "\\bflutter\\b|\\bdart\\b",
+      "weight": 16
+    },
+    {
+      "label": "React Native",
+      "pattern": "\\breact\\s+native\\b",
+      "weight": 16
+    },
+    {
+      "label": "Jetpack Compose",
+      "pattern": "\\bjetpack\\s+compose\\b|\\bcompose\\b",
+      "weight": 6
+    },
+    {
+      "label": "Firebase",
+      "pattern": "\\bfirebase\\b",
+      "weight": 4
+    },
+    {
+      "label": "APIs REST",
+      "pattern": "\\b(?:api\\s*rest|apis?\\s*rest|restful|rest\\s*api)\\b",
+      "weight": 8
+    },
+    {
+      "label": "Publicação nas lojas",
+      "pattern": "\\bplay\\s+store\\b|\\bapp\\s+store\\b|\\bgoogle\\s+play\\b",
+      "weight": 3
+    },
+    {
+      "label": "Testes mobile",
+      "pattern": "\\bespresso\\b|\\bxctest\\b|\\bdetox\\b|\\bappium\\b",
+      "weight": 4
+    },
+    {
+      "label": "Git / GitHub",
+      "pattern": "\\bgit(?:hub|lab)?\\b",
+      "weight": 3
+    }
+  ],
+  "off_stack": [
+    {
+      "label": "Java / Spring",
+      "pattern": "\\bjava\\b|\\bspring\\b",
+      "penalty": 12
+    },
+    {
+      "label": "PHP / Laravel",
+      "pattern": "\\bphp\\b|\\blaravel\\b",
+      "penalty": 12
+    },
+    {
+      "label": "C# / .NET",
+      "pattern": "\\bc#(?!\\w)|(?<!\\w)\\.net\\b|\\bdotnet\\b",
+      "penalty": 12
+    }
+  ],
+  "search_terms": [
+    "Desenvolvedor Mobile",
+    "Desenvolvedor Android",
+    "Desenvolvedor iOS",
+    "Flutter",
+    "React Native"
+  ],
+  "github_repos": [
+    "androiddevbr/vagas",
+    "CocoaHeadsBrasil/vagas"
+  ]
+}

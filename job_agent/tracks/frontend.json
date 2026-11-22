@@ -1,0 +1,116 @@
+{
+  "id": "frontend",
+  "name": "Front-end",
+  "description": "Interfaces web com React, Angular ou Vue, TypeScript e CSS.",
+  "titles": [
+    "\\bfront[\\s-]*end\\b",
+    "\\bfrontend\\b",
+    "\\breact(?:\\.js|js)?\\b",
+    "\\bangular\\b",
+    "\\bvue(?:\\.js|js)?\\b",
+    "\\bnext(?:\\.js|js)\\b",
+    "\\bweb\\s+developer\\b"
+  ],
+  "title_exclude": [
+    "\\breact\\s+native\\b"
+  ],
+  "skills": [
+    {
+      "label": "React",
+      "pattern": "\\breact(?:\\.js|js)?\\b(?!\\s+native)",
+      "weight": 18
+    },
+    {
+      "label": "TypeScript",
+      "pattern": "\\btypescript\\b",
+      "weight": 14
+    },
+    {
+      "label": "JavaScript",
+      "pattern": "\\bjavascript\\b",
+      "weight": 12
+    },
+    {
+      "label": "Angular",
+      "pattern": "\\bangular\\b",
+      "weight": 14
+    },
+    {
+      "label": "Vue",
+      "pattern": "\\bvue(?:\\.js|js)?\\b",
+      "weight": 14
+    },
+    {
+      "label": "Next.js",
+      "pattern": "\\bnext(?:\\.js|js)\\b",
+      "weight": 8
+    },
+    {
+      "label": "HTML / CSS",
+      "pattern": "\\bhtml5?\\b|\\bcss3?\\b",
+      "weight": 8
+    },
+    {
+      "label": "Tailwind / Sass",
+      "pattern": "\\btailwind\\b|\\bsass\\b|\\bscss\\b|\\bstyled[\\s-]components\\b",
+      "weight": 5
+    },
+    {
+      "label": "Testes de front-end (Jest / Testing Library / Cypress)",
+      "pattern": "\\bjest\\b|\\btesting\\s+library\\b|\\bcypress\\b|\\bvitest\\b|\\bplaywright\\b",
+      "weight": 5
+    },
+    {
+      "label": "Acessibilidade",
+      "pattern": "\\bacessibilidade\\b|\\baccessibility\\b|\\bwcag\\b",
+      "weight": 4
+    },
+    {
+      "label": "Redux / Estado",
+      "pattern": "\\bredux\\b|\\bzustand\\b|\\bpinia\\b|\\bngrx\\b",
+      "weight": 4
+    },
+    {
+      "label": "Vite / Webpack",
+      "pattern": "\\bvite\\b|\\bwebpack\\b",
+      "weight": 3
+    },
+    {
+      "label": "Git / GitHub",
+      "pattern": "\\bgit(?:hub|lab)?\\b",
+      "weight": 3
+    }
+  ],
+  "off_stack": [
+    {
+      "label": "Java / Spring",
+      "pattern": "\\bjava\\b|\\bspring\\b",
+      "penalty": 12
+    },
+    {
+      "label": "C# / .NET",
+      "pattern": "\\bc#(?!\\w)|(?<!\\w)\\.net\\b|\\bdotnet\\b",
+      "penalty": 12
+    },
+    {
+      "label": "PHP / Laravel",
+      "pattern": "\\bphp\\b|\\blaravel\\b",
+      "penalty": 12
+    },
+    {
+      "label": "Go / Golang",
+      "pattern": "\\bgolang\\b",
+      "penalty": 12
+    }
+  ],
+  "search_terms": [
+    "Desenvolvedor Front-end",
+    "React",
+    "Angular",
+    "Frontend Developer"
+  ],
+  "github_repos": [
+    "frontendbr/vagas",
+    "react-brasil/vagas"
+  ]
+}

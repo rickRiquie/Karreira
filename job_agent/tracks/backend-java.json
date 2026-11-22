@@ -1,0 +1,125 @@
+{
+  "id": "backend-java",
+  "name": "Back-end Java / Kotlin",
+  "description": "APIs e microsserviços em Java (Spring) ou Kotlin.",
+  "titles": [
+    "\\bjava\\b",
+    "\\bspring\\b",
+    "\\bkotlin\\b(?!.*\\bandroid\\b)"
+  ],
+  "title_exclude": [
+    "\\bjavascript\\b(?!.*\\bjava\\b)",
+    "\\bandroid\\b"
+  ],
+  "skills": [
+    {
+      "label": "Java",
+      "pattern": "\\bjava\\b",
+      "weight": 20
+    },
+    {
+      "label": "Spring Boot",
+      "pattern": "\\bspring(?:\\s+boot)?\\b",
+      "weight": 16
+    },
+    {
+      "label": "Kotlin",
+      "pattern": "\\bkotlin\\b",
+      "weight": 10
+    },
+    {
+      "label": "Hibernate / JPA",
+      "pattern": "\\bhibernate\\b|\\bjpa\\b",
+      "weight": 6
+    },
+    {
+      "label": "Maven / Gradle",
+      "pattern": "\\bmaven\\b|\\bgradle\\b",
+      "weight": 4
+    },
+    {
+      "label": "Microsserviços",
+      "pattern": "\\bmicros?servi[cç]os?\\b|\\bmicroservices?\\b",
+      "weight": 6
+    },
+    {
+      "label": "APIs REST",
+      "pattern": "\\b(?:api\\s*rest|apis?\\s*rest|restful|rest\\s*api)\\b",
+      "weight": 8
+    },
+    {
+      "label": "SQL",
+      "pattern": "\\bsql\\b|\\bpostgres(?:ql)?\\b|\\bmysql\\b|\\bsql\\s+server\\b|\\boracle\\b",
+      "weight": 6
+    },
+    {
+      "label": "Nuvem (AWS / Azure / GCP)",
+      "pattern": "\\baws\\b|\\bazure\\b|\\bgcp\\b|\\bgoogle\\s+cloud\\b",
+      "weight": 6
+    },
+    {
+      "label": "Mensageria (Kafka / RabbitMQ)",
+      "pattern": "\\bkafka\\b|\\brabbitmq\\b",
+      "weight": 5
+    },
+    {
+      "label": "JUnit",
+      "pattern": "\\bjunit\\b|\\bmockito\\b",
+      "weight": 4
+    },
+    {
+      "label": "Git / GitHub",
+      "pattern": "\\bgit(?:hub|lab)?\\b",
+      "weight": 3
+    },
+    {
+      "label": "Docker",
+      "pattern": "\\bdocker\\b|\\bcontainers?\\b",
+      "weight": 5
+    },
+    {
+      "label": "Testes automatizados",
+      "pattern": "\\btestes?\\s+(?:automatizados|unitarios)\\b|\\btdd\\b|\\bunit\\s+tests?\\b",
+      "weight": 4
+    },
+    {
+      "label": "CI/CD",
+      "pattern": "\\bci/cd\\b|\\bgithub\\s+actions\\b|\\bjenkins\\b|\\bgitlab\\s+ci\\b",
+      "weight": 4
+    }
+  ],
+  "off_stack": [
+    {
+      "label": "Node.js",
+      "pattern": "\\bnode(?:\\.js|js)?\\b",
+      "penalty": 8
+    },
+    {
+      "label": "C# / .NET",
+      "pattern": "\\bc#(?!\\w)|(?<!\\w)\\.net\\b|\\bdotnet\\b",
+      "penalty": 12
+    },
+    {
+      "label": "PHP / Laravel",
+      "pattern": "\\bphp\\b|\\blaravel\\b",
+      "penalty": 12
+    },
+    {
+      "label": "Go / Golang",
+      "pattern": "\\bgolang\\b",
+      "penalty": 12
+    },
+    {
+      "label": "Ruby / Rails",
+      "pattern": "\\bruby\\b|\\brails\\b",
+      "penalty": 12
+    }
+  ],
+  "search_terms": [
+    "Desenvolvedor Java",
+    "Spring Boot",
+    "Java Backend",
+    "Kotlin Backend"
+  ],
+  "github_repos": []
+}

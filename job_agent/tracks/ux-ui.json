@@ -1,0 +1,104 @@
+{
+  "id": "ux-ui",
+  "name": "UX / UI Design",
+  "description": "Design de produto, pesquisa com usuários, interfaces e protótipos.",
+  "titles": [
+    "\\bdesigner\\b",
+    "\\bux\\b",
+    "\\bui\\b",
+    "\\bproduct\\s+designer\\b",
+    "\\bdesign\\s+de\\s+produto\\b",
+    "\\bux\\s*writer\\b"
+  ],
+  "title_exclude": [
+    "\\bdesigner\\s+grafico\\b(?!.*\\b(?:ux|ui)\\b)",
+    "\\bdesigner\\s+de\\s+interiores\\b",
+    "\\bmoda\\b"
+  ],
+  "skills": [
+    {
+      "label": "Figma",
+      "pattern": "\\bfigma\\b",
+      "weight": 18
+    },
+    {
+      "label": "Pesquisa com usuários",
+      "pattern": "\\bpesquisa\\s+com\\s+usuarios\\b|\\buser\\s+research\\b|\\bux\\s+research\\b|\\bentrevistas\\b",
+      "weight": 14
+    },
+    {
+      "label": "Prototipação",
+      "pattern": "\\bprototip\\w*\\b|\\bprototyp\\w*\\b|\\bwireframes?\\b",
+      "weight": 12
+    },
+    {
+      "label": "Design System",
+      "pattern": "\\bdesign\\s+system\\b",
+      "weight": 10
+    },
+    {
+      "label": "Testes de usabilidade",
+      "pattern": "\\busabilidade\\b|\\busability\\b",
+      "weight": 10
+    },
+    {
+      "label": "UI Design",
+      "pattern": "\\bui\\s+design\\b|\\binterface\\b",
+      "weight": 8
+    },
+    {
+      "label": "Design thinking",
+      "pattern": "\\bdesign\\s+thinking\\b|\\bdouble\\s+diamond\\b",
+      "weight": 6
+    },
+    {
+      "label": "Acessibilidade",
+      "pattern": "\\bacessibilidade\\b|\\baccessibility\\b|\\bwcag\\b",
+      "weight": 6
+    },
+    {
+      "label": "Arquitetura de informação",
+      "pattern": "\\barquitetura\\s+de\\s+informacao\\b|\\binformation\\s+architecture\\b",
+      "weight": 6
+    },
+    {
+      "label": "Métricas de produto",
+      "pattern": "\\bmetricas\\b|\\bmetrics\\b|\\banalytics\\b",
+      "weight": 4
+    },
+    {
+      "label": "HTML / CSS",
+      "pattern": "\\bhtml5?\\b|\\bcss3?\\b",
+      "weight": 3
+    },
+    {
+      "label": "Adobe XD / Sketch",
+      "pattern": "\\badobe\\s+xd\\b|\\bsketch\\b",
+      "weight": 4
+    }
+  ],
+  "off_stack": [
+    {
+      "label": "Java / Spring",
+      "pattern": "\\bjava\\b|\\bspring\\b",
+      "penalty": 12
+    },
+    {
+      "label": "C# / .NET",
+      "pattern": "\\bc#(?!\\w)|(?<!\\w)\\.net\\b|\\bdotnet\\b",
+      "penalty": 12
+    },
+    {
+      "label": "PHP / Laravel",
+      "pattern": "\\bphp\\b|\\blaravel\\b",
+      "penalty": 12
+    }
+  ],
+  "search_terms": [
+    "Product Designer",
+    "UX Designer",
+    "UI Designer",
+    "UX/UI"
+  ],
+  "github_repos": []
+}
