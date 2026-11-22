@@ -12,6 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from job_agent.models import LEVELS
+from job_agent.tracks import get_tracks
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 DB_PATH = DATA_DIR / "jobs.db"
@@ -361,6 +364,7 @@ def sanitize_profile(data: dict[str, Any]) -> dict[str, Any]:
         prefs: dict[str, Any] = {}
         for bool_key in (
             "allow_remote_brazil",
+            "allow_remote_international",
             "accept_hybrid_in_allowed_cities",
             "accept_onsite_in_allowed_cities",
         ):
@@ -376,6 +380,14 @@ def sanitize_profile(data: dict[str, Any]) -> dict[str, Any]:
         ):
             if list_key in raw_prefs:
                 prefs[list_key] = _clean_str_list(raw_prefs.get(list_key), 30, 120)
+        if "tracks" in raw_prefs:
+            available = get_tracks()
+            prefs["tracks"] = [
+                t for t in dict.fromkeys(_clean_str_list(raw_prefs.get("tracks"), 20, 40)) if t in available
+            ][:6]
+        if "target_levels" in raw_prefs:
+            chosen = {lvl.lower() for lvl in _clean_str_list(raw_prefs.get("target_levels"), 10, 20)}
+            prefs["target_levels"] = [lvl for lvl in LEVELS if lvl in chosen]
         if "max_required_years" in raw_prefs:
             try:
                 prefs["max_required_years"] = max(0, min(20, int(raw_prefs["max_required_years"])))

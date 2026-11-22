@@ -88,6 +88,13 @@
       "gupy",
       "github"
     ],
-    "min_keyword_score": 25
+    "min_keyword_score": 25,
+    "tracks": [
+      "backend-node"
+    ],
+    "target_levels": [
+      "junior"
+    ],
+    "allow_remote_international": false
   }
 }

@@ -13,6 +13,9 @@ VALID_STATUSES: tuple[str, ...] = (
     "ignorada",
 )
 
+# Níveis de senioridade, do menos ao mais sênior
+LEVELS: tuple[str, ...] = ("estagio", "junior", "pleno", "senior", "lideranca")
+
 VALID_MODALITIES: tuple[str, ...] = (
     "remoto",
     "hibrido_santos",
