@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, MotionConfig, motion, useScroll, useTransform } from "framer-motion";
 import { api } from "./api";
+import { nextThemeChoice, useTheme } from "./theme";
 import { CommandBar, type JobsViewMode } from "./components/CommandBar";
 import { JobsView } from "./components/JobsView";
 import { ManualJobModal } from "./components/ManualJobModal";
@@ -23,13 +24,7 @@ import type {
 } from "./types";
 
 export function App() {
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    try {
-      return localStorage.getItem("jh_theme") === "dark" ? "dark" : "light";
-    } catch {
-      return "light";
-    }
-  });
+  const { choice: themeChoice, resolved: theme, setChoice: setThemeChoice } = useTheme();
 
   const [activeTab, setActiveTab] = useState<TabKey>("jobs");
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -84,15 +79,6 @@ export function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4200);
   }, []);
-
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-    try {
-      localStorage.setItem("jh_theme", theme);
-    } catch {
-      // Ignore storage error
-    }
-  }, [theme]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query), 240);
@@ -469,7 +455,8 @@ export function App() {
             profile={profile}
             health={health}
             theme={theme}
-            onToggleTheme={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+            themeChoice={themeChoice}
+            onToggleTheme={() => setThemeChoice(nextThemeChoice(themeChoice))}
             searchRunning={searchRunning}
             onStartSearch={handleStartSearch}
             onOpenManual={() => setManualModalOpen(true)}

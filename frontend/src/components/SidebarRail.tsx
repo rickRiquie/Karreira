@@ -13,6 +13,12 @@ import {
 import type { HealthResponse, Profile, TabKey } from "../types";
 import { ScoreRing } from "./ui/ScoreRing";
 
+const THEME_TITLES = {
+  light: "Tema claro (clique para escuro)",
+  dark: "Tema escuro (clique para seguir o sistema)",
+  system: "Tema do sistema (clique para claro)",
+} as const;
+
 interface SidebarRailProps {
   activeTab: TabKey;
   onSelectTab: (tab: TabKey) => void;
@@ -21,6 +27,7 @@ interface SidebarRailProps {
   profile: Profile | null;
   health: HealthResponse | null;
   theme: "light" | "dark";
+  themeChoice: "light" | "dark" | "system";
   onToggleTheme: () => void;
   searchRunning: boolean;
   onStartSearch: () => void;
@@ -48,6 +55,7 @@ export function SidebarRail({
   profile,
   health,
   theme,
+  themeChoice,
   onToggleTheme,
   searchRunning,
   onStartSearch,
@@ -286,7 +294,7 @@ export function SidebarRail({
               whileTap={{ scale: 0.92 }}
               onClick={onToggleTheme}
               aria-label="Alternar tema"
-              title={theme === "light" ? "Ativar modo escuro" : "Ativar modo claro"}
+              title={THEME_TITLES[themeChoice]}
               className="w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer transition-colors overflow-hidden shrink-0"
               style={{
                 backgroundColor: "var(--bg-card)",
