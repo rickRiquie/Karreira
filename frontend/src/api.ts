@@ -1,0 +1,163 @@
+import type {
+  GeminiModelInfo,
+  HealthResponse,
+  Job,
+  JobStatus,
+  Profile,
+  PublicSettings,
+  SearchRun,
+  SearchStatusResponse,
+  Stats,
+} from "./types";
+
+interface FetchOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
+export async function apiFetch<T>(url: string, options: FetchOptions = {}): Promise<T> {
+  const { timeoutMs = 65000, headers = {}, ...rest } = options;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      headers: {
+        "Content-Type": "application/json",
+        "X-Karreira-Request": "1",
+        ...headers,
+      },
+      signal: controller.signal,
+      ...rest,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error("Tempo limite excedido ao aguardar resposta do servidor.");
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
+
+  const rawText = await res.text();
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+  } catch {
+    parsed = { error: rawText };
+  }
+
+  if (!res.ok) {
+    const errMsg =
+      typeof parsed.error === "string" && parsed.error
+        ? parsed.error
+        : `Erro HTTP ${res.status}`;
+    throw new Error(errMsg);
+  }
+  return parsed as T;
+}
+
+export const api = {
+  health: () => apiFetch<HealthResponse>("/api/health"),
+
+  listJobs: (params: {
+    status?: string;
+    modality?: string;
+    source?: string;
+    minScore?: number;
+    query?: string;
+    sort?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set("status", params.status);
+    if (params.modality) qs.set("modality", params.modality);
+    if (params.source) qs.set("source", params.source);
+    if (params.minScore && params.minScore > 0) qs.set("min_score", String(params.minScore));
+    if (params.query?.trim()) qs.set("q", params.query.trim());
+    if (params.sort) qs.set("sort", params.sort);
+    return apiFetch<{ jobs: Job[]; stats: Stats }>(`/api/jobs?${qs.toString()}`);
+  },
+
+  getJob: (id: number) => apiFetch<{ job: Job }>(`/api/jobs/${id}`),
+
+  patchJob: (id: number, payload: { status?: JobStatus; notes?: string }) =>
+    apiFetch<{ job: Job; stats: Stats }>(`/api/jobs/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteJob: (id: number) =>
+    apiFetch<{ deleted: boolean; stats: Stats }>(`/api/jobs/${id}`, {
+      method: "DELETE",
+    }),
+
+  pruneJobs: () =>
+    apiFetch<{ checked: number; removed: number; kept: number; stats: Stats }>(
+      "/api/jobs/prune",
+      { method: "POST", body: "{}" }
+    ),
+
+  analyzeJob: (id: number) =>
+    apiFetch<{ job: Job; stats: Stats }>(`/api/jobs/${id}/analyze`, {
+      method: "POST",
+      body: "{}",
+      timeoutMs: 90000,
+    }),
+
+  addManualJob: (payload: {
+    title: string;
+    company: string;
+    url: string;
+    location: string;
+    modality: string;
+    seniority: string;
+    description: string;
+    run_ai: boolean;
+  }) =>
+    apiFetch<{ job: Job; ai_error: string; stats: Stats }>("/api/manual-job", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      timeoutMs: 90000,
+    }),
+
+  startSearch: (sources: string[], useAi: boolean) =>
+    apiFetch<{ started: boolean; search: SearchStatusResponse["search"] }>("/api/search", {
+      method: "POST",
+      body: JSON.stringify({ sources, use_ai: useAi }),
+    }),
+
+  searchStatus: () => apiFetch<SearchStatusResponse>("/api/search/status"),
+
+  listRuns: () => apiFetch<{ runs: SearchRun[] }>("/api/runs"),
+
+  getProfile: () => apiFetch<{ profile: Profile }>("/api/profile"),
+
+  saveProfile: (profile: Profile) =>
+    apiFetch<{ profile: Profile }>("/api/profile", {
+      method: "PUT",
+      body: JSON.stringify(profile),
+    }),
+
+  getSettings: () => apiFetch<{ settings: PublicSettings }>("/api/settings"),
+
+  saveSettings: (payload: {
+    gemini_api_key?: string;
+    gemini_model?: string;
+    github_token?: string;
+    max_ai_analyses_per_run?: number;
+    clear_gemini_key?: boolean;
+  }) =>
+    apiFetch<{ settings: PublicSettings }>("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  testGemini: (payload: { gemini_api_key: string; gemini_model: string }) =>
+    apiFetch<{ ok: boolean; model: string; models: GeminiModelInfo[] }>(
+      "/api/settings/test-gemini",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+};

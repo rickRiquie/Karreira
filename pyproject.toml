@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "karreira"
+version = "1.0.0"
+description = "Karreira — Agente autônomo em Python para busca, filtragem e análise de vagas com Gemini API e painel web local."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+karreira = "job_agent.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["job_agent*"]

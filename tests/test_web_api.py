@@ -1,0 +1,184 @@
+"""Testes de integração do servidor HTTP local e contratos JSON da API."""
+
+import json
+import os
+import stat
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from job_agent.config import load_profile, save_profile
+from job_agent.db import JobDatabase
+from job_agent.web.server import WebAppContext, create_server
+
+# Perfil fictício: os testes não dependem do data/profile.json (dados pessoais, fora do Git)
+PROFILE_PATH = Path(__file__).resolve().parent / "fixtures" / "profile.json"
+
+
+class TestWebAPI(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        tmp_path = Path(self.tmp_dir.name)
+        self.db = JobDatabase(tmp_path / "web_test.db")
+        self.db.init_db()
+
+        self.profile_path = tmp_path / "profile.json"
+        save_profile(self.profile_path, load_profile(PROFILE_PATH))
+
+        self.env_path = tmp_path / ".env"
+        self.ctx = WebAppContext(
+            db=self.db,
+            profile_path=self.profile_path,
+            env_path=self.env_path,
+        )
+        self.server = create_server("127.0.0.1", 0, self.ctx)
+        self.port = self.server.server_address[1]
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=3)
+        self.tmp_dir.cleanup()
+
+    def _request(self, method: str, path: str, body: dict | None = None) -> tuple[int, str, dict]:
+        data = None
+        headers = {"X-Karreira-Request": "1"}
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(
+            f"{self.base_url}{path}", data=data, headers=headers, method=method
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, resp.read().decode("utf-8"), dict(resp.headers)
+        except urllib.error.HTTPError as exc:
+            try:
+                return exc.code, exc.read().decode("utf-8"), dict(exc.headers)
+            finally:
+                exc.close()
+
+    def test_full_web_api_flow(self) -> None:
+        # 1. HTML e Health
+        code, html_body, _ = self._request("GET", "/")
+        self.assertEqual(code, 200)
+        self.assertIn("Karreira", html_body)
+
+        code, health_raw, _ = self._request("GET", "/api/health")
+        self.assertEqual(code, 200)
+        health = json.loads(health_raw)
+        self.assertTrue(health["ok"])
+
+        # 2. Profile
+        code, prof_raw, _ = self._request("GET", "/api/profile")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(prof_raw)["profile"]["name"], "Candidato Teste da Silva")
+
+        # 3. Cadastrar vaga manual sem chave Gemini (cai para heurística limpa)
+        code, created_raw, _ = self._request(
+            "POST",
+            "/api/manual-job",
+            {
+                "title": "Desenvolvedor Node.js Júnior",
+                "company": "FinTech Brasil",
+                "url": "https://linkedin.com/jobs/view/999",
+                "location": "Remoto - Brasil",
+                "modality": "remoto",
+                "seniority": "junior",
+                "description": "APIs REST com Node.js, TypeScript, MySQL, Docker, AWS e OWASP.",
+                "run_ai": False,
+            },
+        )
+        self.assertEqual(code, 201)
+        created = json.loads(created_raw)
+        job_id = created["job"]["id"]
+        self.assertGreaterEqual(created["job"]["match_score"], 75)
+
+        # 4. Listagem e Detalhe
+        code, list_raw, _ = self._request("GET", "/api/jobs")
+        self.assertEqual(code, 200)
+        self.assertEqual(len(json.loads(list_raw)["jobs"]), 1)
+
+        code, detail_raw, _ = self._request("GET", f"/api/jobs/{job_id}")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(detail_raw)["job"]["company"], "FinTech Brasil")
+
+        # 5. Atualizar status e notas via PATCH
+        code, patch_raw, _ = self._request(
+            "PATCH",
+            f"/api/jobs/{job_id}",
+            {"status": "aplicada", "notes": "Candidatura enviada via LinkedIn"},
+        )
+        self.assertEqual(code, 200)
+        patched = json.loads(patch_raw)["job"]
+        self.assertEqual(patched["status"], "aplicada")
+        self.assertEqual(patched["notes"], "Candidatura enviada via LinkedIn")
+
+        # 6. Exportações Markdown e CSV
+        code, md_body, _ = self._request("GET", "/api/export?format=markdown")
+        self.assertEqual(code, 200)
+        self.assertIn("FinTech Brasil", md_body)
+
+        code, csv_body, _ = self._request("GET", "/api/export?format=csv")
+        self.assertEqual(code, 200)
+        self.assertIn("FinTech Brasil", csv_body)
+
+        # 7. Settings: salvar chave, verificar máscara e permissão 0o600
+        code, set_raw, _ = self._request(
+            "PUT",
+            "/api/settings",
+            {
+                "gemini_api_key": "AIzaSecretTestKey987654",
+                "gemini_model": "gemini-3.5-flash-lite",
+            },
+        )
+        self.assertEqual(code, 200)
+        settings_json = json.loads(set_raw)["settings"]
+        self.assertTrue(settings_json["gemini_configured"])
+        self.assertNotIn("AIzaSecretTestKey987654", set_raw)
+        self.assertEqual(settings_json["gemini_api_key_masked"], "AIza...7654")
+
+        code, get_set_raw, _ = self._request("GET", "/api/settings")
+        self.assertEqual(code, 200)
+        self.assertNotIn("AIzaSecretTestKey987654", get_set_raw)
+
+        file_mode = stat.S_IMODE(os.stat(self.env_path).st_mode)
+        self.assertEqual(file_mode, 0o600)
+
+        # 8. Proteção contra path traversal em /static
+        code, _, _ = self._request("GET", "/static/../config.py")
+        self.assertEqual(code, 404)
+
+        # 8b. Prune endpoint limpa apenas 'nova' fora do perfil e preserva 'aplicada'
+        self.db.upsert_job(
+            {
+                "source": "gupy",
+                "title": "Pessoa Desenvolvedora Fullstack Go/Node.js - Pleno",
+                "company": "Mplan",
+                "url": "https://mplan.gupy.io/jobs/999",
+                "modality": "remoto",
+                "seniority": "pleno",
+                "description": "Go, Node.js, Pleno",
+                "match_score": 40,
+            }
+        )
+        code, prune_raw, _ = self._request("POST", "/api/jobs/prune", {})
+        self.assertEqual(code, 200)
+        prune_data = json.loads(prune_raw)
+        self.assertEqual(prune_data["removed"], 1)
+        self.assertEqual(prune_data["stats"]["total"], 1)
+
+        # 9. Exclusão
+        code, del_raw, _ = self._request("DELETE", f"/api/jobs/{job_id}")
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(del_raw)["deleted"])
+
+
+if __name__ == "__main__":
+    unittest.main()

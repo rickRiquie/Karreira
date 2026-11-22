@@ -1,0 +1,31 @@
+# Variáveis de ambiente e segredos
+.env
+.env.*
+!.env.example
+.*.tmp
+
+# Banco de dados SQLite local e arquivos auxiliares
+data/*.db
+data/*.db-wal
+data/*.db-shm
+
+# Dados pessoais (currículo/perfil) e logs locais
+data/profile.json
+data/*.log
+
+# Cache Python e testes
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Ambientes virtuais e builds
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+frontend/node_modules/
+frontend/dist/

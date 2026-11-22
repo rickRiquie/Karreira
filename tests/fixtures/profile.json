@@ -1,0 +1,93 @@
+{
+  "name": "Candidato Teste da Silva",
+  "location": "Santos - SP",
+  "target_role": "Desenvolvedor Back-end Júnior",
+  "summary": "Perfil fictício usado apenas nos testes automatizados: desenvolvedor back-end júnior com Node.js, TypeScript, APIs REST, bancos SQL/NoSQL, Docker e AWS.",
+  "core_skills": [
+    "Node.js",
+    "TypeScript",
+    "JavaScript",
+    "APIs REST",
+    "Microsserviços",
+    "MySQL",
+    "MongoDB",
+    "Sequelize",
+    "Mongoose",
+    "Docker",
+    "AWS",
+    "Git",
+    "GitHub",
+    "Linux",
+    "Bash",
+    "Python",
+    "Deluge"
+  ],
+  "differentials": [
+    "Projetos pessoais com Node.js e TypeScript",
+    "Noções de segurança OWASP Top 10",
+    "Certificação de nuvem (exemplo)"
+  ],
+  "experience": [
+    {
+      "role": "Desenvolvedor Back-end",
+      "company": "Empresa Exemplo Alfa",
+      "period": "2025 - atual",
+      "highlights": [
+        "Integrações REST em produção",
+        "Automação de regras de negócio"
+      ]
+    },
+    {
+      "role": "Estagiário de Desenvolvimento",
+      "company": "Empresa Exemplo Beta",
+      "period": "2024 - 2025",
+      "highlights": [
+        "APIs com Node.js e TypeScript",
+        "Testes automatizados"
+      ]
+    }
+  ],
+  "languages": {
+    "portugues": "nativo",
+    "ingles": "intermediario"
+  },
+  "preferences": {
+    "allow_remote_brazil": true,
+    "allowed_local_cities": [
+      "Santos"
+    ],
+    "allowed_local_states": [
+      "SP",
+      "São Paulo"
+    ],
+    "accept_hybrid_in_allowed_cities": true,
+    "accept_onsite_in_allowed_cities": true,
+    "preferred_seniority": [
+      "junior"
+    ],
+    "exclude_seniority": [
+      "pleno",
+      "senior",
+      "staff",
+      "principal",
+      "especialista",
+      "tech lead",
+      "estagio"
+    ],
+    "max_required_years": 2,
+    "search_queries": [
+      "Node.js Junior",
+      "Desenvolvedor Backend Junior",
+      "TypeScript Junior",
+      "Node.js"
+    ],
+    "enabled_sources": [
+      "linkedin",
+      "programathor",
+      "vagas_com",
+      "gupy",
+      "github"
+    ],
+    "min_keyword_score": 25
+  }
+}

@@ -1,0 +1,634 @@
+"""Camada de persistência SQLite com WAL e conexões curtas thread-safe."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from job_agent.models import JobAnalysis, VALID_STATUSES
+
+_TRACKING_PARAM_PREFIXES = ("utm_",)
+_TRACKING_PARAM_NAMES = frozenset(
+    {"fbclid", "gclid", "mc_cid", "mc_eid", "ref", "source", "trk", "referrer"}
+)
+
+
+def utc_now_iso() -> str:
+    """Retorna timestamp ISO 8601 em UTC sem microssegundos."""
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _enforce_private_db_permissions(db_path: Path) -> None:
+    """Restringe permissões do diretório data/ (0o700) e arquivos SQLite (0o600)."""
+    try:
+        if db_path.parent.name == "data" and db_path.parent.exists():
+            os.chmod(db_path.parent, 0o700)
+    except OSError:
+        pass
+    for candidate in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+        try:
+            if candidate.exists():
+                os.chmod(candidate, 0o600)
+        except OSError:
+            pass
+
+
+def _sanitize_job_url(url: str) -> str:
+    """Mantém apenas URLs HTTP/HTTPS válidas, bloqueando esquemas como javascript: ou file:."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlsplit(raw)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return ""
+    return raw[:2048]
+
+
+def normalize_url(url: str) -> str:
+    """Normaliza uma URL removendo parâmetros de tracking e barra final."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlsplit(raw)
+    scheme = parsed.scheme.lower()
+    netloc = parsed.netloc.lower()
+    if scheme not in ("http", "https") or not netloc:
+        return ""
+
+    path = parsed.path.rstrip("/") or "/"
+    filtered_params = [
+        (k, v)
+        for k, v in parse_qsl(parsed.query, keep_blank_values=False)
+        if not k.lower().startswith(_TRACKING_PARAM_PREFIXES)
+        and k.lower() not in _TRACKING_PARAM_NAMES
+    ]
+    filtered_params.sort()
+    query = urlencode(filtered_params)
+    return urlunsplit((scheme, netloc, path, query, ""))
+
+
+def compute_fingerprint(url: str, source: str, company: str, title: str) -> str:
+    """Gera identificador único determinístico para deduplicação de vagas."""
+    norm_url = normalize_url(url)
+    if norm_url:
+        payload = f"url:{norm_url}"
+    else:
+        src = " ".join((source or "").lower().split())
+        comp = " ".join((company or "").lower().split())
+        ttl = " ".join((title or "").lower().split())
+        payload = f"meta:{src}|{comp}|{ttl}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _safe_json_loads(raw: str | None, default: Any) -> Any:
+    if not raw:
+        return default
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return default
+
+
+def _row_to_job_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "fingerprint": row["fingerprint"],
+        "source": row["source"],
+        "title": row["title"],
+        "company": row["company"],
+        "url": row["url"],
+        "location": row["location"],
+        "modality": row["modality"],
+        "seniority": row["seniority"],
+        "salary": row["salary"],
+        "description": row["description"],
+        "tags": _safe_json_loads(row["tags_json"], []),
+        "match_score": row["match_score"],
+        "analysis_source": row["analysis_source"],
+        "ai_summary": row["ai_summary"],
+        "ai_strengths": _safe_json_loads(row["ai_strengths_json"], []),
+        "ai_gaps": _safe_json_loads(row["ai_gaps_json"], []),
+        "ai_cv_tips": _safe_json_loads(row["ai_cv_tips_json"], []),
+        "ai_pitch": row["ai_pitch"],
+        "status": row["status"],
+        "notes": row["notes"],
+        "published_at": row["published_at"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _row_to_run_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "started_at": row["started_at"],
+        "finished_at": row["finished_at"],
+        "sources": _safe_json_loads(row["sources_json"], []),
+        "status": row["status"],
+        "total_fetched": row["total_fetched"],
+        "filtered_out": row["filtered_out"],
+        "new_jobs": row["new_jobs"],
+        "updated_jobs": row["updated_jobs"],
+        "ai_analyzed": row["ai_analyzed"],
+        "errors": _safe_json_loads(row["errors_json"], []),
+    }
+
+
+class JobDatabase:
+    """Gerencia operações SQLite de vagas e histórico de execuções."""
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = Path(db_path)
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.db_path, timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+            _enforce_private_db_permissions(self.db_path)
+
+    def init_db(self) -> None:
+        """Cria tabelas e índices caso ainda não existam."""
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS jobs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    fingerprint TEXT NOT NULL UNIQUE,
+                    source TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    company TEXT NOT NULL,
+                    url TEXT NOT NULL DEFAULT '',
+                    location TEXT NOT NULL DEFAULT '',
+                    modality TEXT NOT NULL DEFAULT 'nao_informado',
+                    seniority TEXT NOT NULL DEFAULT 'nao_informado',
+                    salary TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '',
+                    tags_json TEXT NOT NULL DEFAULT '[]',
+                    match_score INTEGER NOT NULL DEFAULT 0,
+                    analysis_source TEXT NOT NULL DEFAULT 'heuristic',
+                    ai_summary TEXT NOT NULL DEFAULT '',
+                    ai_strengths_json TEXT NOT NULL DEFAULT '[]',
+                    ai_gaps_json TEXT NOT NULL DEFAULT '[]',
+                    ai_cv_tips_json TEXT NOT NULL DEFAULT '[]',
+                    ai_pitch TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'nova',
+                    notes TEXT NOT NULL DEFAULT '',
+                    published_at TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+                CREATE INDEX IF NOT EXISTS idx_jobs_score ON jobs(match_score DESC);
+                CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS search_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT NOT NULL DEFAULT '',
+                    sources_json TEXT NOT NULL DEFAULT '[]',
+                    status TEXT NOT NULL DEFAULT 'running',
+                    total_fetched INTEGER NOT NULL DEFAULT 0,
+                    filtered_out INTEGER NOT NULL DEFAULT 0,
+                    new_jobs INTEGER NOT NULL DEFAULT 0,
+                    updated_jobs INTEGER NOT NULL DEFAULT 0,
+                    ai_analyzed INTEGER NOT NULL DEFAULT 0,
+                    errors_json TEXT NOT NULL DEFAULT '[]'
+                );
+                """
+            )
+
+    def upsert_job(self, job_data: dict[str, Any]) -> tuple[int, bool]:
+        """Insere ou atualiza vaga preservando status, notas e análise Gemini."""
+        url = _sanitize_job_url(str(job_data.get("url") or ""))
+        source = str(job_data.get("source") or "manual").strip()[:60]
+        company = str(job_data.get("company") or "Não informada").strip()[:200]
+        title = str(job_data.get("title") or "").strip()[:300]
+        location = str(job_data.get("location") or "").strip()[:200]
+        modality = str(job_data.get("modality") or "nao_informado").strip()[:40]
+        seniority = str(job_data.get("seniority") or "nao_informado").strip()[:40]
+        salary = str(job_data.get("salary") or "").strip()[:120]
+        description = str(job_data.get("description") or "")[:25000]
+        ai_summary = str(job_data.get("ai_summary") or "")[:4000]
+        ai_pitch = str(job_data.get("ai_pitch") or "")[:4000]
+        notes = str(job_data.get("notes") or "")[:10000]
+        published_at = str(job_data.get("published_at") or "").strip()[:60]
+        fingerprint = job_data.get("fingerprint") or compute_fingerprint(
+            url, source, company, title
+        )
+        now = utc_now_iso()
+
+        tags_json = json.dumps(job_data.get("tags") or [], ensure_ascii=False)
+        strengths_json = json.dumps(
+            job_data.get("ai_strengths") or [], ensure_ascii=False
+        )
+        gaps_json = json.dumps(job_data.get("ai_gaps") or [], ensure_ascii=False)
+        tips_json = json.dumps(job_data.get("ai_cv_tips") or [], ensure_ascii=False)
+
+        incoming_analysis_src = job_data.get("analysis_source") or "heuristic"
+        initial_status = job_data.get("status") or "nova"
+        if initial_status not in VALID_STATUSES:
+            initial_status = "nova"
+
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT id, analysis_source FROM jobs WHERE fingerprint = ?",
+                (fingerprint,),
+            ).fetchone()
+
+            if existing is None:
+                cursor = conn.execute(
+                    """
+                    INSERT INTO jobs (
+                        fingerprint, source, title, company, url, location,
+                        modality, seniority, salary, description, tags_json,
+                        match_score, analysis_source, ai_summary,
+                        ai_strengths_json, ai_gaps_json, ai_cv_tips_json,
+                        ai_pitch, status, notes, published_at, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        fingerprint,
+                        source,
+                        title,
+                        company,
+                        url,
+                        location,
+                        modality,
+                        seniority,
+                        salary,
+                        description,
+                        tags_json,
+                        int(job_data.get("match_score") or 0),
+                        incoming_analysis_src,
+                        ai_summary,
+                        strengths_json,
+                        gaps_json,
+                        tips_json,
+                        ai_pitch,
+                        initial_status,
+                        notes,
+                        published_at,
+                        now,
+                        now,
+                    ),
+                )
+                return int(cursor.lastrowid), True
+
+            job_id = int(existing["id"])
+            preserve_gemini = (
+                existing["analysis_source"] == "gemini"
+                and incoming_analysis_src != "gemini"
+            )
+
+            if preserve_gemini:
+                conn.execute(
+                    """
+                    UPDATE jobs SET
+                        title = ?,
+                        company = ?,
+                        url = CASE WHEN ? != '' THEN ? ELSE url END,
+                        location = CASE WHEN ? != '' THEN ? ELSE location END,
+                        modality = ?,
+                        seniority = ?,
+                        salary = CASE WHEN ? != '' THEN ? ELSE salary END,
+                        description = CASE WHEN length(?) > length(description) THEN ? ELSE description END,
+                        tags_json = ?,
+                        published_at = CASE WHEN ? != '' THEN ? ELSE published_at END,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        title,
+                        company,
+                        url,
+                        url,
+                        location,
+                        location,
+                        modality,
+                        seniority,
+                        salary,
+                        salary,
+                        description,
+                        description,
+                        tags_json,
+                        published_at,
+                        published_at,
+                        now,
+                        job_id,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE jobs SET
+                        title = ?,
+                        company = ?,
+                        url = CASE WHEN ? != '' THEN ? ELSE url END,
+                        location = CASE WHEN ? != '' THEN ? ELSE location END,
+                        modality = ?,
+                        seniority = ?,
+                        salary = CASE WHEN ? != '' THEN ? ELSE salary END,
+                        description = CASE WHEN length(?) > length(description) THEN ? ELSE description END,
+                        tags_json = ?,
+                        match_score = ?,
+                        analysis_source = ?,
+                        ai_summary = ?,
+                        ai_strengths_json = ?,
+                        ai_gaps_json = ?,
+                        ai_cv_tips_json = ?,
+                        ai_pitch = ?,
+                        published_at = CASE WHEN ? != '' THEN ? ELSE published_at END,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        title,
+                        company,
+                        url,
+                        url,
+                        location,
+                        location,
+                        modality,
+                        seniority,
+                        salary,
+                        salary,
+                        description,
+                        description,
+                        tags_json,
+                        int(job_data.get("match_score") or 0),
+                        incoming_analysis_src,
+                        ai_summary,
+                        strengths_json,
+                        gaps_json,
+                        tips_json,
+                        ai_pitch,
+                        published_at,
+                        published_at,
+                        now,
+                        job_id,
+                    ),
+                )
+            return job_id, False
+
+    def update_job_analysis(self, job_id: int, analysis: JobAnalysis) -> bool:
+        """Atualiza campos de análise de compatibilidade para uma vaga existente."""
+        now = utc_now_iso()
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE jobs SET
+                    match_score = ?,
+                    analysis_source = ?,
+                    ai_summary = ?,
+                    ai_strengths_json = ?,
+                    ai_gaps_json = ?,
+                    ai_cv_tips_json = ?,
+                    ai_pitch = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    max(0, min(100, int(analysis.match_score))),
+                    analysis.analysis_source,
+                    analysis.summary,
+                    json.dumps(analysis.strengths, ensure_ascii=False),
+                    json.dumps(analysis.gaps, ensure_ascii=False),
+                    json.dumps(analysis.cv_tips, ensure_ascii=False),
+                    analysis.pitch,
+                    now,
+                    job_id,
+                ),
+            )
+            return cursor.rowcount > 0
+
+    def update_job_user_fields(
+        self, job_id: int, status: str | None = None, notes: str | None = None
+    ) -> dict[str, Any] | None:
+        """Atualiza status e/ou anotações pessoais da vaga."""
+        updates: list[str] = []
+        params: list[Any] = []
+
+        if status is not None:
+            if status not in VALID_STATUSES:
+                raise ValueError(
+                    f"Status inválido '{status}'. Valores válidos: {', '.join(VALID_STATUSES)}"
+                )
+            updates.append("status = ?")
+            params.append(status)
+
+        if notes is not None:
+            updates.append("notes = ?")
+            params.append(str(notes)[:10000])
+
+        if not updates:
+            return self.get_job(job_id)
+
+        updates.append("updated_at = ?")
+        params.append(utc_now_iso())
+        params.append(job_id)
+
+        with self._connect() as conn:
+            cursor = conn.execute(
+                f"UPDATE jobs SET {', '.join(updates)} WHERE id = ?",
+                tuple(params),
+            )
+            if cursor.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            return _row_to_job_dict(row) if row else None
+
+    def get_job(self, job_id: int) -> dict[str, Any] | None:
+        """Retorna uma vaga pelo ID ou None."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            return _row_to_job_dict(row) if row else None
+
+    def delete_job(self, job_id: int) -> bool:
+        """Remove uma vaga do banco pelo ID."""
+        with self._connect() as conn:
+            cursor = conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+            return cursor.rowcount > 0
+
+    def list_jobs(
+        self,
+        status: str | None = None,
+        modality: str | None = None,
+        source: str | None = None,
+        min_score: int = 0,
+        query: str | None = None,
+        sort: str = "score",
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Lista vagas com filtros parametrizados e ordenação segura."""
+        clauses: list[str] = []
+        params: list[Any] = []
+
+        if status:
+            if status not in VALID_STATUSES:
+                raise ValueError(f"Status inválido: {status}")
+            clauses.append("status = ?")
+            params.append(status)
+
+        if modality:
+            clauses.append("modality = ?")
+            params.append(modality)
+
+        if source:
+            clauses.append("source = ?")
+            params.append(source)
+
+        if min_score and min_score > 0:
+            clauses.append("match_score >= ?")
+            params.append(int(min_score))
+
+        if query and query.strip():
+            like_q = f"%{query.strip()}%"
+            clauses.append(
+                "(title LIKE ? OR company LIKE ? OR description LIKE ? OR tags_json LIKE ? OR location LIKE ?)"
+            )
+            params.extend([like_q, like_q, like_q, like_q, like_q])
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+        order_map = {
+            "score": "match_score DESC, created_at DESC",
+            "recent": "created_at DESC, match_score DESC",
+            "published": "published_at DESC, match_score DESC",
+        }
+        order_sql = order_map.get(sort, order_map["score"])
+        safe_limit = max(1, min(1000, int(limit)))
+        params.append(safe_limit)
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM jobs {where_sql} ORDER BY {order_sql} LIMIT ?",
+                tuple(params),
+            ).fetchall()
+            return [_row_to_job_dict(r) for r in rows]
+
+    def get_jobs_pending_ai(self, limit: int = 12) -> list[dict[str, Any]]:
+        """Retorna vagas ainda sem análise Gemini priorizadas pelo score heurístico."""
+        safe_limit = max(1, min(100, int(limit)))
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM jobs
+                WHERE analysis_source != 'gemini' AND status != 'ignorada'
+                ORDER BY match_score DESC, created_at DESC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+            return [_row_to_job_dict(r) for r in rows]
+
+    def get_stats(self) -> dict[str, Any]:
+        """Retorna contagens agregadas de vagas por status e qualidade."""
+        by_status = {s: 0 for s in VALID_STATUSES}
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM jobs GROUP BY status"
+            ).fetchall()
+            for r in rows:
+                if r["status"] in by_status:
+                    by_status[r["status"]] = int(r["cnt"])
+
+            total = sum(by_status.values())
+            high_match = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM jobs WHERE match_score >= 75 AND status != 'ignorada'"
+                ).fetchone()[0]
+            )
+            gemini_analyzed = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM jobs WHERE analysis_source = 'gemini'"
+                ).fetchone()[0]
+            )
+            heuristic_only = total - gemini_analyzed
+
+        return {
+            "total": total,
+            "high_match": high_match,
+            "gemini_analyzed": gemini_analyzed,
+            "heuristic_only": heuristic_only,
+            "by_status": by_status,
+        }
+
+    def create_search_run(self, sources: list[str]) -> int:
+        """Registra início de uma execução de busca."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO search_runs (started_at, sources_json, status)
+                VALUES (?, ?, 'running')
+                """,
+                (utc_now_iso(), json.dumps(sources, ensure_ascii=False)),
+            )
+            return int(cursor.lastrowid)
+
+    def finish_search_run(
+        self,
+        run_id: int,
+        status: str,
+        total_fetched: int,
+        filtered_out: int,
+        new_jobs: int,
+        updated_jobs: int,
+        ai_analyzed: int,
+        errors: list[str],
+    ) -> None:
+        """Finaliza o registro de execução com métricas e eventuais erros."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE search_runs SET
+                    finished_at = ?,
+                    status = ?,
+                    total_fetched = ?,
+                    filtered_out = ?,
+                    new_jobs = ?,
+                    updated_jobs = ?,
+                    ai_analyzed = ?,
+                    errors_json = ?
+                WHERE id = ?
+                """,
+                (
+                    utc_now_iso(),
+                    status,
+                    int(total_fetched),
+                    int(filtered_out),
+                    int(new_jobs),
+                    int(updated_jobs),
+                    int(ai_analyzed),
+                    json.dumps(errors, ensure_ascii=False),
+                    run_id,
+                ),
+            )
+
+    def list_search_runs(self, limit: int = 30) -> list[dict[str, Any]]:
+        """Retorna histórico das últimas execuções de busca."""
+        safe_limit = max(1, min(100, int(limit)))
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM search_runs ORDER BY id DESC LIMIT ?",
+                (safe_limit,),
+            ).fetchall()
+            return [_row_to_run_dict(r) for r in rows]

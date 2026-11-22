@@ -1,0 +1,944 @@
+"""Servidor HTTP local (ThreadingHTTPServer) com API JSON e arquivos estáticos."""
+
+from __future__ import annotations
+
+import hmac
+import ipaddress
+import json
+import mimetypes
+import sys
+import threading
+import traceback
+from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import parse_qs, urlparse, urlsplit
+
+from job_agent.config import (
+    ENV_PATH,
+    PROFILE_PATH,
+    is_valid_model_name,
+    is_valid_secret_value,
+    load_profile,
+    load_settings,
+    save_env_updates,
+    save_profile,
+)
+from job_agent.db import JobDatabase, normalize_url, utc_now_iso
+from job_agent.exporter import export_csv, export_markdown
+from job_agent.gemini_client import GeminiAPIError, GeminiClient
+from job_agent.pipeline import JobSearchPipeline
+from job_agent.sources.base import JobSource
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+MAX_BODY_BYTES = 1 * 1024 * 1024  # 1 MB
+SOCKET_TIMEOUT_SECONDS = 30  # mitiga Slowloris / conexões penduradas
+MAX_CONCURRENT_CONNECTIONS = 32
+MIN_ACCESS_TOKEN_LENGTH = 32
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+WILDCARD_HOSTS = frozenset({"0.0.0.0", "::", ""})
+AUTH_COOKIE_PREFIX = "karreira_auth"
+AUTH_COOKIE_MAX_AGE = 12 * 60 * 60
+
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com data:; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+
+class _UnsupportedMediaTypeError(ValueError):
+    """Content-Type não corresponde a application/json."""
+
+
+def _extract_valid_hostname(host_header: str) -> str:
+    """Extrai hostname de um header Host/Origin rejeitando credenciais embutidas ou barras."""
+    raw = (host_header or "").strip()
+    if not raw or any(ch in raw for ch in ("@", "/", "\\", " ", "\t", "\r", "\n")):
+        return ""
+    try:
+        parsed = urlsplit(f"http://{raw}")
+    except ValueError:
+        return ""
+    if parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+        return ""
+    return (parsed.hostname or "").lower()
+
+
+def _is_ip_literal(hostname: str) -> bool:
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        return False
+    return True
+
+
+def is_loopback_host(host: str) -> bool:
+    """True para 127.0.0.1/localhost/::1 (e toda a faixa 127.0.0.0/8)."""
+    clean = (host or "").strip().lower().strip("[]")
+    if clean in LOOPBACK_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(clean).is_loopback
+    except ValueError:
+        return False
+
+
+def _unauthorized_html() -> bytes:
+    return (
+        "<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\">"
+        "<title>Karreira — acesso restrito</title></head><body>"
+        "<h1>Acesso restrito</h1>"
+        "<p>Este painel está em modo remoto e exige o token de acesso. "
+        "Abra o link completo (com <code>?token=...</code>) exibido no terminal "
+        "onde o servidor foi iniciado.</p></body></html>"
+    ).encode("utf-8")
+
+
+class SearchManager:
+    """Gerencia execuções assíncronas do pipeline em thread de background."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._running = False
+        self._started_at = ""
+        self._last_result: dict[str, Any] | None = None
+        self._last_error = ""
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "running": self._running,
+                "started_at": self._started_at,
+                "last_result": self._last_result,
+                "last_error": self._last_error,
+            }
+
+    def start(
+        self,
+        ctx: "WebAppContext",
+        selected_sources: list[str] | None = None,
+        use_ai: bool = True,
+    ) -> tuple[bool, dict[str, Any]]:
+        with self._lock:
+            if self._running:
+                return False, {
+                    "running": True,
+                    "started_at": self._started_at,
+                    "last_result": self._last_result,
+                    "last_error": self._last_error,
+                }
+            self._running = True
+            self._started_at = utc_now_iso()
+            self._last_error = ""
+
+        def _worker() -> None:
+            result: dict[str, Any] | None = None
+            err_msg = ""
+            try:
+                settings = load_settings(ctx.env_path)
+                profile = load_profile(ctx.profile_path)
+                pipeline = JobSearchPipeline(
+                    db=ctx.db,
+                    settings=settings,
+                    profile=profile,
+                    sources=ctx.custom_sources,
+                )
+                result = pipeline.run(selected_sources=selected_sources, use_ai=use_ai)
+            except Exception as exc:  # noqa: BLE001
+                err_msg = str(exc)
+            finally:
+                with self._lock:
+                    self._running = False
+                    if result is not None:
+                        self._last_result = result
+                    if err_msg:
+                        self._last_error = err_msg
+
+        thread = threading.Thread(target=_worker, daemon=True, name="job-search-worker")
+        thread.start()
+        return True, self.status()
+
+
+class WebAppContext:
+    """Dependências compartilhadas entre as requisições HTTP."""
+
+    def __init__(
+        self,
+        db: JobDatabase,
+        profile_path: Path = PROFILE_PATH,
+        env_path: Path = ENV_PATH,
+        custom_sources: dict[str, JobSource] | None = None,
+        access_token: str = "",
+        allowed_hosts: set[str] | frozenset[str] | list[str] | None = None,
+    ) -> None:
+        self.db = db
+        self.profile_path = Path(profile_path)
+        self.env_path = Path(env_path)
+        self.custom_sources = custom_sources
+        self.search_manager = SearchManager()
+        token = (access_token or "").strip()
+        if token and len(token) < MIN_ACCESS_TOKEN_LENGTH:
+            raise ValueError(
+                f"Token de acesso deve ter pelo menos {MIN_ACCESS_TOKEN_LENGTH} caracteres."
+            )
+        self.access_token = token
+        self.allowed_hosts = frozenset(
+            h.strip().lower().strip("[]") for h in (allowed_hosts or []) if h and h.strip()
+        )
+
+
+def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
+    """Cria classe handler vinculada ao contexto da aplicação."""
+
+    class JobAgentHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = SOCKET_TIMEOUT_SECONDS
+        server_version = "Karreira"
+        sys_version = ""
+
+        def log_message(self, format: str, *args: Any) -> None:
+            # Mantém saída do console limpa durante uso normal e testes
+            return
+
+        def _send_security_headers(self) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Permissions-Policy",
+                "geolocation=(), microphone=(), camera=(), payment=(), usb=()",
+            )
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+
+        def _send_bytes(
+            self,
+            status: int,
+            body: bytes,
+            content_type: str,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self._send_security_headers()
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_json(self, status: int, payload: Any) -> None:
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self._send_bytes(status, raw, "application/json; charset=utf-8")
+
+        def _bound_host(self) -> str:
+            return str(self.server.server_address[0]).strip().lower()
+
+        def _is_host_allowed(self, hostname: str) -> bool:
+            """Allowlist anti-DNS-rebinding, nunca desligada.
+
+            Aceita loopback, o host do bind, hosts liberados explicitamente e, quando o bind
+            é curinga (0.0.0.0/::), IPs literais — DNS rebinding sempre exige um NOME de domínio.
+            """
+            hostname = (hostname or "").lower().strip("[]")
+            if not hostname:
+                return False
+            if hostname in LOOPBACK_HOSTS or hostname in ctx.allowed_hosts:
+                return True
+            bound = self._bound_host()
+            if bound in WILDCARD_HOSTS:
+                return _is_ip_literal(hostname)
+            return hostname == bound
+
+        def _validate_host(self) -> bool:
+            hostname = _extract_valid_hostname(self.headers.get("Host") or "")
+            if not hostname:
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {"error": "Acesso bloqueado: header Host ausente ou inválido."},
+                )
+                return False
+            if not self._is_host_allowed(hostname):
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {"error": "Acesso bloqueado: header Host não autorizado (anti-DNS Rebinding)."},
+                )
+                return False
+            return True
+
+        def _auth_cookie_name(self) -> str:
+            return f"{AUTH_COOKIE_PREFIX}_{self.server.server_address[1]}"
+
+        def _token_matches(self, provided: str) -> bool:
+            token = ctx.access_token
+            if not token or not provided:
+                return False
+            return hmac.compare_digest(provided.encode("utf-8"), token.encode("utf-8"))
+
+        def _is_authenticated(self) -> bool:
+            if not ctx.access_token:
+                return True
+            header_token = (self.headers.get("X-Karreira-Token") or "").strip()
+            if header_token:
+                return self._token_matches(header_token)
+            cookie = SimpleCookie()
+            try:
+                cookie.load(self.headers.get("Cookie") or "")
+            except CookieError:
+                return False
+            morsel = cookie.get(self._auth_cookie_name())
+            return bool(morsel) and self._token_matches(morsel.value)
+
+        def _send_unauthorized(self, is_api: bool) -> None:
+            if is_api:
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {"error": "Autenticação necessária: token de acesso ausente ou inválido."},
+                )
+            else:
+                self._send_bytes(
+                    HTTPStatus.UNAUTHORIZED, _unauthorized_html(), "text/html; charset=utf-8"
+                )
+
+        def _require_auth(self, is_api: bool = True) -> bool:
+            if self._is_authenticated():
+                return True
+            self._send_unauthorized(is_api)
+            return False
+
+        def _run_safely(self, handler: Callable[[], None]) -> None:
+            """Evita conexões derrubadas sem resposta e não vaza stack trace ao cliente."""
+            try:
+                handler()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception:  # noqa: BLE001
+                traceback.print_exc(file=sys.stderr)
+                try:
+                    self._send_json(
+                        HTTPStatus.INTERNAL_SERVER_ERROR,
+                        {"error": "Erro interno do servidor. Veja o terminal para detalhes."},
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+
+        def _validate_mutation_request(self) -> bool:
+            if not self._validate_host():
+                return False
+            if not self._require_auth(is_api=True):
+                return False
+
+            sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {"error": "Requisição bloqueada: origem cross-site detectada (Sec-Fetch-Site)."},
+                )
+                return False
+
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin:
+                if origin.lower() == "null":
+                    self._send_json(
+                        HTTPStatus.FORBIDDEN,
+                        {"error": "Requisição bloqueada: Origin null não permitido."},
+                    )
+                    return False
+                try:
+                    origin_parsed = urlsplit(origin)
+                except ValueError:
+                    self._send_json(
+                        HTTPStatus.FORBIDDEN,
+                        {"error": "Requisição bloqueada: header Origin malformado."},
+                    )
+                    return False
+                origin_host = (origin_parsed.hostname or "").lower()
+                req_host = _extract_valid_hostname(self.headers.get("Host") or "")
+                origin_allowed = self._is_host_allowed(origin_host) and origin_host == req_host
+                if origin_parsed.scheme.lower() not in ("http", "https") or not origin_allowed:
+                    self._send_json(
+                        HTTPStatus.FORBIDDEN,
+                        {"error": "Requisição bloqueada: Origin externo não autorizado (anti-CSRF)."},
+                    )
+                    return False
+
+            if (self.headers.get("X-Karreira-Request") or "").strip() != "1":
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {"error": "Requisição bloqueada: header anti-CSRF X-Karreira-Request ausente."},
+                )
+                return False
+            return True
+
+        def _read_json_body(self) -> dict[str, Any]:
+            if self.headers.get("Transfer-Encoding"):
+                raise ValueError("Header Transfer-Encoding não suportado.")
+            raw_len = self.headers.get("Content-Length", "0")
+            try:
+                content_len = int(raw_len)
+            except ValueError as exc:
+                raise ValueError("Header Content-Length inválido") from exc
+            if content_len < 0 or content_len > MAX_BODY_BYTES:
+                raise ValueError("Corpo da requisição excede o limite permitido (1 MB)")
+            if content_len == 0:
+                return {}
+            ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if ctype != "application/json":
+                raise _UnsupportedMediaTypeError("Content-Type deve ser application/json.")
+            raw = self.rfile.read(content_len)
+            try:
+                parsed = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError("JSON inválido no corpo da requisição") from exc
+            if not isinstance(parsed, dict):
+                raise ValueError("O corpo JSON deve ser um objeto")
+            return parsed
+
+        def _serve_static(self, rel_path: str) -> None:
+            static_root = STATIC_DIR.resolve()
+            target = (static_root / rel_path.lstrip("/")).resolve()
+            if not target.is_relative_to(static_root) or not target.is_file():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Arquivo não encontrado"})
+                return
+            ext = target.suffix.lower()
+            explicit_types = {
+                ".html": "text/html; charset=utf-8",
+                ".js": "application/javascript; charset=utf-8",
+                ".mjs": "application/javascript; charset=utf-8",
+                ".css": "text/css; charset=utf-8",
+                ".svg": "image/svg+xml",
+                ".json": "application/json; charset=utf-8",
+                ".png": "image/png",
+                ".ico": "image/x-icon",
+            }
+            ctype = explicit_types.get(ext)
+            if not ctype:
+                mime, _ = mimetypes.guess_type(str(target))
+                ctype = mime or "application/octet-stream"
+                if ctype.startswith("text/") or ctype == "application/javascript":
+                    ctype = f"{ctype}; charset=utf-8"
+            self._send_bytes(HTTPStatus.OK, target.read_bytes(), ctype)
+
+        def do_OPTIONS(self) -> None:  # noqa: N802
+            self._run_safely(self._handle_options)
+
+        def do_GET(self) -> None:  # noqa: N802
+            self._run_safely(self._handle_get)
+
+        def do_POST(self) -> None:  # noqa: N802
+            self._run_safely(self._handle_post)
+
+        def do_PATCH(self) -> None:  # noqa: N802
+            self._run_safely(self._handle_patch)
+
+        def do_PUT(self) -> None:  # noqa: N802
+            self._run_safely(self._handle_put)
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            self._run_safely(self._handle_delete)
+
+        def _handle_options(self) -> None:
+            if not self._validate_host():
+                return
+            self._send_json(
+                HTTPStatus.FORBIDDEN,
+                {"error": "Requisições preflight CORS cross-origin não são permitidas."},
+            )
+
+        def _handle_get(self) -> None:
+            if not self._validate_host():
+                return
+            parsed = urlparse(self.path)
+            path = parsed.path
+            qs = parse_qs(parsed.query)
+
+            # Login do modo remoto: /?token=... grava cookie HttpOnly e remove o token da URL
+            if ctx.access_token and path == "/" and "token" in qs:
+                if not self._token_matches((qs.get("token", [""])[0] or "").strip()):
+                    self._send_unauthorized(is_api=False)
+                    return
+                cookie = (
+                    f"{self._auth_cookie_name()}={ctx.access_token}; Path=/; HttpOnly; "
+                    f"SameSite=Strict; Max-Age={AUTH_COOKIE_MAX_AGE}"
+                )
+                self._send_bytes(
+                    HTTPStatus.SEE_OTHER,
+                    b"",
+                    "text/plain; charset=utf-8",
+                    {"Location": "/", "Set-Cookie": cookie},
+                )
+                return
+
+            if not self._require_auth(is_api=path.startswith("/api/")):
+                return
+
+            if path == "/":
+                self._serve_static("index.html")
+                return
+            if path.startswith("/static/"):
+                self._serve_static(path.removeprefix("/static/"))
+                return
+
+            if path == "/api/health":
+                settings = load_settings(ctx.env_path)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "gemini_configured": bool(settings.gemini_api_key),
+                        "gemini_model": settings.gemini_model,
+                    },
+                )
+                return
+
+            if path == "/api/jobs":
+                status = (qs.get("status", [""])[0] or "").strip() or None
+                modality = (qs.get("modality", [""])[0] or "").strip() or None
+                source = (qs.get("source", [""])[0] or "").strip() or None
+                query = (qs.get("q", qs.get("query", [""]))[0] or "").strip() or None
+                sort = (qs.get("sort", ["score"])[0] or "score").strip()
+                try:
+                    min_score = int(qs.get("min_score", ["0"])[0] or 0)
+                    limit = int(qs.get("limit", ["200"])[0] or 200)
+                except ValueError:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Parâmetros numéricos inválidos"})
+                    return
+                try:
+                    jobs = ctx.db.list_jobs(
+                        status=status,
+                        modality=modality,
+                        source=source,
+                        min_score=min_score,
+                        query=query,
+                        sort=sort,
+                        limit=limit,
+                    )
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                self._send_json(HTTPStatus.OK, {"jobs": jobs, "stats": ctx.db.get_stats()})
+                return
+
+            if path.startswith("/api/jobs/"):
+                job_id_str = path.removeprefix("/api/jobs/").strip("/")
+                if not job_id_str.isdigit():
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "ID de vaga inválido"})
+                    return
+                job = ctx.db.get_job(int(job_id_str))
+                if not job:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
+                    return
+                self._send_json(HTTPStatus.OK, {"job": job})
+                return
+
+            if path == "/api/search/status":
+                runs = ctx.db.list_search_runs(limit=1)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "search": ctx.search_manager.status(),
+                        "last_run": runs[0] if runs else None,
+                        "stats": ctx.db.get_stats(),
+                    },
+                )
+                return
+
+            if path == "/api/runs":
+                self._send_json(HTTPStatus.OK, {"runs": ctx.db.list_search_runs(limit=30)})
+                return
+
+            if path == "/api/profile":
+                try:
+                    profile = load_profile(ctx.profile_path)
+                except FileNotFoundError:
+                    self._send_json(
+                        HTTPStatus.NOT_FOUND,
+                        {"error": "Perfil não encontrado. Crie data/profile.json."},
+                    )
+                    return
+                self._send_json(HTTPStatus.OK, {"profile": profile})
+                return
+
+            if path == "/api/settings":
+                settings = load_settings(ctx.env_path)
+                self._send_json(HTTPStatus.OK, {"settings": settings.to_public_dict()})
+                return
+
+            if path == "/api/export":
+                fmt = (qs.get("format", ["markdown"])[0] or "markdown").lower()
+                status = (qs.get("status", [""])[0] or "").strip() or None
+                try:
+                    min_score = int(qs.get("min_score", ["0"])[0] or 0)
+                except ValueError:
+                    min_score = 0
+                jobs = ctx.db.list_jobs(status=status, min_score=min_score, sort="score", limit=500)
+                stats = ctx.db.get_stats()
+                if fmt == "csv":
+                    content = export_csv(jobs).encode("utf-8")
+                    self._send_bytes(
+                        HTTPStatus.OK,
+                        content,
+                        "text/csv; charset=utf-8",
+                        {"Content-Disposition": 'attachment; filename="vagas.csv"'},
+                    )
+                else:
+                    content = export_markdown(jobs, stats).encode("utf-8")
+                    self._send_bytes(
+                        HTTPStatus.OK,
+                        content,
+                        "text/markdown; charset=utf-8",
+                        {"Content-Disposition": 'attachment; filename="vagas.md"'},
+                    )
+                return
+
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Rota não encontrada"})
+
+        def _handle_post(self) -> None:
+            if not self._validate_mutation_request():
+                return
+            parsed = urlparse(self.path)
+            path = parsed.path
+
+            try:
+                body = self._read_json_body()
+            except _UnsupportedMediaTypeError as exc:
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+                return
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+
+            if path == "/api/search":
+                sources = body.get("sources")
+                if sources is not None and (not isinstance(sources, list) or len(sources) > 20):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "'sources' deve ser uma lista com até 20 fontes"},
+                    )
+                    return
+                use_ai = bool(body.get("use_ai", True))
+                started, status_data = ctx.search_manager.start(
+                    ctx,
+                    selected_sources=[str(s)[:40] for s in sources] if sources is not None else None,
+                    use_ai=use_ai,
+                )
+                if not started:
+                    self._send_json(
+                        HTTPStatus.CONFLICT,
+                        {"error": "Já existe uma busca em andamento.", "search": status_data},
+                    )
+                    return
+                self._send_json(HTTPStatus.ACCEPTED, {"started": True, "search": status_data})
+                return
+
+            if path == "/api/jobs/prune":
+                settings = load_settings(ctx.env_path)
+                profile = load_profile(ctx.profile_path)
+                pipeline = JobSearchPipeline(
+                    db=ctx.db,
+                    settings=settings,
+                    profile=profile,
+                    sources=ctx.custom_sources,
+                )
+                result = pipeline.prune_outdated_new_jobs()
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        **result,
+                        "stats": ctx.db.get_stats(),
+                    },
+                )
+                return
+
+            if path == "/api/manual-job":
+                raw_url = str(body.get("url") or "").strip()
+                if raw_url and not normalize_url(raw_url):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "URL da vaga inválida. Use endereço http:// ou https://."},
+                    )
+                    return
+                settings = load_settings(ctx.env_path)
+                profile = load_profile(ctx.profile_path)
+                pipeline = JobSearchPipeline(
+                    db=ctx.db,
+                    settings=settings,
+                    profile=profile,
+                    sources=ctx.custom_sources,
+                )
+                run_ai = bool(body.get("run_ai", True))
+                try:
+                    res = pipeline.add_manual_job(body, run_ai=run_ai)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                self._send_json(
+                    HTTPStatus.CREATED,
+                    {
+                        "job": res["job"],
+                        "ai_error": res["ai_error"],
+                        "stats": ctx.db.get_stats(),
+                    },
+                )
+                return
+
+            if path.startswith("/api/jobs/") and path.endswith("/analyze"):
+                inner = path.removeprefix("/api/jobs/").removesuffix("/analyze").strip("/")
+                if not inner.isdigit():
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "ID de vaga inválido"})
+                    return
+                job_id = int(inner)
+                settings = load_settings(ctx.env_path)
+                profile = load_profile(ctx.profile_path)
+                pipeline = JobSearchPipeline(
+                    db=ctx.db,
+                    settings=settings,
+                    profile=profile,
+                    sources=ctx.custom_sources,
+                )
+                try:
+                    job = pipeline.analyze_single_job(job_id)
+                except KeyError as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                    return
+                except GeminiAPIError as exc:
+                    code = HTTPStatus.BAD_REQUEST if not settings.gemini_api_key else HTTPStatus.BAD_GATEWAY
+                    self._send_json(code, {"error": str(exc)})
+                    return
+                self._send_json(HTTPStatus.OK, {"job": job, "stats": ctx.db.get_stats()})
+                return
+
+            if path == "/api/settings/test-gemini":
+                settings = load_settings(ctx.env_path)
+                candidate_key = str(body.get("gemini_api_key") or "").strip()
+                if candidate_key and not is_valid_secret_value(candidate_key):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "GEMINI_API_KEY em formato inválido."},
+                    )
+                    return
+                api_key = candidate_key or settings.gemini_api_key
+                model = str(body.get("gemini_model") or "").strip() or settings.gemini_model
+                if not api_key:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "Informe uma GEMINI_API_KEY antes de testar."},
+                    )
+                    return
+                if not is_valid_model_name(model):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "Nome de modelo Gemini inválido."},
+                    )
+                    return
+                client = GeminiClient(api_key=api_key, model=model, timeout=20, max_retries=1)
+                try:
+                    models = client.list_models()
+                except GeminiAPIError as exc:
+                    self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": str(exc)})
+                    return
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "model": model,
+                        "models": models[:50],
+                    },
+                )
+                return
+
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Rota não encontrada"})
+
+        def _handle_patch(self) -> None:
+            if not self._validate_mutation_request():
+                return
+            parsed = urlparse(self.path)
+            path = parsed.path
+            if not path.startswith("/api/jobs/"):
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Rota não encontrada"})
+                return
+
+            job_id_str = path.removeprefix("/api/jobs/").strip("/")
+            if not job_id_str.isdigit():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "ID de vaga inválido"})
+                return
+
+            try:
+                body = self._read_json_body()
+            except _UnsupportedMediaTypeError as exc:
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+                return
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+
+            status = body.get("status") if "status" in body else None
+            notes = body.get("notes") if "notes" in body else None
+            try:
+                updated = ctx.db.update_job_user_fields(
+                    int(job_id_str), status=status, notes=notes
+                )
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+
+            if not updated:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
+                return
+            self._send_json(HTTPStatus.OK, {"job": updated, "stats": ctx.db.get_stats()})
+
+        def _handle_put(self) -> None:
+            if not self._validate_mutation_request():
+                return
+            parsed = urlparse(self.path)
+            path = parsed.path
+            try:
+                body = self._read_json_body()
+            except _UnsupportedMediaTypeError as exc:
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+                return
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+
+            if path == "/api/profile":
+                try:
+                    saved_profile = save_profile(ctx.profile_path, body)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                self._send_json(HTTPStatus.OK, {"profile": saved_profile})
+                return
+
+            if path == "/api/settings":
+                updates: dict[str, str] = {}
+                for field, env_key, label in (
+                    ("gemini_api_key", "GEMINI_API_KEY", "GEMINI_API_KEY"),
+                    ("github_token", "GITHUB_TOKEN", "GITHUB_TOKEN"),
+                ):
+                    raw_secret = body.get(field)
+                    if isinstance(raw_secret, str) and raw_secret.strip():
+                        if not is_valid_secret_value(raw_secret.strip()):
+                            self._send_json(
+                                HTTPStatus.BAD_REQUEST,
+                                {
+                                    "error": f"{label} em formato inválido (use apenas caracteres "
+                                    "ASCII visíveis, sem espaços, 8 a 512 caracteres)."
+                                },
+                            )
+                            return
+                        updates[env_key] = raw_secret.strip()
+                if body.get("clear_gemini_key"):
+                    updates["GEMINI_API_KEY"] = ""
+
+                if isinstance(body.get("gemini_model"), str) and body["gemini_model"].strip():
+                    candidate_model = body["gemini_model"].strip()
+                    if not is_valid_model_name(candidate_model):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": "Nome de modelo Gemini inválido."},
+                        )
+                        return
+                    updates["GEMINI_MODEL"] = candidate_model
+
+                if body.get("clear_github_token"):
+                    updates["GITHUB_TOKEN"] = ""
+
+                if "max_ai_analyses_per_run" in body:
+                    try:
+                        val = int(body["max_ai_analyses_per_run"])
+                        if not (1 <= val <= 50):
+                            raise ValueError("fora do intervalo")
+                        updates["MAX_AI_ANALYSES_PER_RUN"] = str(val)
+                    except (TypeError, ValueError):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": "max_ai_analyses_per_run deve ser um número entre 1 e 50."},
+                        )
+                        return
+
+                if updates:
+                    try:
+                        save_env_updates(ctx.env_path, updates)
+                    except ValueError as exc:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                        return
+
+                settings = load_settings(ctx.env_path)
+                self._send_json(HTTPStatus.OK, {"settings": settings.to_public_dict()})
+                return
+
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Rota não encontrada"})
+
+        def _handle_delete(self) -> None:
+            if not self._validate_mutation_request():
+                return
+            parsed = urlparse(self.path)
+            path = parsed.path
+            if not path.startswith("/api/jobs/"):
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Rota não encontrada"})
+                return
+
+            job_id_str = path.removeprefix("/api/jobs/").strip("/")
+            if not job_id_str.isdigit():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "ID de vaga inválido"})
+                return
+
+            deleted = ctx.db.delete_job(int(job_id_str))
+            if not deleted:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
+                return
+            self._send_json(HTTPStatus.OK, {"deleted": True, "stats": ctx.db.get_stats()})
+
+    return JobAgentHandler
+
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer com teto de conexões simultâneas (evita esgotar threads)."""
+
+    daemon_threads = True
+
+    def __init__(self, *args: Any, max_connections: int = MAX_CONCURRENT_CONNECTIONS, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._slots = threading.BoundedSemaphore(max_connections)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
+def create_server(
+    host: str, port: int, ctx: WebAppContext
+) -> ThreadingHTTPServer:
+    """Instancia o servidor HTTP; fora de loopback exige token de acesso."""
+    if not is_loopback_host(host) and not ctx.access_token:
+        raise ValueError(
+            "Bind fora de loopback exige token de acesso (WebAppContext.access_token)."
+        )
+    handler_cls = create_handler(ctx)
+    return BoundedThreadingHTTPServer((host, port), handler_cls)

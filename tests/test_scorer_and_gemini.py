@@ -1,0 +1,325 @@
+"""Testes do avaliador heurístico e do cliente REST da Gemini API."""
+
+
+import io
+import json
+import unittest
+from pathlib import Path
+import urllib.error
+from unittest.mock import patch
+
+from job_agent.config import AppSettings, load_profile
+from job_agent.gemini_client import GeminiClient, _extract_response_text
+from job_agent.scorer import heuristic_analyze
+
+# Perfil fictício: os testes não dependem do data/profile.json (dados pessoais, fora do Git)
+PROFILE_PATH = Path(__file__).resolve().parent / "fixtures" / "profile.json"
+from job_agent.sources.gemini_search import GeminiSearchJobSource
+
+
+class _FakeHTTPResponse:
+    def __init__(self, payload: dict) -> None:
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self) -> "_FakeHTTPResponse":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        return None
+
+
+class TestScorerAndGemini(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.profile = load_profile(PROFILE_PATH)
+
+    def test_heuristic_scores_strong_match_above_80(self) -> None:
+        strong_job = {
+            "title": "Desenvolvedor Back-end Júnior (Node.js / TypeScript)",
+            "company": "SecAPI Tech",
+            "modality": "remoto",
+            "seniority": "junior",
+            "tags": ["Node.js", "TypeScript", "APIs REST", "Docker", "AWS"],
+            "description": (
+                "Desenvolvimento de microsserviços e APIs REST em Node.js e TypeScript. "
+                "Experiência com MySQL, MongoDB, Docker, AWS e boas práticas de segurança OWASP Top 10."
+            ),
+        }
+        analysis = heuristic_analyze(strong_job, self.profile)
+        self.assertEqual(analysis.analysis_source, "heuristic")
+        self.assertGreaterEqual(analysis.match_score, 80)
+        self.assertIn("Node.js", analysis.strengths)
+        self.assertIn("TypeScript", analysis.strengths)
+
+    def test_heuristic_scores_weak_match_low(self) -> None:
+        weak_job = {
+            "title": "Desenvolvedor Sênior PHP / Laravel",
+            "company": "Legado Ltda",
+            "modality": "nao_informado",
+            "seniority": "senior",
+            "tags": [],
+            "description": "Manutenção de sistema legado em PHP 7, Laravel e Java.",
+        }
+        analysis = heuristic_analyze(weak_job, self.profile)
+        self.assertLess(analysis.match_score, 30)
+
+    def test_heuristic_penalizes_pleno_and_unmastered_primary_stack(self) -> None:
+        pleno_go_job = {
+            "title": "Pessoa Desenvolvedora Fullstack Go/Node.js - Pleno",
+            "company": "Mplan",
+            "modality": "remoto",
+            "seniority": "pleno",
+            "tags": ["Node.js", "TypeScript", "APIs REST", "AWS"],
+            "description": "Desenvolvimento com Go, Node.js, React, Kubernetes e 3+ anos de experiência.",
+        }
+        analysis = heuristic_analyze(pleno_go_job, self.profile)
+        self.assertLess(analysis.match_score, 55)
+
+    @patch("urllib.request.urlopen")
+    def test_gemini_evaluate_job_uses_header_key_and_json_schema(self, mock_urlopen) -> None:
+        captured = {}
+
+        def fake_urlopen(req, timeout=45):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _FakeHTTPResponse(
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "match_score": 88,
+                                                "summary": "Excelente alinhamento com Node.js e AWS.",
+                                                "strengths": ["Node.js e TypeScript", "OWASP Top 10"],
+                                                "gaps": ["NestJS"],
+                                                "cv_tips": ["Destacar experiência com Node.js"],
+                                                "pitch": "Olá! Sou Candidato...",
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            )
+
+        mock_urlopen.side_effect = fake_urlopen
+        client = GeminiClient(api_key="AIzaFakeKey123456", model="gemini-3.5-flash-lite")
+        res = client.evaluate_job(
+            {"title": "Dev Node.js Jr", "company": "Acme", "description": "Node + TS"},
+            self.profile,
+        )
+
+        self.assertEqual(res.match_score, 88)
+        self.assertEqual(res.analysis_source, "gemini")
+        self.assertNotIn("AIzaFakeKey123456", captured["url"])
+        self.assertEqual(captured["headers"].get("x-goog-api-key"), "AIzaFakeKey123456")
+        self.assertNotIn("tools", captured["body"])
+        self.assertEqual(
+            captured["body"]["generationConfig"]["responseMimeType"],
+            "application/json",
+        )
+        self.assertIn("responseSchema", captured["body"]["generationConfig"])
+
+    @patch("urllib.request.urlopen")
+    def test_gemini_search_grounding_never_sends_response_mime_type(self, mock_urlopen) -> None:
+        captured = {}
+
+        def fake_urlopen(req, timeout=45):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            md_json = """Aqui estão as vagas encontradas:
+```json
+[
+  {
+    "title": "Desenvolvedor Node.js Júnior",
+    "company": "NuvemBR",
+    "url": "invalid-relative-url",
+    "location": "Remoto - Brasil",
+    "modality": "remoto",
+    "salary": "R$ 4.500",
+    "description": "Node.js, TypeScript e APIs REST.",
+    "published_at": "2026-11-20"
+  }
+]
+```"""
+            return _FakeHTTPResponse(
+                {
+                    "candidates": [
+                        {
+                            "content": {"parts": [{"text": md_json}]},
+                            "groundingMetadata": {
+                                "groundingChunks": [
+                                    {
+                                        "web": {
+                                            "uri": "https://nuvembr.gupy.io/jobs/777",
+                                            "title": "Desenvolvedor Node.js Júnior",
+                                        }
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            )
+
+        mock_urlopen.side_effect = fake_urlopen
+        client = GeminiClient(api_key="AIzaFakeKey123456", model="gemini-3.5-flash-lite")
+        jobs = client.search_jobs_with_grounding(["Node.js"], self.profile)
+
+        self.assertIn("tools", captured["body"])
+        self.assertEqual(captured["body"]["tools"], [{"google_search": {}}])
+        self.assertNotIn("responseMimeType", captured["body"]["generationConfig"])
+        self.assertNotIn("responseSchema", captured["body"]["generationConfig"])
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0].url, "https://nuvembr.gupy.io/jobs/777")
+
+    @patch("time.sleep")
+    @patch("urllib.request.urlopen")
+    def test_gemini_retries_on_429(self, mock_urlopen, mock_sleep) -> None:
+        err_429 = urllib.error.HTTPError(
+            url="https://generativelanguage.googleapis.com/v1beta/models",
+            code=429,
+            msg="Too Many Requests",
+            hdrs=None,
+            fp=io.BytesIO(b'{"error":{"message":"Quota exceeded"}}'),
+        )
+        ok_resp = _FakeHTTPResponse(
+            {
+                "models": [
+                    {"name": "models/gemini-2.5-flash-preview-tts", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/gemini-3-pro-image", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/gemini-3.5-transcribe", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/gemini-flash-latest", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                ]
+            }
+        )
+        mock_urlopen.side_effect = [err_429, ok_resp]
+
+        client = GeminiClient(api_key="AIzaFakeKey123456", max_retries=2)
+        try:
+            models = client.list_models()
+        finally:
+            err_429.close()
+        self.assertEqual(
+            [m["name"] for m in models],
+            ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest"],
+        )
+        self.assertEqual(mock_urlopen.call_count, 2)
+        mock_sleep.assert_called_once()
+
+    def test_extract_response_text_ignores_thought_parts(self) -> None:
+        payload = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {"thought": True, "text": "raciocínio interno que não deve aparecer"},
+                            {"text": '{"match_score": 85}'},
+                        ]
+                    }
+                }
+            ]
+        }
+        self.assertEqual(_extract_response_text(payload), '{"match_score": 85}')
+
+    @patch("urllib.request.urlopen")
+    def test_gemini_falls_back_on_503_to_lite_model(self, mock_urlopen) -> None:
+        called_urls: list[str] = []
+        err_503 = urllib.error.HTTPError(
+            url="https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+            code=503,
+            msg="Service Unavailable",
+            hdrs=None,
+            fp=io.BytesIO(b'{"error":{"message":"High demand"}}'),
+        )
+        ok_resp = _FakeHTTPResponse(
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "match_score": 82,
+                                            "summary": "Boa aderência via fallback.",
+                                            "strengths": ["Node.js"],
+                                            "gaps": ["Go"],
+                                            "cv_tips": ["Destacar APIs REST"],
+                                            "pitch": "Olá!",
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        )
+
+        def fake_urlopen(req, timeout=25):
+            called_urls.append(req.full_url)
+            if len(called_urls) == 1:
+                raise err_503
+            return ok_resp
+
+        mock_urlopen.side_effect = fake_urlopen
+        client = GeminiClient(
+            api_key="AIzaFakeKey123456", model="gemini-3.8-flash", max_retries=0
+        )
+        try:
+            res = client.evaluate_job(
+                {"title": "Dev Node.js", "company": "Mplan", "description": "Node"},
+                self.profile,
+            )
+        finally:
+            err_503.close()
+
+        self.assertEqual(res.match_score, 82)
+        self.assertEqual(len(called_urls), 2)
+        self.assertIn("models/gemini-3.8-flash:generateContent", called_urls[0])
+        self.assertIn("models/gemini-3.5-flash-lite:generateContent", called_urls[1])
+
+    @patch("time.sleep")
+    @patch("urllib.request.urlopen")
+    def test_grounding_429_quota_fails_fast_without_cascade_retries(
+        self, mock_urlopen, mock_sleep
+    ) -> None:
+        err_429 = urllib.error.HTTPError(
+            url="https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            code=429,
+            msg="Too Many Requests",
+            hdrs=None,
+            fp=io.BytesIO(
+                b'{"error":{"message":"You exceeded your current quota, please check your plan and billing details."}}'
+            ),
+        )
+        mock_urlopen.side_effect = err_429
+        try:
+            res = GeminiSearchJobSource().fetch(
+                ["Node.js"],
+                self.profile,
+                AppSettings(gemini_api_key="AIzaFakeKey123456", gemini_model="gemini-3.5-flash-lite"),
+            )
+        finally:
+            err_429.close()
+
+        self.assertEqual(mock_urlopen.call_count, 1)
+        mock_sleep.assert_not_called()
+        self.assertEqual(res.jobs, [])
+        self.assertIn("Google Search Grounding", res.error)
+        self.assertIn("429", res.error)
+
+
+if __name__ == "__main__":
+    unittest.main()

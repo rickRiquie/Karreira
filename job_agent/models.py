@@ -1,0 +1,150 @@
+"""Modelos de dados e constantes do Job Hunter Agent."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+VALID_STATUSES: tuple[str, ...] = (
+    "nova",
+    "salva",
+    "aplicada",
+    "entrevista",
+    "ignorada",
+)
+
+VALID_MODALITIES: tuple[str, ...] = (
+    "remoto",
+    "hibrido_santos",
+    "presencial_santos",
+    "nao_informado",
+)
+
+VALID_SOURCES: tuple[str, ...] = (
+    "linkedin",
+    "programathor",
+    "vagas_com",
+    "gupy",
+    "github",
+    "gemini_search",
+    "manual",
+)
+
+
+@dataclass
+class RawJob:
+    """Representa uma vaga bruta coletada de uma fonte externa ou cadastro manual."""
+
+    source: str
+    title: str
+    company: str
+    url: str = ""
+    location: str = ""
+    city: str = ""
+    state: str = ""
+    is_remote_hint: bool | None = None
+    modality_hint: str = ""
+    seniority_hint: str = ""
+    salary: str = ""
+    description: str = ""
+    published_at: str = ""
+    labels: list[str] = field(default_factory=list)
+    external_id: str = ""
+
+
+@dataclass
+class JobAnalysis:
+    """Resultado da avaliação de compatibilidade entre vaga e currículo."""
+
+    match_score: int
+    analysis_source: str  # "heuristic" ou "gemini"
+    summary: str
+    strengths: list[str] = field(default_factory=list)
+    gaps: list[str] = field(default_factory=list)
+    cv_tips: list[str] = field(default_factory=list)
+    pitch: str = ""
+
+
+@dataclass
+class SourceResult:
+    """Resultado consolidado da coleta em uma única fonte."""
+
+    source: str
+    jobs: list[RawJob] = field(default_factory=list)
+    error: str = ""
+
+
+@dataclass
+class JobRecord:
+    """Representa uma vaga persistida no banco de dados."""
+
+    id: int
+    fingerprint: str
+    source: str
+    title: str
+    company: str
+    url: str
+    location: str
+    modality: str
+    seniority: str
+    salary: str
+    description: str
+    tags: list[str]
+    match_score: int
+    analysis_source: str
+    ai_summary: str
+    ai_strengths: list[str]
+    ai_gaps: list[str]
+    ai_cv_tips: list[str]
+    ai_pitch: str
+    status: str
+    notes: str
+    published_at: str
+    created_at: str
+    updated_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """Converte o registro em dicionário serializável para JSON."""
+        return {
+            "id": self.id,
+            "fingerprint": self.fingerprint,
+            "source": self.source,
+            "title": self.title,
+            "company": self.company,
+            "url": self.url,
+            "location": self.location,
+            "modality": self.modality,
+            "seniority": self.seniority,
+            "salary": self.salary,
+            "description": self.description,
+            "tags": self.tags,
+            "match_score": self.match_score,
+            "analysis_source": self.analysis_source,
+            "ai_summary": self.ai_summary,
+            "ai_strengths": self.ai_strengths,
+            "ai_gaps": self.ai_gaps,
+            "ai_cv_tips": self.ai_cv_tips,
+            "ai_pitch": self.ai_pitch,
+            "status": self.status,
+            "notes": self.notes,
+            "published_at": self.published_at,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+
+@dataclass
+class SearchRun:
+    """Registro histórico de uma execução do pipeline de busca."""
+
+    id: int
+    started_at: str
+    finished_at: str
+    sources: list[str]
+    status: str
+    total_fetched: int
+    filtered_out: int
+    new_jobs: int
+    updated_jobs: int
+    ai_analyzed: int
+    errors: list[str]
