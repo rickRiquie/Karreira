@@ -3,6 +3,7 @@
 
 import io
 import json
+import tempfile
 import unittest
 from pathlib import Path
 import urllib.error
@@ -11,6 +12,7 @@ from unittest.mock import patch
 from job_agent.config import AppSettings, load_profile
 from job_agent.gemini_client import GeminiClient, _extract_response_text
 from job_agent.scorer import heuristic_analyze
+from job_agent.tracks import get_tracks, load_track_file
 
 # Perfil fictício: os testes não dependem do data/profile.json (dados pessoais, fora do Git)
 PROFILE_PATH = Path(__file__).resolve().parent / "fixtures" / "profile.json"
@@ -77,6 +79,84 @@ class TestScorerAndGemini(unittest.TestCase):
         }
         analysis = heuristic_analyze(pleno_go_job, self.profile)
         self.assertLess(analysis.match_score, 55)
+
+    def test_strengths_come_from_profile(self) -> None:
+        java_track = {
+            "id": "backend-java",
+            "name": "Back-end Java",
+            "description": "Trilha temporária de teste.",
+            "titles": ["\\bjava\\b", "\\bdesenvolvedor\\b"],
+            "title_exclude": [],
+            "skills": [
+                {"label": "Java", "pattern": "\\bjava\\b", "weight": 20},
+                {"label": "Spring", "pattern": "\\bspring\\b", "weight": 15},
+                {"label": "Node.js", "pattern": "\\bnode(?:\\.js|js)?\\b", "weight": 10},
+                {"label": "SQL", "pattern": "\\bsql\\b", "weight": 6},
+                {"label": "Docker", "pattern": "\\bdocker\\b", "weight": 6},
+                {"label": "AWS", "pattern": "\\baws\\b", "weight": 6},
+                {"label": "Git", "pattern": "\\bgit\\b", "weight": 3},
+                {"label": "Linux", "pattern": "\\blinux\\b", "weight": 3},
+            ],
+            "off_stack": [],
+            "search_terms": ["Java"],
+            "github_repos": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "backend-java.json"
+            path.write_text(json.dumps(java_track), encoding="utf-8")
+            track = load_track_file(path)
+        profile = {
+            "name": "Teste",
+            "core_skills": ["Java"],
+            "preferences": {"tracks": ["backend-java"], "target_levels": ["junior"]},
+        }
+        job = {
+            "title": "Desenvolvedor Node.js Júnior",
+            "company": "X",
+            "seniority": "junior",
+            "modality": "remoto",
+            "description": "APIs com Node.js.",
+        }
+        with patch.dict(get_tracks(), {"backend-java": track}):
+            analysis = heuristic_analyze(job, profile)
+        self.assertNotIn("Node.js", analysis.strengths)
+        self.assertIn("Node.js", analysis.gaps)
+        self.assertEqual(analysis.track, "backend-java")
+
+    def test_ai_verb_not_counted(self) -> None:
+        job = {
+            "title": "Desenvolvedor Node.js Júnior",
+            "company": "X",
+            "seniority": "junior",
+            "description": "APIs REST com Node.js. A empresa ia contratar em breve.",
+        }
+        profile = {**self.profile, "core_skills": [*self.profile["core_skills"], "IA Aplicada / LLMs"]}
+        analysis = heuristic_analyze(job, profile)
+        self.assertFalse(any("IA" in s for s in analysis.strengths))
+
+    def test_english_gap(self) -> None:
+        job = {
+            "title": "Junior Node.js Engineer",
+            "company": "Global",
+            "seniority": "junior",
+            "modality": "remoto_internacional",
+            "description": "You will build APIs with Node.js and TypeScript with our team. We value experience.",
+        }
+        basic = {**self.profile, "languages": {"ingles": "basico"}}
+        fluent = {**self.profile, "languages": {"ingles": "fluente"}}
+        self.assertIn("Inglês", heuristic_analyze(job, basic).gaps)
+        self.assertNotIn("Inglês", heuristic_analyze(job, fluent).gaps)
+        self.assertLess(heuristic_analyze(job, basic).match_score, heuristic_analyze(job, fluent).match_score + 1)
+
+    def test_track_is_recorded(self) -> None:
+        job = {
+            "title": "Desenvolvedor Back-end Júnior (Node.js / TypeScript)",
+            "company": "X",
+            "seniority": "junior",
+            "modality": "remoto",
+            "description": "APIs REST em Node.js e TypeScript.",
+        }
+        self.assertEqual(heuristic_analyze(job, self.profile).track, "backend-node")
 
     @patch("urllib.request.urlopen")
     def test_gemini_evaluate_job_uses_header_key_and_json_schema(self, mock_urlopen) -> None:

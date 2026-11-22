@@ -1,66 +1,120 @@
-"""Avaliador heurístico instantâneo (offline) baseado no perfil do candidato (data/profile.json)."""
+"""Avaliador heurístico instantâneo (offline): compara a vaga com o perfil em cada trilha escolhida."""
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from typing import Any
 
-from job_agent.filters import extract_min_years_experience, normalize_text
-from job_agent.models import JobAnalysis
+from job_agent.filters import extract_min_years_experience, is_english_text, normalize_text
+from job_agent.models import LEVELS, JobAnalysis
+from job_agent.profile_prefs import ResolvedPreferences, resolve_preferences
+from job_agent.tracks import Track, resolve_tracks
 
-_UNMASTERED_STACK_PENALTIES: list[tuple[str, str, int]] = [
-    (
-        "Go / Golang",
-        r"\bgolang\b|\bgo\s*(?=[/|,&+-]|$|\)|developer|engineer|dev|backend|back-end|fullstack|pleno|junior|senior)",
-        14,
-    ),
-    ("Java / Spring", r"\bjava\b|\bspring\b", 14),
-    ("C# / .NET", r"\bc#\b|\b\.net\b|\bdotnet\b", 14),
-    ("PHP / Laravel", r"\bphp\b|\blaravel\b", 14),
-    ("Ruby / Rails", r"\bruby\b|\brails\b", 14),
-    ("React / Next.js", r"\breact(?:\.js|js)?\b|\bnext(?:\.js|js)?\b", 10),
-    ("Angular / Vue", r"\bangular\b|\bvue(?:\.js|js)?\b", 10),
-    ("Kubernetes", r"\bkubernetes\b|\bk8s\b", 6),
-    ("Mensageria (Kafka / RabbitMQ)", r"\bkafka\b|\brabbitmq\b", 6),
-    ("Terraform / IaC", r"\bterraform\b", 6),
-]
+DEFAULT_PROFILE_SKILL_WEIGHT = 5
+ENGLISH_GAP_PENALTY = 10
+_LEVEL_INDEX = {level: idx for idx, level in enumerate(LEVELS)}
+_ENGLISH_KEYS = ("ingles", "english")
+_GOOD_ENGLISH = ("intermediario", "avancado", "fluente", "nativo", "intermediate", "advanced", "fluent", "native")
 
-# Pesos calibrados para o perfil-alvo (Node.js/TS Back-end Júnior + Segurança + AWS/Docker)
-_POSITIVE_CRITERIA: list[tuple[str, str, int]] = [
-    ("Node.js", r"\bnode(?:\.js|js)?\b", 20),
-    ("TypeScript", r"\btypescript\b", 18),
-    ("APIs REST", r"\b(?:api\s*rest|apis?\s*rest|restful|rest\s*api)\b", 10),
-    ("JavaScript", r"\bjavascript\b", 8),
-    ("AWS", r"\baws\b|amazon\s+web\s+services", 8),
-    ("Segurança / OWASP / Controle de Acesso", r"\bowasp\b|\bseguranca\b|\bsecurity\b|\bcontrole\s+de\s+acesso\b|\brbac\b", 7),
-    ("Microsserviços", r"\bmicros?servi[cç]os?\b|\bmicroservices?\b", 6),
-    ("MySQL / SQL", r"\bmysql\b|\bsql\b", 6),
-    ("MongoDB / NoSQL", r"\bmongo(?:db)?\b|\bnosql\b", 6),
-    ("Docker", r"\bdocker\b|\bcontainer", 6),
-    ("Zoho / Deluge / Integrações", r"\bzoho\b|\bdeluge\b|\bintegrac", 5),
-    ("Sequelize / Mongoose", r"\bsequelize\b|\bmongoose\b", 4),
-    ("Python", r"\bpython\b", 4),
-    ("IA Aplicada / LLMs", r"\b(?:ia|ai|llm|gemini|openai|inteligencia\s+artificial)\b", 4),
-    ("Git / GitHub", r"\bgit(?:hub)?\b", 3),
-    ("Linux / Bash", r"\blinux\b|\bbash\b", 3),
-]
 
-_GAP_CATALOG: list[tuple[str, str]] = [
-    ("NestJS", r"\bnest(?:\.js|js)?\b"),
-    ("PostgreSQL", r"\bpostgres(?:ql)?\b"),
-    ("Redis / Cache", r"\bredis\b"),
-    ("Mensageria (RabbitMQ / Kafka / SQS)", r"\brabbitmq\b|\bkafka\b|\bsqs\b"),
-    ("Kubernetes", r"\bkubernetes\b|\bk8s\b"),
-    ("GraphQL", r"\bgraphql\b"),
-    ("Prisma / TypeORM", r"\bprisma\b|\btypeorm\b"),
-    ("Terraform / IaC", r"\bterraform\b"),
-    ("CI/CD (GitHub Actions)", r"\bci/cd\b|\bgithub\s+actions\b"),
-    ("Testes automatizados (Jest / Vitest)", r"\bjest\b|\bvitest\b|\btdd\b"),
-    ("React / Front-end", r"\breact(?:\.js|js)?\b|\bnext(?:\.js|js)?\b"),
-    ("Java / Spring", r"\bjava\b|\bspring\b"),
-    ("Go / Golang", r"\bgolang\b"),
-    ("C# / .NET", r"\bc#\b|\b\.net\b"),
-]
+@dataclass
+class _TrackScore:
+    track: Track
+    score: int = 0
+    strengths: list[str] = field(default_factory=list)
+    strength_patterns: list[re.Pattern[str]] = field(default_factory=list)
+    gaps: list[str] = field(default_factory=list)
+
+
+def _profile_skills(profile: dict[str, Any]) -> list[tuple[str, str]]:
+    """(rótulo original, texto normalizado) das core_skills do perfil."""
+    skills: list[tuple[str, str]] = []
+    for raw in profile.get("core_skills") or []:
+        label = str(raw or "").strip()
+        norm = normalize_text(label)
+        if norm:
+            skills.append((label, norm))
+    return skills
+
+
+def _has_good_english(profile: dict[str, Any]) -> bool:
+    languages = profile.get("languages") or {}
+    if not isinstance(languages, dict):
+        return False
+    for key, value in languages.items():
+        if normalize_text(str(key)) in _ENGLISH_KEYS:
+            return normalize_text(str(value)) in _GOOD_ENGLISH
+    return False
+
+
+def _level_adjustment(seniority: str, prefs: ResolvedPreferences) -> int:
+    if seniority == "nao_informado" or seniority not in _LEVEL_INDEX:
+        return 3
+    if seniority in prefs.target_levels:
+        return 12
+    idx = _LEVEL_INDEX[seniority]
+    targets = [_LEVEL_INDEX[lvl] for lvl in prefs.target_levels]
+    if idx < min(targets):
+        return -20
+    return -18 if idx - max(targets) == 1 else -40
+
+
+def _score_track(
+    track: Track,
+    title_norm: str,
+    combined: str,
+    profile_skills: list[tuple[str, str]],
+) -> _TrackScore:
+    result = _TrackScore(track=track)
+    owned_norms: set[str] = set()
+    for skill in track.skills:
+        owned = [norm for _label, norm in profile_skills if skill.pattern.search(norm)]
+        owned_norms.update(owned)
+        if not skill.pattern.search(combined):
+            continue
+        if owned:
+            result.score += skill.weight
+            result.strengths.append(skill.label)
+            result.strength_patterns.append(skill.pattern)
+        else:
+            result.score -= skill.weight // 4
+            result.gaps.append(skill.label)
+
+    # Skills do perfil sem item no catálogo: procura o próprio texto na vaga
+    for label, norm in profile_skills:
+        if norm in owned_norms or label in result.strengths:
+            continue
+        literal = re.compile(rf"(?<![\w]){re.escape(norm)}(?![\w])")
+        if literal.search(combined):
+            result.score += DEFAULT_PROFILE_SKILL_WEIGHT
+            result.strengths.append(label)
+            result.strength_patterns.append(literal)
+
+    if any(p.search(title_norm) for p in track.titles):
+        result.score += 6
+    if any(p.search(title_norm) for p in result.strength_patterns):
+        result.score += 6
+    for penalty in track.off_stack:
+        if penalty.pattern.search(combined):
+            result.score -= penalty.penalty
+    return result
+
+
+def _cv_tips(strengths: list[str], gaps: list[str]) -> list[str]:
+    tips: list[str] = []
+    if strengths:
+        tips.append(f"Destaque no topo do currículo sua experiência com {', '.join(strengths[:3])}.")
+    tech_gaps = [g for g in gaps if g != "Inglês"]
+    if tech_gaps:
+        tips.append(
+            f"Se tiver familiaridade ou projetos pessoais com {', '.join(tech_gaps[:2])}, mencione na candidatura."
+        )
+    if "Inglês" in gaps:
+        tips.append("Mostre sua evolução no inglês (cursos, certificações ou projetos documentados em inglês).")
+    if not tips:
+        tips.append("Adapte o resumo do currículo destacando projetos com as tecnologias pedidas na vaga.")
+    return tips
 
 
 def heuristic_analyze(job_data: dict[str, Any], profile: dict[str, Any]) -> JobAnalysis:
@@ -69,85 +123,41 @@ def heuristic_analyze(job_data: dict[str, Any], profile: dict[str, Any]) -> JobA
     description = job_data.get("description") or ""
     tags = " ".join(job_data.get("tags") or [])
     combined = normalize_text(f"{title}\n{tags}\n{description}")
-
-    score = 0
-    strengths: list[str] = []
-
-    for label, pattern, weight in _POSITIVE_CRITERIA:
-        if re.search(pattern, combined):
-            score += weight
-            strengths.append(label)
-
-    # Bônus se título citar diretamente Node/TypeScript/Back-end
     title_norm = normalize_text(title)
-    if re.search(r"\b(?:back[\s-]*end|backend)\b", title_norm):
-        score += 6
-    if re.search(r"\bnode(?:\.js|js)?\b|\btypescript\b", title_norm):
-        score += 6
 
-    seniority = job_data.get("seniority") or "nao_informado"
-    if seniority == "junior":
-        score += 12
-    elif seniority == "pleno":
-        score -= 18
-    elif seniority == "nao_informado":
-        score += 3
-    elif seniority == "senior":
-        score -= 40
-    elif seniority == "estagio":
-        score -= 20
+    prefs = resolve_preferences(profile.get("preferences"))
+    profile_skills = _profile_skills(profile)
 
+    # Ajustes que não dependem da trilha
+    common = _level_adjustment(job_data.get("seniority") or "nao_informado", prefs)
     min_years = extract_min_years_experience(description)
-    if min_years is not None and min_years >= 3:
-        score -= 25
-
-    for _stack_label, pattern, penalty in _UNMASTERED_STACK_PENALTIES:
-        if re.search(pattern, combined):
-            score -= penalty
-
+    if prefs.max_required_years > 0 and min_years is not None and min_years > prefs.max_required_years:
+        common -= 25
     modality = job_data.get("modality") or "nao_informado"
-    if modality in ("remoto", "hibrido_santos"):
-        score += 6
-    elif modality == "presencial_santos":
-        score += 4
+    if modality in ("remoto", "remoto_internacional", "hibrido"):
+        common += 6
+    elif modality == "presencial":
+        common += 4
+    english_gap = is_english_text(description) and not _has_good_english(profile)
+    if english_gap:
+        common -= ENGLISH_GAP_PENALTY
 
-    gaps: list[str] = []
-    for gap_label, pattern in _GAP_CATALOG:
-        if re.search(pattern, combined):
-            gaps.append(gap_label)
+    best: _TrackScore | None = None
+    for track in resolve_tracks(prefs.tracks):
+        candidate = _score_track(track, title_norm, combined, profile_skills)
+        if best is None or candidate.score > best.score:
+            best = candidate
+    assert best is not None
 
-    final_score = max(0, min(100, int(score)))
-
-    cv_tips: list[str] = []
-    if "Node.js" in strengths or "TypeScript" in strengths:
-        cv_tips.append(
-            "Destaque no topo do currículo sua experiência com Node.js, TypeScript e APIs REST."
-        )
-    if "Zoho / Deluge / Integrações" in strengths or "APIs REST" in strengths:
-        cv_tips.append(
-            "Enfatize projetos em produção com integrações REST, regras de negócio e proteção de dados."
-        )
-    if "Segurança / OWASP / Controle de Acesso" in strengths:
-        cv_tips.append(
-            "Coloque em evidência sua formação em segurança, OWASP Top 10 e controle de acesso (PoLP)."
-        )
-    if "AWS" in strengths or "Docker" in strengths:
-        cv_tips.append(
-            "Ressalte certificações de nuvem (ex.: AWS) e a conteinerização com Docker."
-        )
-    if gaps:
-        cv_tips.append(
-            f"Se tiver familiaridade ou projetos pessoais com {', '.join(gaps[:2])}, mencione na candidatura."
-        )
-    if not cv_tips:
-        cv_tips.append(
-            "Adapte o resumo do currículo destacando resultados com APIs REST, Node.js, TypeScript e boas práticas de segurança."
-        )
+    strengths = best.strengths[:8]
+    gaps = (["Inglês"] if english_gap else []) + best.gaps
+    gaps = gaps[:6]
+    final_score = max(0, min(100, int(best.score + common)))
 
     company = job_data.get("company") or "a empresa"
     candidate_name = str(profile.get("name") or "").strip()
     first_name = candidate_name.split()[0] if candidate_name else ""
-    intro = f"Sou {first_name}, desenvolvedor" if first_name else "Sou desenvolvedor"
+    role = str(profile.get("target_role") or "").strip() or best.track.name
 
     # Histórico vem do perfil (data/profile.json), nunca escrito no código
     companies = [
@@ -155,7 +165,7 @@ def heuristic_analyze(job_data: dict[str, Any], profile: dict[str, Any]) -> JobA
         for exp in (profile.get("experience") or [])
         if isinstance(exp, dict) and str(exp.get("company") or "").strip()
     ]
-    experience_text = f" (com passagem por {' e '.join(companies[:2])})" if companies else ""
+    experience_text = f", com passagem por {' e '.join(companies[:2])}" if companies else ""
 
     if final_score >= 75:
         fit_label = "Alta aderência"
@@ -164,16 +174,15 @@ def heuristic_analyze(job_data: dict[str, Any], profile: dict[str, Any]) -> JobA
     else:
         fit_label = "Aderência moderada/baixa"
 
-    strengths_text = ", ".join(strengths[:4]) if strengths else "base back-end e APIs REST"
+    strengths_text = ", ".join(strengths[:4]) if strengths else "minha base técnica"
     summary = (
-        f"{fit_label} (análise heurística): a vaga '{title}' da empresa {company} "
+        f"{fit_label} (análise heurística, trilha {best.track.name}): a vaga '{title}' da empresa {company} "
         f"conversa com seus pontos fortes em {strengths_text}."
     )
-
+    intro = f"Sou {first_name} ({role})" if first_name else f"Atuo como {role}"
     pitch = (
-        f"Olá! {intro} back-end com experiência em Node.js, TypeScript e APIs REST"
-        f"{experience_text}. "
-        f"Vi a vaga de {title} na {company} e acredito que minha base em {strengths_text} "
+        f"Olá! {intro}{experience_text}. "
+        f"Vi a vaga de {title} na {company} e acredito que minha experiência com {strengths_text} "
         f"pode agregar bastante ao time."
     )
 
@@ -181,8 +190,9 @@ def heuristic_analyze(job_data: dict[str, Any], profile: dict[str, Any]) -> JobA
         match_score=final_score,
         analysis_source="heuristic",
         summary=summary,
-        strengths=strengths[:8],
-        gaps=gaps[:6],
-        cv_tips=cv_tips[:5],
+        strengths=strengths,
+        gaps=gaps,
+        cv_tips=_cv_tips(strengths, gaps)[:5],
         pitch=pitch,
+        track=best.track.id,
     )
