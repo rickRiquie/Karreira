@@ -187,6 +187,66 @@ class TestSourcesAndPipeline(unittest.TestCase):
         self.assertTrue(res.jobs[0].is_remote_hint)
         self.assertIn("Júnior", res.jobs[0].labels)
 
+    def test_prune_keeps_international_remote_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = JobDatabase(Path(tmp) / "jobs.db")
+            db.init_db()
+            profile = {
+                **self.profile,
+                "preferences": {**self.profile["preferences"], "allow_remote_international": True},
+            }
+            db.upsert_job(
+                {
+                    "source": "linkedin",
+                    "title": "Junior Node.js Engineer",
+                    "company": "Global",
+                    "url": "https://example.com/jobs/1",
+                    "modality": "remoto_internacional",
+                    "location": "Worldwide",
+                    "seniority": "junior",
+                    "description": (
+                        "We hire worldwide. You will build APIs with Node.js and TypeScript "
+                        "with our team. Paid in USD."
+                    ),
+                }
+            )
+            pipeline = JobSearchPipeline(db=db, settings=self.settings, profile=profile)
+            result = pipeline.prune_outdated_new_jobs()
+            self.assertEqual(result["removed"], 0)
+            self.assertEqual(len(db.list_jobs()), 1)
+
+    @patch("job_agent.sources.linkedin.http_get_text")
+    def test_linkedin_details_follow_profile_levels_and_tracks(self, mock_get) -> None:
+        def card(job_id: str, title: str) -> str:
+            return f"""
+          <li>
+            <div class="base-search-card" data-entity-urn="urn:li:jobPosting:{job_id}">
+              <a class="base-card__full-link" href="https://www.linkedin.com/jobs/view/vaga-{job_id}">Link</a>
+              <h3 class="base-search-card__title">{title}</h3>
+              <h4 class="base-search-card__subtitle">Empresa {job_id}</h4>
+              <span class="job-search-card__location">Brasil</span>
+            </div>
+          </li>"""
+
+        search_html = "<ul>" + card("111", "Desenvolvedor Java Sênior") + card("222", "Desenvolvedor Java Júnior") + card("333", "Desenvolvedor Front-end React Sênior") + card("444", "Desenvolvedor Sênior") + "</ul>"
+        search_once = _first_then_empty(search_html)
+        detail_calls: list[str] = []
+
+        def fake(url: str, *args, **kwargs) -> str:
+            if "jobPosting/" in url:
+                detail_calls.append(url.rsplit("/", 1)[-1])
+                return ""
+            return search_once(url)
+
+        mock_get.side_effect = fake
+        profile = {
+            **self.profile,
+            "preferences": {**self.profile["preferences"], "tracks": ["backend-java"], "target_levels": ["senior"]},
+        }
+        LinkedInJobSource(delay_seconds=0, max_details=5).fetch(["Java"], profile, self.settings)
+        # 222: nível fora do perfil; 333: título de outra trilha; 444: título genérico (busca o detalhe)
+        self.assertEqual(detail_calls, ["111", "444"])
+
     @patch("job_agent.sources.linkedin.http_get_text")
     def test_linkedin_parses_search_cards_and_detail_description(self, mock_get) -> None:
         search_html = """

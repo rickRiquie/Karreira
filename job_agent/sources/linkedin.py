@@ -10,7 +10,10 @@ from urllib.parse import urlencode
 
 from job_agent.config import AppSettings
 from job_agent.models import RawJob, SourceResult
+from job_agent.filters import detect_seniority, match_tracks, normalize_text
+from job_agent.profile_prefs import resolve_preferences
 from job_agent.search_plan import MAX_REQUESTS, build_search_plan
+from job_agent.tracks import Track, get_tracks, resolve_tracks
 from job_agent.sources.base import JobSource, SourceFetchError, http_get_text, strip_html
 
 # Filtro de experiência do LinkedIn (f_E): 1 estágio, 2 júnior, 3 associado, 4 pleno/sênior
@@ -111,6 +114,28 @@ def parse_linkedin_detail_html(raw_html: str) -> str:
     return strip_html(match.group(1)).strip()
 
 
+# Palavras de cargo comuns a todas as áreas: não indicam a trilha da vaga
+_GENERIC_TITLE_PROBE = "desenvolvedor desenvolvedora developer programador programadora engenheiro de software software engineer"
+
+
+def _worth_detail(title: str, levels: tuple[str, ...], tracks: list[Track]) -> bool:
+    """Só busca a descrição completa de vagas no nível escolhido e aceitas por alguma trilha do perfil."""
+    level = detect_seniority(title)
+    if level != "nao_informado" and level not in levels:
+        return False
+    if match_tracks(title, "", tracks):
+        return True
+    # Título genérico ("Desenvolvedor Sênior") vale o detalhe; título específico de outra trilha não
+    title_norm = normalize_text(title)
+    for other in get_tracks().values():
+        if other in tracks:
+            continue
+        specific = [p for p in other.titles if not p.search(_GENERIC_TITLE_PROBE)]
+        if any(p.search(title_norm) for p in specific):
+            return False
+    return True
+
+
 class LinkedInJobSource(JobSource):
     """Coleta vagas públicas do LinkedIn (remoto, cidades do perfil e, opcionalmente, internacional)."""
 
@@ -178,13 +203,13 @@ class LinkedInJobSource(JobSource):
 
         # Enriquece descrição para as primeiras vagas promissoras
         details_fetched = 0
+        detail_tracks = resolve_tracks(resolve_preferences(profile.get("preferences")).tracks)
         for job in collected:
             if details_fetched >= self.max_details:
                 break
             if not job.external_id:
                 continue
-            title_low = job.title.lower()
-            if any(skip in title_low for skip in ("senior", "sênior", "staff", "lead", "estagio", "estágio", "java ", "c#", ".net", "php")):
+            if not _worth_detail(job.title, plan.levels, detail_tracks):
                 continue
             if details_fetched > 0 and self.delay_seconds > 0:
                 time.sleep(min(1.0, self.delay_seconds))

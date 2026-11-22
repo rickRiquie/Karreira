@@ -308,8 +308,8 @@ class JobSearchPipeline:
                 continue
 
             modality = job.get("modality") or ""
-            is_remote_hint: bool | None = True if modality == "remoto" else None
-            modality_hint = ""
+            is_remote_hint: bool | None = True if modality in ("remoto", "remoto_internacional") else None
+            modality_hint = "remoto" if is_remote_hint else ""
             if modality in ("hibrido", "presencial"):
                 modality_hint = modality
 
