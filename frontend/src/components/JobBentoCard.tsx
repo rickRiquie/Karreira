@@ -167,7 +167,7 @@ export function JobBentoCard({
               </span>
             )}
 
-            {job.salary && (
+            {job.salary?.trim() && (
               <span
                 className="font-mono-num font-bold px-2.5 py-0.5 rounded-full"
                 style={{

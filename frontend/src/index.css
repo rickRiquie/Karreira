@@ -492,3 +492,6 @@
 @media (prefers-reduced-motion: reduce) {
   .search-ground, .search-shadow, .search-trot { animation: none; }
 }
+[data-theme="dark"] .ai-badge-gradient {
+  color: var(--accent-emerald) !important; /* #9aa878 sobre fundo escuro: contraste AA */
+}

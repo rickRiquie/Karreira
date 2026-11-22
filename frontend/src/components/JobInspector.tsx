@@ -382,7 +382,7 @@ export function JobInspector({
                       {seniorityLabel}
                     </span>
                   )}
-                  {job.salary && (
+                  {job.salary?.trim() && (
                     <span
                       className="font-mono-num text-xs font-bold px-2.5 py-0.5 rounded-full"
                       style={{
