@@ -8,7 +8,7 @@
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias%20Python-0-success)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![Gemini](https://img.shields.io/badge/Gemini%20API-opcional-8E75B2?logo=googlegemini&logoColor=white)
-![Testes](https://img.shields.io/badge/testes-119%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-127%20passando-brightgreen)
 
 </div>
 
