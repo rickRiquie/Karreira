@@ -68,8 +68,8 @@ const INSPECTOR_TABS: Array<{
   label: string;
   Icon: typeof Sparkles;
 }> = [
-  { key: "ai", label: "Análise IA", Icon: Sparkles },
-  { key: "pitch", label: "Abordagem & Notas", Icon: MessageSquare },
+  { key: "ai", label: "Análise", Icon: Sparkles },
+  { key: "pitch", label: "Mensagem e notas", Icon: MessageSquare },
   { key: "desc", label: "Descrição", Icon: FileText },
 ];
 
@@ -167,18 +167,18 @@ export function JobInspector({
     const matchTier =
       job.match_score >= 75
         ? {
-            label: "Match Excelente",
+            label: "Combina muito com você",
             color: "var(--status-success)",
             gradient: "linear-gradient(90deg, var(--accent-emerald), var(--accent-ochre))",
           }
         : job.match_score >= 50
           ? {
-              label: "Boa Compatibilidade",
+              label: "Combina em parte",
               color: "var(--status-warn)",
               gradient: "linear-gradient(90deg, var(--status-warn), var(--accent-ochre))",
             }
           : {
-              label: "Aderência Inicial",
+              label: "Combina pouco",
               color: "var(--text-muted)",
               gradient: "linear-gradient(90deg, var(--text-muted), var(--border-strong))",
             };
@@ -236,7 +236,7 @@ export function JobInspector({
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Fechar inspetor"
+                aria-label="Fechar"
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-card)",
@@ -404,13 +404,14 @@ export function JobInspector({
                   border: "1px solid var(--border-hairline)",
                 }}
               >
-                <div className="flex flex-wrap items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Etapa da candidatura">
                   {PIPELINE_STEPS.map(({ key, label, Icon }) => {
                     const active = job.status === key;
                     return (
                       <button
                         key={key}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => onChangeStatus(job.id, key)}
                         className="relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors"
                         style={{
@@ -635,6 +636,7 @@ export function JobInspector({
 
                   {/* Strengths & Gaps */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {job.ai_strengths.length > 0 && (
                     <section
                       className="rounded-2xl p-5"
                       style={{
@@ -647,7 +649,7 @@ export function JobInspector({
                         style={{ color: "var(--status-success)" }}
                       >
                         <Check className="w-4 h-4" />
-                        <span>Onde você se destaca</span>
+                        <span>Você já tem</span>
                       </h3>
                       {job.ai_strengths.length > 0 ? (
                         <ul
@@ -675,7 +677,9 @@ export function JobInspector({
                         </p>
                       )}
                     </section>
+                    )}
 
+                    {job.ai_gaps.length > 0 && (
                     <section
                       className="rounded-2xl p-5"
                       style={{
@@ -688,7 +692,7 @@ export function JobInspector({
                         style={{ color: "var(--status-warn)" }}
                       >
                         <AlertTriangle className="w-4 h-4" />
-                        <span>Pontos de atenção</span>
+                        <span>Vale estudar</span>
                       </h3>
                       {job.ai_gaps.length > 0 ? (
                         <ul
@@ -716,6 +720,7 @@ export function JobInspector({
                         </p>
                       )}
                     </section>
+                    )}
                   </div>
 
                   {/* CV Tips */}
@@ -908,7 +913,7 @@ export function JobInspector({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="lg:hidden fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex justify-end"
+              className="lg:hidden fixed inset-0 z-50 bg-black/45 flex justify-end"
               onClick={(e) => {
                 if (e.target === e.currentTarget) onClose();
               }}
@@ -937,7 +942,7 @@ export function JobInspector({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex justify-end"
+          className="fixed inset-0 z-50 bg-black/45 flex justify-end"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
