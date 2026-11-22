@@ -79,8 +79,7 @@ export function ProfileView({ profile, tracks, onSave }: ProfileViewProps) {
   const [allowOnsite, setAllowOnsite] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (!profile) return;
+  const loadFrom = (profile: Profile) => {
     setName(profile.name || "");
     setLocation(profile.location || "");
     setTargetRole(profile.target_role || "");
@@ -99,7 +98,34 @@ export function ProfileView({ profile, tracks, onSave }: ProfileViewProps) {
     setAllowInternational(Boolean(prefs.allow_remote_international ?? false));
     setAllowHybrid(Boolean(prefs.accept_hybrid_in_allowed_cities ?? true));
     setAllowOnsite(Boolean(prefs.accept_onsite_in_allowed_cities ?? true));
+  };
+
+  const formSnapshot = JSON.stringify([
+    name, location, targetRole, summary, skills, differentials, queries, minScore, maxYears,
+    selectedTracks, levels, cities, states, allowRemote, allowInternational, allowHybrid, allowOnsite,
+  ]);
+  const [loadedSnapshot, setLoadedSnapshot] = useState<string | null>(null);
+  const [pendingCapture, setPendingCapture] = useState(false);
+
+  useEffect(() => {
+    if (!profile) return;
+    loadFrom(profile);
+    setPendingCapture(true);
   }, [profile]);
+
+  // Guarda o estado "como carregado" depois que os campos foram preenchidos
+  useEffect(() => {
+    if (pendingCapture) {
+      setLoadedSnapshot(formSnapshot);
+      setPendingCapture(false);
+    }
+  }, [pendingCapture, formSnapshot]);
+
+  const dirty = loadedSnapshot !== null && formSnapshot !== loadedSnapshot;
+  const handleUndo = () => {
+    if (!profile) return;
+    loadFrom(profile);
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -171,8 +197,17 @@ export function ProfileView({ profile, tracks, onSave }: ProfileViewProps) {
         <div>
           <h1 className="text-3xl font-extrabold tracking-tight">Seu perfil</h1>
           <p className="text-sm mt-1" style={{ color: "var(--text-muted)" }}>
-            Personalize seu passaporte de carreira utilizado pelos filtros e pelo Gemini.
+            Quem você é e o que procura: é isso que a capivara usa para escolher as vagas.
           </p>
+          <button
+            type="button"
+            disabled
+            title="Em breve"
+            className="mt-3 min-h-[44px] px-4 rounded-xl text-sm font-bold cursor-not-allowed"
+            style={{ border: "1px dashed #b9a88e", color: "var(--accent-indigo)", backgroundColor: "transparent" }}
+          >
+            Importar currículo (em breve)
+          </button>
         </div>
 
         {/* Section Filter Bar */}
@@ -626,7 +661,7 @@ export function ProfileView({ profile, tracks, onSave }: ProfileViewProps) {
               </label>
               <label className="flex flex-col gap-1.5 text-sm font-medium">
                 <span style={{ color: "var(--text-secondary)" }}>
-                  Máx. anos exigidos (0 = sem limite)
+                  Máximo de anos exigidos (0 = sem limite)
                 </span>
                 <input
                   type="number"
@@ -702,9 +737,34 @@ export function ProfileView({ profile, tracks, onSave }: ProfileViewProps) {
             </div>
           </div>
 
+          {dirty && (
+            <div
+              className="sticky bottom-20 lg:bottom-4 z-20 flex flex-wrap items-center gap-3 px-4 py-3 rounded-2xl"
+              style={{ backgroundColor: "#3d4d5a", color: "#f7f4ee" }}
+            >
+              <span className="flex-1 min-w-[200px] text-sm">Você mudou o perfil · vale para a próxima busca</span>
+              <button
+                type="button"
+                onClick={handleUndo}
+                className="min-h-[44px] px-4 rounded-xl text-sm font-semibold cursor-pointer"
+                style={{ border: "1px solid #5e6d79" }}
+              >
+                Desfazer
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="min-h-[44px] px-5 rounded-xl text-sm font-extrabold cursor-pointer disabled:opacity-55"
+                style={{ backgroundColor: "#e1a95f", color: "#2f3b45" }}
+              >
+                {saving ? "Salvando..." : "Salvar perfil"}
+              </button>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 px-1">
             <span className="text-xs" style={{ color: "var(--text-muted)" }}>
-              Alterações entram em vigor nas próximas varreduras e avaliações.
+              Alterações valem para as próximas buscas e análises.
             </span>
 
             <motion.button
