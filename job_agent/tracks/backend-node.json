@@ -1,0 +1,263 @@
+{
+  "id": "backend-node",
+  "name": "Back-end Node.js / TypeScript",
+  "description": "APIs e serviços em Node.js e TypeScript, com bancos SQL/NoSQL, Docker e nuvem.",
+  "titles": [
+    "\\bback[\\s-]*end\\b",
+    "\\bbackend\\b",
+    "\\bnode(?:\\.js|js)?\\b",
+    "\\btypescript\\b",
+    "\\bjavascript\\b",
+    "\\bfull[\\s-]*stack\\b",
+    "\\bdesenvolvedora?\\b",
+    "\\bdeveloper\\b",
+    "\\bprogramadora?\\b",
+    "\\bengenheir[oa] de software\\b",
+    "\\bsoftware engineer\\b"
+  ],
+  "title_exclude": [
+    "\\bjava\\b",
+    "\\bc#\\b",
+    "\\b\\.net\\b",
+    "\\bdotnet\\b",
+    "\\bphp\\b",
+    "\\blaravel\\b",
+    "\\bruby\\b",
+    "\\brails\\b",
+    "\\bgolang\\b",
+    "\\bgo\\s*(?=[/|,&+-]|$|\\)|developer|engineer|dev|backend|back-end|fullstack|pleno|junior|senior)",
+    "\\b(?:developer|engineer|desenvolvedor|programador|backend|back-end|fullstack)\\b[^a-z0-9]{1,3}go\\b",
+    "\\brust\\b",
+    "\\belixir\\b",
+    "\\bkotlin\\b",
+    "\\bswift\\b",
+    "\\bios\\b",
+    "\\bandroid\\b",
+    "\\bflutter\\b",
+    "\\breact\\s+native\\b",
+    "\\bsap\\b",
+    "\\babap\\b",
+    "\\bcobol\\b",
+    "\\bsalesforce\\b",
+    "\\bdelphi\\b",
+    "\\bwordpress\\b",
+    "^(?!.*\\b(?:back[\\s-]*end|backend|node(?:\\.js|js)?)\\b).*\\bforward\\s+deployed\\b",
+    "^(?!.*\\b(?:back[\\s-]*end|backend|node(?:\\.js|js)?)\\b).*\\bsolutions?\\s+architect\\b",
+    "^(?!.*\\b(?:back[\\s-]*end|backend|node(?:\\.js|js)?)\\b).*\\bdata\\s+engineer\\b",
+    "^(?!.*\\b(?:back[\\s-]*end|backend|node(?:\\.js|js)?)\\b).*\\bml\\s+engineer\\b",
+    "^(?!.*\\b(?:back[\\s-]*end|backend|node(?:\\.js|js)?)\\b).*\\bmachine\\s+learning\\s+engineer\\b"
+  ],
+  "skills": [
+    {
+      "label": "Node.js",
+      "pattern": "\\bnode(?:\\.js|js)?\\b",
+      "weight": 20
+    },
+    {
+      "label": "TypeScript",
+      "pattern": "\\btypescript\\b",
+      "weight": 18
+    },
+    {
+      "label": "APIs REST",
+      "pattern": "\\b(?:api\\s*rest|apis?\\s*rest|restful|rest\\s*api)\\b",
+      "weight": 10
+    },
+    {
+      "label": "JavaScript",
+      "pattern": "\\bjavascript\\b",
+      "weight": 8
+    },
+    {
+      "label": "AWS",
+      "pattern": "\\baws\\b|amazon\\s+web\\s+services",
+      "weight": 8
+    },
+    {
+      "label": "Segurança / OWASP / Controle de Acesso",
+      "pattern": "\\bowasp\\b|\\bseguranca\\b|\\bsecurity\\b|\\bcontrole\\s+de\\s+acesso\\b|\\brbac\\b",
+      "weight": 7
+    },
+    {
+      "label": "Microsserviços",
+      "pattern": "\\bmicros?servi[cç]os?\\b|\\bmicroservices?\\b",
+      "weight": 6
+    },
+    {
+      "label": "MySQL / SQL",
+      "pattern": "\\bmysql\\b|\\bsql\\b",
+      "weight": 6
+    },
+    {
+      "label": "MongoDB / NoSQL",
+      "pattern": "\\bmongo(?:db)?\\b|\\bnosql\\b",
+      "weight": 6
+    },
+    {
+      "label": "Docker",
+      "pattern": "\\bdocker\\b|\\bcontainer",
+      "weight": 6
+    },
+    {
+      "label": "Zoho / Deluge / Integrações",
+      "pattern": "\\bzoho\\b|\\bdeluge\\b|\\bintegrac",
+      "weight": 5
+    },
+    {
+      "label": "Sequelize / Mongoose",
+      "pattern": "\\bsequelize\\b|\\bmongoose\\b",
+      "weight": 4
+    },
+    {
+      "label": "Python",
+      "pattern": "\\bpython\\b",
+      "weight": 4
+    },
+    {
+      "label": "IA Aplicada / LLMs",
+      "pattern": "\\b(?:llm|llms|gemini|openai|inteligencia\\s+artificial|ia\\s+(?:generativa|aplicada))\\b|\\bengenheir[oa]\\s+de\\s+ia\\b",
+      "weight": 4
+    },
+    {
+      "label": "Git / GitHub",
+      "pattern": "\\bgit(?:hub)?\\b",
+      "weight": 3
+    },
+    {
+      "label": "Linux / Bash",
+      "pattern": "\\blinux\\b|\\bbash\\b",
+      "weight": 3
+    },
+    {
+      "label": "NestJS",
+      "pattern": "\\bnest(?:\\.js|js)?\\b",
+      "weight": 4
+    },
+    {
+      "label": "PostgreSQL",
+      "pattern": "\\bpostgres(?:ql)?\\b",
+      "weight": 4
+    },
+    {
+      "label": "Redis / Cache",
+      "pattern": "\\bredis\\b",
+      "weight": 4
+    },
+    {
+      "label": "Mensageria (RabbitMQ / Kafka / SQS)",
+      "pattern": "\\brabbitmq\\b|\\bkafka\\b|\\bsqs\\b",
+      "weight": 4
+    },
+    {
+      "label": "Kubernetes",
+      "pattern": "\\bkubernetes\\b|\\bk8s\\b",
+      "weight": 4
+    },
+    {
+      "label": "GraphQL",
+      "pattern": "\\bgraphql\\b",
+      "weight": 4
+    },
+    {
+      "label": "Prisma / TypeORM",
+      "pattern": "\\bprisma\\b|\\btypeorm\\b",
+      "weight": 4
+    },
+    {
+      "label": "Terraform / IaC",
+      "pattern": "\\bterraform\\b",
+      "weight": 4
+    },
+    {
+      "label": "CI/CD (GitHub Actions)",
+      "pattern": "\\bci/cd\\b|\\bgithub\\s+actions\\b",
+      "weight": 4
+    },
+    {
+      "label": "Testes automatizados (Jest / Vitest)",
+      "pattern": "\\bjest\\b|\\bvitest\\b|\\btdd\\b",
+      "weight": 4
+    },
+    {
+      "label": "React / Front-end",
+      "pattern": "\\breact(?:\\.js|js)?\\b|\\bnext(?:\\.js|js)?\\b",
+      "weight": 4
+    },
+    {
+      "label": "Java / Spring",
+      "pattern": "\\bjava\\b|\\bspring\\b",
+      "weight": 4
+    },
+    {
+      "label": "Go / Golang",
+      "pattern": "\\bgolang\\b",
+      "weight": 4
+    },
+    {
+      "label": "C# / .NET",
+      "pattern": "\\bc#\\b|\\b\\.net\\b",
+      "weight": 4
+    }
+  ],
+  "off_stack": [
+    {
+      "label": "Go / Golang",
+      "pattern": "\\bgolang\\b|\\bgo\\s*(?=[/|,&+-]|$|\\)|developer|engineer|dev|backend|back-end|fullstack|pleno|junior|senior)",
+      "penalty": 14
+    },
+    {
+      "label": "Java / Spring",
+      "pattern": "\\bjava\\b|\\bspring\\b",
+      "penalty": 14
+    },
+    {
+      "label": "C# / .NET",
+      "pattern": "\\bc#\\b|\\b\\.net\\b|\\bdotnet\\b",
+      "penalty": 14
+    },
+    {
+      "label": "PHP / Laravel",
+      "pattern": "\\bphp\\b|\\blaravel\\b",
+      "penalty": 14
+    },
+    {
+      "label": "Ruby / Rails",
+      "pattern": "\\bruby\\b|\\brails\\b",
+      "penalty": 14
+    },
+    {
+      "label": "React / Next.js",
+      "pattern": "\\breact(?:\\.js|js)?\\b|\\bnext(?:\\.js|js)?\\b",
+      "penalty": 10
+    },
+    {
+      "label": "Angular / Vue",
+      "pattern": "\\bangular\\b|\\bvue(?:\\.js|js)?\\b",
+      "penalty": 10
+    },
+    {
+      "label": "Kubernetes",
+      "pattern": "\\bkubernetes\\b|\\bk8s\\b",
+      "penalty": 6
+    },
+    {
+      "label": "Mensageria (Kafka / RabbitMQ)",
+      "pattern": "\\bkafka\\b|\\brabbitmq\\b",
+      "penalty": 6
+    },
+    {
+      "label": "Terraform / IaC",
+      "pattern": "\\bterraform\\b",
+      "penalty": 6
+    }
+  ],
+  "search_terms": [
+    "Node.js",
+    "Desenvolvedor Backend",
+    "TypeScript"
+  ],
+  "github_repos": [
+    "backend-br/vagas",
+    "nodejsdevbr/vagas"
+  ]
+}

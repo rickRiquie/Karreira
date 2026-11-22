@@ -15,3 +15,6 @@ karreira = "job_agent.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["job_agent*"]
+
+[tool.setuptools.package-data]
+job_agent = ["tracks/*.json", "web/static/*", "web/static/assets/*"]
