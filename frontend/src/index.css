@@ -458,3 +458,17 @@
 .radar-ping {
   animation: none !important;
 }
+
+/* Capivara: respiração sutil (imagem única, sem partes animáveis) */
+@keyframes mascotBreathe {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(-2px) scaleY(1.015); }
+}
+.mascot-breathe {
+  animation: mascotBreathe 3.6s ease-in-out infinite;
+  transform-origin: 50% 100%;
+}
+.mascot-disc { background: #f7f4ee; }
+@media (prefers-reduced-motion: reduce) {
+  .mascot-breathe { animation: none; }
+}

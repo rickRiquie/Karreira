@@ -113,6 +113,14 @@ export function JobBentoCard({
                   style={{ color: "var(--text-primary)" }}
                 >
                   {job.title}
+                  {job.status === "nova" && (
+                    <span
+                      className="ml-2 align-middle text-[11px] font-extrabold px-2 py-0.5 rounded-full"
+                      style={{ backgroundColor: "#F2D4A8", color: "#3D4D5A" }}
+                    >
+                      nova
+                    </span>
+                  )}
                 </h3>
                 <p
                   className="text-xs font-semibold mt-0.5 truncate"
@@ -193,8 +201,7 @@ export function JobBentoCard({
             }}
           >
             <p className="line-clamp-2">
-              {job.ai_summary ||
-                "Clique para abrir o inspetor completo e avaliar compatibilidade com Gemini IA."}
+              {job.ai_summary || "Abra a vaga para ver se combina com você."}
             </p>
           </div>
 

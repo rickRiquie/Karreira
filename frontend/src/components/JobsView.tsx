@@ -187,6 +187,7 @@ export function JobsView(props: JobsViewProps) {
   };
 
   const firstName = (profile?.name || "Explorador").split(/\s+/)[0] || "Explorador";
+  const newCount = stats?.by_status?.nova ?? 0;
   const selectedIndex = jobs.findIndex((j) => j.id === selectedJobId);
   const hasPrev = selectedIndex > 0;
   const hasNext = selectedIndex !== -1 && selectedIndex < jobs.length - 1;
@@ -222,17 +223,8 @@ export function JobsView(props: JobsViewProps) {
               </button>
             </div>
 
-            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-[1.1]">
-              Radar de{" "}
-              <span
-                className="bg-clip-text text-transparent"
-                style={{
-                  backgroundImage:
-                    "linear-gradient(120deg, var(--accent-emerald) 0%, var(--accent-indigo) 50%, var(--accent-cobalt) 100%)",
-                }}
-              >
-                Oportunidades
-              </span>
+            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-[1.1]" style={{ color: "var(--text-primary)" }}>
+              {newCount > 0 ? `${newCount} ${newCount === 1 ? "vaga nova" : "vagas novas"} para você` : "Suas vagas"}
             </h1>
 
             <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
@@ -243,17 +235,11 @@ export function JobsView(props: JobsViewProps) {
           </div>
 
           {/* Floating Running Mascot Medallion */}
-          <div
-            className="hidden sm:flex items-center justify-center w-20 h-20 rounded-3xl p-2 shrink-0 glass-panel"
-            style={{
-              background:
-                "linear-gradient(145deg, rgba(249, 231, 168, 0.45) 0%, var(--bg-card) 100%)",
-            }}
-          >
+          <div className="mascot-disc hidden sm:flex items-end justify-center w-32 h-32 rounded-full shrink-0 overflow-hidden">
             <img
-              src={`${import.meta.env.BASE_URL}brand/mascot-running.png`}
-              alt="Mascote Karreira correndo"
-              className="float-weightless w-full h-full object-contain"
+              src={`${import.meta.env.BASE_URL}brand/mascot-front.png`}
+              alt="Capivara de terno acenando"
+              className="mascot-breathe w-28 h-28 object-contain"
             />
           </div>
         </div>
@@ -303,7 +289,7 @@ export function JobsView(props: JobsViewProps) {
             >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold" style={{ color: "var(--text-muted)" }}>
-                  Alta aderência
+                  Combinam muito
                 </span>
                 <CheckCircle2
                   className="w-3.5 h-3.5"
@@ -317,7 +303,7 @@ export function JobsView(props: JobsViewProps) {
                 <AnimatedNumber value={highMatchCount} />
               </div>
               <div className="text-[11px] mt-0.5 truncate" style={{ color: "var(--text-muted)" }}>
-                Match ≥ 75%
+                nota 75 ou mais
               </div>
             </motion.button>
           </SpatialTilt>
@@ -583,7 +569,7 @@ export function JobsView(props: JobsViewProps) {
               }}
             >
               <Sparkles className="w-3 h-3" />
-              <span>Match ≥ 70%</span>
+              <span>Nota ≥ 70</span>
             </button>
           </div>
 
@@ -997,16 +983,15 @@ export function JobsView(props: JobsViewProps) {
             <img
               src={`${import.meta.env.BASE_URL}brand/mascot-front.png`}
               alt="Mascote Karreira acenando"
-              className="float-weightless w-full h-full object-contain"
+              className="mascot-breathe w-full h-full object-contain"
             />
           </div>
-          <h3 className="relative text-xl font-bold">Nenhuma vaga encontrada</h3>
+          <h3 className="relative text-xl font-bold">Nenhuma vaga por aqui ainda</h3>
           <p
             className="relative text-sm mt-2 leading-relaxed"
             style={{ color: "var(--text-muted)" }}
           >
-            Execute uma nova varredura para coletar oportunidades compatíveis com seu perfil ou
-            ajuste os filtros aplicados.
+            Peça para a capivara buscar vagas no seu perfil ou ajuste os filtros.
           </p>
           <div className="relative flex flex-wrap items-center justify-center gap-3 mt-6">
             <motion.button
@@ -1016,7 +1001,7 @@ export function JobsView(props: JobsViewProps) {
               onClick={onStartSearch}
               className="btn-shimmer px-5 py-2.5 rounded-full text-sm font-bold cursor-pointer"
             >
-              Executar busca agora
+              Buscar vagas agora
             </motion.button>
             <button
               type="button"

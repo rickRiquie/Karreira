@@ -12,7 +12,7 @@ const SIZE_MAP = {
   lg: { px: 82, stroke: 5.5, textClass: "text-lg" },
 };
 
-export function ScoreRing({ score, size = "sm", showGlow = false }: ScoreRingProps) {
+export function ScoreRing({ score, size = "sm" }: ScoreRingProps) {
   const clamped = Math.max(0, Math.min(100, Math.round(score || 0)));
   const cfg = SIZE_MAP[size];
   const center = cfg.px / 2;
@@ -27,18 +27,17 @@ export function ScoreRing({ score, size = "sm", showGlow = false }: ScoreRingPro
         ? "var(--status-warn)"
         : "var(--text-muted)";
 
-  const glowFilter =
-    showGlow && clamped >= 75
-      ? "drop-shadow(0 0 8px rgba(104, 115, 84, 0.36))"
-      : undefined;
+  const glowFilter = undefined; // sem brilho (identidade da marca)
 
   return (
     <div
       className="relative inline-flex items-center justify-center shrink-0 select-none"
       style={{ width: cfg.px, height: cfg.px }}
-      aria-label={`Compatibilidade de ${clamped}%`}
+      role="img"
+      aria-label={`Nota ${clamped} de 100`}
     >
       <svg
+        aria-hidden="true"
         width={cfg.px}
         height={cfg.px}
         viewBox={`0 0 ${cfg.px} ${cfg.px}`}
