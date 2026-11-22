@@ -31,3 +31,10 @@ describe("busca em andamento", () => {
     expect(onBack).toHaveBeenCalled();
   });
 });
+
+describe("busca sem histórico", () => {
+  it("não mostra quadro vazio quando não há busca rodando nem anterior", () => {
+    const { container } = render(<SearchProgress running={false} sources={[]} lastRun={null} onBack={vi.fn()} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});

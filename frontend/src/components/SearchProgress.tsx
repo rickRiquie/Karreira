@@ -10,6 +10,7 @@ interface SearchProgressProps {
 
 /** Tela de busca: a capivara corre no lugar enquanto o chão desliza (a API ainda não informa o progresso por fonte). */
 export function SearchProgress({ running, sources, lastRun, onBack }: SearchProgressProps) {
+  if (!running && !lastRun) return null;
   const base = import.meta.env.BASE_URL;
   return (
     <section

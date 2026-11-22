@@ -350,7 +350,7 @@ export function JobsView(props: JobsViewProps) {
             >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold" style={{ color: "var(--text-muted)" }}>
-                  Com Gemini IA
+                  Lidas pela IA
                 </span>
                 <Sparkles className="w-3.5 h-3.5" style={{ color: "var(--accent-indigo)" }} />
               </div>
