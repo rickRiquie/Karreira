@@ -461,7 +461,14 @@ class TestPrivacyAndExport(unittest.TestCase):
             for exp in real.get("experience") or []
             if isinstance(exp, dict)
         }
-        needles = {n for n in needles if len(n) >= 4}
+        # Valores do perfil fictício (modelo copiado no início rápido) não são dados pessoais
+        fixture = load_profile(PROFILE_PATH)
+        fixture_values = {str(fixture.get("name") or "").strip().lower()}
+        fixture_values |= {part.lower() for part in str(fixture.get("name") or "").split()}
+        fixture_values |= {str(e.get("company") or "").strip().lower() for e in fixture["experience"]}
+        needles = {n for n in needles if len(n) >= 4 and n not in fixture_values}
+        if not needles:
+            self.skipTest("data/profile.json ainda é o modelo fictício.")
         root = Path(__file__).resolve().parent.parent
         files = [*root.glob("job_agent/**/*.py"), *root.glob("tests/**/*.py"), *root.glob("tests/**/*.json")]
         files += [*root.glob("frontend/src/**/*.ts*"), root / "README.md"]
