@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from job_agent.config import AppSettings
+from job_agent.search_plan import build_search_plan
 from job_agent.gemini_client import GeminiAPIError, GeminiClient
 from job_agent.models import SourceResult
 from job_agent.sources.base import JobSource
@@ -30,7 +31,7 @@ class GeminiSearchJobSource(JobSource):
             model=settings.gemini_model,
         )
         try:
-            jobs = client.search_jobs_with_grounding(queries, profile)
+            jobs = client.search_jobs_with_grounding(queries, profile, build_search_plan(profile, queries))
             return SourceResult(source=self.name, jobs=jobs, error="")
         except GeminiAPIError as exc:
             if exc.status_code == 429:

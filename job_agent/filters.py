@@ -6,7 +6,7 @@ import re
 import unicodedata
 from typing import Any
 
-from job_agent.models import RawJob
+from job_agent.models import LEVEL_LABELS, RawJob
 from job_agent.profile_prefs import resolve_preferences
 from job_agent.tracks import Track, resolve_tracks
 
@@ -394,13 +394,6 @@ def extract_min_years_experience(text: str) -> int | None:
     return min(found) if found else None
 
 
-_LEVEL_LABELS = {
-    "estagio": "Estágio",
-    "junior": "Júnior",
-    "pleno": "Pleno",
-    "senior": "Sênior",
-    "lideranca": "Liderança",
-}
 
 
 def is_seniority_allowed(
@@ -412,7 +405,7 @@ def is_seniority_allowed(
     """Verifica se o nível e os anos exigidos são compatíveis com os níveis escolhidos no perfil."""
     resolved = resolve_preferences(preferences)
     if seniority != "nao_informado" and seniority not in resolved.target_levels:
-        label = _LEVEL_LABELS.get(seniority, seniority)
+        label = LEVEL_LABELS.get(seniority, seniority)
         return False, f"Nível {label} fora dos níveis escolhidos"
 
     max_years = resolved.max_required_years

@@ -15,6 +15,13 @@ VALID_STATUSES: tuple[str, ...] = (
 
 # Níveis de senioridade, do menos ao mais sênior
 LEVELS: tuple[str, ...] = ("estagio", "junior", "pleno", "senior", "lideranca")
+LEVEL_LABELS: dict[str, str] = {
+    "estagio": "Estágio",
+    "junior": "Júnior",
+    "pleno": "Pleno",
+    "senior": "Sênior",
+    "lideranca": "Liderança",
+}
 
 VALID_MODALITIES: tuple[str, ...] = (
     "remoto",

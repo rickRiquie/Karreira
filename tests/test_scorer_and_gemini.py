@@ -10,7 +10,7 @@ import urllib.error
 from unittest.mock import patch
 
 from job_agent.config import AppSettings, load_profile
-from job_agent.gemini_client import GeminiClient, _extract_response_text
+from job_agent.gemini_client import GeminiClient, _extract_response_text, build_rubric
 from job_agent.scorer import heuristic_analyze
 from job_agent.tracks import get_tracks, load_track_file
 
@@ -157,6 +157,71 @@ class TestScorerAndGemini(unittest.TestCase):
             "description": "APIs REST em Node.js e TypeScript.",
         }
         self.assertEqual(heuristic_analyze(job, self.profile).track, "backend-node")
+
+    def test_rubric_uses_levels_and_tracks(self) -> None:
+        rubric = build_rubric(["pleno", "senior"], ["Front-end"], False)
+        self.assertIn("Pleno", rubric)
+        self.assertIn("Sênior", rubric)
+        self.assertIn("Front-end", rubric)
+        self.assertNotIn("Node.js", rubric)
+        self.assertNotIn("inglês", rubric.lower())
+        self.assertIn("inglês", build_rubric(["pleno"], ["Front-end"], True).lower())
+
+    def _capturing_client(self, captured: dict, payload: dict) -> GeminiClient:
+        client = GeminiClient("AIzaFakeKey123456")
+
+        def fake(body: dict) -> dict:
+            captured["body"] = body
+            return payload
+
+        client._generate_content_with_fallback = fake  # type: ignore[method-assign]
+        return client
+
+    def test_evaluate_job_prompt_has_no_fixed_stack(self) -> None:
+        front = {
+            "id": "frontend-teste",
+            "name": "Front-end (teste)",
+            "description": "Trilha temporária.",
+            "titles": ["\\bfront[\\s-]*end\\b"],
+            "title_exclude": [],
+            "skills": [{"label": f"S{i}", "pattern": f"\\bs{i}x\\b", "weight": 5} for i in range(8)],
+            "off_stack": [],
+            "search_terms": ["React"],
+            "github_repos": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "frontend-teste.json"
+            path.write_text(json.dumps(front), encoding="utf-8")
+            track = load_track_file(path)
+        profile = {"name": "Teste", "preferences": {"tracks": ["frontend-teste"], "target_levels": ["pleno"]}}
+        captured: dict = {}
+        answer = {"match_score": 70, "summary": "", "strengths": [], "gaps": [], "cv_tips": [], "pitch": ""}
+        client = self._capturing_client(
+            captured, {"candidates": [{"content": {"parts": [{"text": json.dumps(answer)}]}}]}
+        )
+        with patch.dict(get_tracks(), {"frontend-teste": track}):
+            client.evaluate_job({"title": "Dev Front-end", "description": "React"}, profile)
+        system_text = captured["body"]["systemInstruction"]["parts"][0]["text"]
+        self.assertIn("ANTI-PROMPT-INJECTION", system_text)
+        self.assertIn("Front-end (teste)", system_text)
+        self.assertIn("Pleno", system_text)
+        self.assertNotIn("Node.js", system_text)
+        self.assertNotIn("Júnior", system_text)
+
+    def test_search_prompt_mentions_international_when_enabled(self) -> None:
+        def prompt_for(enabled: bool) -> str:
+            captured: dict = {}
+            client = self._capturing_client(captured, {"candidates": [{"content": {"parts": [{"text": "[]"}]}}]})
+            profile = {
+                **self.profile,
+                "preferences": {**self.profile["preferences"], "allow_remote_international": enabled},
+            }
+            client.search_jobs_with_grounding([], profile)
+            return captured["body"]["contents"][0]["parts"][0]["text"]
+
+        self.assertIn("exterior", prompt_for(True).lower())
+        self.assertNotIn("exterior", prompt_for(False).lower())
+        self.assertNotIn("Santos - SP OU", prompt_for(False))
 
     @patch("urllib.request.urlopen")
     def test_gemini_evaluate_job_uses_header_key_and_json_schema(self, mock_urlopen) -> None:
