@@ -27,6 +27,13 @@ export interface Job {
   published_at: string;
   created_at: string;
   updated_at: string;
+  track: string;
+}
+
+export interface TrackInfo {
+  id: string;
+  name: string;
+  description: string;
 }
 
 export interface Stats {
@@ -86,6 +93,9 @@ export interface ProfilePreferences {
   accept_onsite_in_allowed_cities?: boolean;
   preferred_seniority?: string[];
   exclude_seniority?: string[];
+  tracks?: string[];
+  target_levels?: string[];
+  allow_remote_international?: boolean;
   max_required_years?: number;
   search_queries?: string[];
   enabled_sources?: string[];

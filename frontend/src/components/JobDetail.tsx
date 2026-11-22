@@ -23,7 +23,8 @@ import type { Job, JobStatus } from "../types";
 import {
   companyAvatar,
   formatRelativeDate,
-  MODALITY_LABELS,
+  isRemoteModality,
+  modalityLabel as formatModality,
   safeHttpUrl,
   SENIORITY_LABELS,
   SOURCE_LABELS,
@@ -40,6 +41,7 @@ interface JobDetailProps {
   onDelete: (jobId: number) => Promise<void>;
   analyzing: boolean;
   feedback: { text: string; type: "success" | "error" } | null;
+  trackName?: string;
 }
 
 const PIPELINE_STEPS: Array<{
@@ -63,6 +65,7 @@ export function JobDetail({
   onDelete,
   analyzing,
   feedback,
+  trackName,
 }: JobDetailProps) {
   const [notes, setNotes] = useState("");
   const [savingNotes, setSavingNotes] = useState(false);
@@ -143,7 +146,7 @@ export function JobDetail({
 
     const avatar = companyAvatar(job.company);
     const externalUrl = safeHttpUrl(job.url);
-    const modalityLabel = MODALITY_LABELS[job.modality] || job.modality;
+    const modalityLabel = formatModality(job.modality, job.location);
     const sourceLabel = SOURCE_LABELS[job.source] || job.source;
     const dateLabel = formatRelativeDate(job.published_at || job.created_at);
     const seniorityLabel =
@@ -298,13 +301,24 @@ export function JobDetail({
                     className="inline-flex items-center gap-1"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    {job.modality === "remoto" ? (
+                    {isRemoteModality(job.modality) ? (
                       <Globe className="w-3.5 h-3.5" style={{ color: "var(--accent-emerald)" }} />
                     ) : (
                       <MapPin className="w-3.5 h-3.5" style={{ color: "var(--accent-cobalt)" }} />
                     )}
-                    <span>{job.location || modalityLabel}</span>
+                    <span>{modalityLabel}</span>
                   </span>
+                  {trackName && (
+                    <>
+                      <span style={{ color: "var(--border-strong)" }}>•</span>
+                      <span
+                        className="text-xs font-semibold px-2.5 py-0.5 rounded-full"
+                        style={{ backgroundColor: "var(--accent-cobalt-soft)", color: "var(--accent-link)" }}
+                      >
+                        {trackName}
+                      </span>
+                    </>
+                  )}
                   {seniorityLabel && (
                     <>
                       <span style={{ color: "var(--border-strong)" }}>•</span>

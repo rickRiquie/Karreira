@@ -1,17 +1,42 @@
 import type { JobStatus } from "./types";
 
+/** Rótulos curtos de modalidade (filtros); para vagas use modalityLabel, que inclui a cidade. */
 export const MODALITY_LABELS: Record<string, string> = {
   remoto: "Remoto (Brasil)",
-  hibrido_santos: "Híbrido · Santos/SP",
-  presencial_santos: "Presencial · Santos/SP",
+  remoto_internacional: "Remoto · Internacional",
+  hibrido: "Híbrido",
+  presencial: "Presencial",
   nao_informado: "Local não informado",
 };
+
+/** Mesmos textos de exporter.modality_label no back-end. */
+export function modalityLabel(modality: string, location: string): string {
+  const place = (location || "").trim();
+  if (modality === "remoto") return "Remoto (Brasil)";
+  if (modality === "remoto_internacional") return "Remoto (Internacional)";
+  if (modality === "hibrido") return place ? `Híbrido · ${place}` : "Híbrido";
+  if (modality === "presencial") return place ? `Presencial · ${place}` : "Presencial";
+  return "Não informado";
+}
+
+export function isRemoteModality(modality: string): boolean {
+  return modality === "remoto" || modality === "remoto_internacional";
+}
+
+export const LEVEL_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "estagio", label: "Estágio" },
+  { value: "junior", label: "Júnior" },
+  { value: "pleno", label: "Pleno" },
+  { value: "senior", label: "Sênior" },
+  { value: "lideranca", label: "Liderança" },
+];
 
 export const SENIORITY_LABELS: Record<string, string> = {
   junior: "Júnior",
   pleno: "Pleno",
   senior: "Sênior",
   estagio: "Estágio",
+  lideranca: "Liderança",
   nao_informado: "Não informado",
 };
 

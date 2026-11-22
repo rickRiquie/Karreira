@@ -5,7 +5,8 @@ import type { Job, JobStatus } from "../types";
 import {
   companyAvatar,
   formatRelativeDate,
-  MODALITY_LABELS,
+  isRemoteModality,
+  modalityLabel as formatModality,
   SENIORITY_LABELS,
   SOURCE_LABELS,
   STATUS_META,
@@ -18,9 +19,10 @@ interface JobCardProps {
   selected: boolean;
   onSelect: (jobId: number) => void;
   onToggleSave: (jobId: number, nextStatus: JobStatus) => void;
+  trackName?: string;
 }
 
-export function JobCard({ job, index, selected, onSelect, onToggleSave }: JobCardProps) {
+export function JobCard({ job, index, selected, onSelect, onToggleSave, trackName }: JobCardProps) {
   const cardRef = useRef<HTMLElement | null>(null);
   const wasSelectedRef = useRef(selected);
 
@@ -40,7 +42,7 @@ export function JobCard({ job, index, selected, onSelect, onToggleSave }: JobCar
   };
 
   const avatar = companyAvatar(job.company);
-  const modalityLabel = MODALITY_LABELS[job.modality] || job.modality;
+  const modalityLabel = formatModality(job.modality, job.location);
   const sourceLabel = SOURCE_LABELS[job.source] || job.source;
   const dateLabel = formatRelativeDate(job.published_at || job.created_at);
   const isSaved = job.status === "salva";
@@ -159,13 +161,22 @@ export function JobCard({ job, index, selected, onSelect, onToggleSave }: JobCar
               className="inline-flex items-center gap-1 truncate max-w-[210px]"
               style={{ color: "var(--text-muted)" }}
             >
-              {job.modality === "remoto" ? (
+              {isRemoteModality(job.modality) ? (
                 <Globe className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent-emerald)" }} />
               ) : (
                 <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent-cobalt)" }} />
               )}
-              <span className="truncate">{job.location || modalityLabel}</span>
+              <span className="truncate">{modalityLabel}</span>
             </span>
+
+            {trackName && (
+              <span
+                className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                style={{ backgroundColor: "var(--accent-cobalt-soft)", color: "var(--accent-link)" }}
+              >
+                {trackName}
+              </span>
+            )}
 
             {job.salary && (
               <span

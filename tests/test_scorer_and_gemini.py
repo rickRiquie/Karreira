@@ -148,6 +148,26 @@ class TestScorerAndGemini(unittest.TestCase):
         self.assertNotIn("Inglês", heuristic_analyze(job, fluent).gaps)
         self.assertLess(heuristic_analyze(job, basic).match_score, heuristic_analyze(job, fluent).match_score + 1)
 
+    def test_winning_track_must_accept_the_job(self) -> None:
+        profile = {
+            **self.profile,
+            "preferences": {
+                **self.profile["preferences"],
+                "tracks": ["backend-node", "frontend", "ia-aplicada"],
+                "target_levels": ["junior", "pleno", "senior"],
+            },
+        }
+        job = {
+            "title": "AI Engineer (LLMs/RAG)",
+            "company": "X",
+            "seniority": "pleno",
+            "modality": "remoto",
+            "description": "Construir produtos com LLMs, RAG, embeddings, LangChain e Python (FastAPI).",
+        }
+        analysis = heuristic_analyze(job, profile)
+        self.assertEqual(analysis.track, "ia-aplicada")
+        self.assertIn("LLMs", analysis.gaps)
+
     def test_track_is_recorded(self) -> None:
         job = {
             "title": "Desenvolvedor Back-end Júnior (Node.js / TypeScript)",

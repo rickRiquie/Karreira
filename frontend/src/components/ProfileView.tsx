@@ -1,12 +1,43 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
 import { Briefcase, Compass, Cpu, MapPin, Save, Sliders } from "lucide-react";
-import type { Profile } from "../types";
+import type { Profile, TrackInfo } from "../types";
+import { LEVEL_OPTIONS } from "../utils";
 import { ToggleSwitch } from "./ui/ToggleSwitch";
 
 interface ProfileViewProps {
   profile: Profile | null;
+  tracks: TrackInfo[];
   onSave: (profile: Profile) => Promise<void>;
+}
+
+function ChipToggle({
+  active,
+  onClick,
+  children,
+  title,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: string;
+  title?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      aria-pressed={active}
+      className="px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all"
+      style={{
+        backgroundColor: active ? "var(--accent-cobalt)" : "var(--bg-card)",
+        color: active ? "#ffffff" : "var(--text-secondary)",
+        border: active ? "1px solid var(--accent-cobalt)" : "1px solid var(--border-hairline)",
+      }}
+    >
+      {children}
+    </button>
+  );
 }
 
 function splitComma(val: string): string[] {
@@ -16,7 +47,7 @@ function splitComma(val: string): string[] {
     .filter(Boolean);
 }
 
-export function ProfileView({ profile, onSave }: ProfileViewProps) {
+export function ProfileView({ profile, tracks, onSave }: ProfileViewProps) {
   const [name, setName] = useState("");
   const [location, setLocation] = useState("");
   const [targetRole, setTargetRole] = useState("");
@@ -26,10 +57,14 @@ export function ProfileView({ profile, onSave }: ProfileViewProps) {
   const [queries, setQueries] = useState("");
   const [minScore, setMinScore] = useState(25);
   const [maxYears, setMaxYears] = useState(2);
-  const [includePleno, setIncludePleno] = useState(false);
+  const [selectedTracks, setSelectedTracks] = useState<string[]>(["backend-node"]);
+  const [levels, setLevels] = useState<string[]>([]);
+  const [cities, setCities] = useState("");
+  const [states, setStates] = useState("");
   const [allowRemote, setAllowRemote] = useState(true);
-  const [allowHybridSantos, setAllowHybridSantos] = useState(true);
-  const [allowOnsiteSantos, setAllowOnsiteSantos] = useState(true);
+  const [allowInternational, setAllowInternational] = useState(false);
+  const [allowHybrid, setAllowHybrid] = useState(true);
+  const [allowOnsite, setAllowOnsite] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -44,11 +79,14 @@ export function ProfileView({ profile, onSave }: ProfileViewProps) {
     setQueries((prefs.search_queries || []).join(", "));
     setMinScore(prefs.min_keyword_score ?? 25);
     setMaxYears(prefs.max_required_years ?? 2);
-    const excluded = (prefs.exclude_seniority || []).map((s) => s.toLowerCase());
-    setIncludePleno(!excluded.includes("pleno"));
+    setSelectedTracks(prefs.tracks?.length ? prefs.tracks : ["backend-node"]);
+    setLevels(prefs.target_levels || []);
+    setCities((prefs.allowed_local_cities || []).join(", "));
+    setStates((prefs.allowed_local_states || []).join(", "));
     setAllowRemote(Boolean(prefs.allow_remote_brazil ?? true));
-    setAllowHybridSantos(Boolean(prefs.accept_hybrid_in_allowed_cities ?? true));
-    setAllowOnsiteSantos(Boolean(prefs.accept_onsite_in_allowed_cities ?? true));
+    setAllowInternational(Boolean(prefs.allow_remote_international ?? false));
+    setAllowHybrid(Boolean(prefs.accept_hybrid_in_allowed_cities ?? true));
+    setAllowOnsite(Boolean(prefs.accept_onsite_in_allowed_cities ?? true));
   }, [profile]);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -56,20 +94,9 @@ export function ProfileView({ profile, onSave }: ProfileViewProps) {
     if (!profile) return;
     setSaving(true);
     try {
-      const prevExcluded = profile.preferences?.exclude_seniority || [
-        "pleno",
-        "senior",
-        "staff",
-        "principal",
-        "especialista",
-        "tech lead",
-        "estagio",
-      ];
-      const nextExcluded = prevExcluded.filter((s) => s.toLowerCase() !== "pleno");
-      if (!includePleno) {
-        nextExcluded.unshift("pleno");
-      }
-
+      // Campos do formato antigo saem: tracks/target_levels passam a valer
+      const { exclude_seniority: _oldExclude, preferred_seniority: _oldPreferred, ...prevPrefs } =
+        profile.preferences || {};
       await onSave({
         ...profile,
         name: name.trim(),
@@ -79,21 +106,31 @@ export function ProfileView({ profile, onSave }: ProfileViewProps) {
         core_skills: splitComma(skills),
         differentials: splitComma(differentials),
         preferences: {
-          ...(profile.preferences || {}),
-          preferred_seniority: includePleno ? ["junior", "pleno"] : ["junior"],
-          exclude_seniority: nextExcluded,
-          max_required_years: Number(maxYears || 2),
+          ...prevPrefs,
+          tracks: selectedTracks,
+          target_levels: levels,
+          max_required_years: Math.max(0, Number(maxYears) || 0),
           search_queries: splitComma(queries),
           min_keyword_score: Number(minScore || 25),
+          allowed_local_cities: splitComma(cities),
+          allowed_local_states: splitComma(states),
           allow_remote_brazil: allowRemote,
-          accept_hybrid_in_allowed_cities: allowHybridSantos,
-          accept_onsite_in_allowed_cities: allowOnsiteSantos,
+          allow_remote_international: allowInternational,
+          accept_hybrid_in_allowed_cities: allowHybrid,
+          accept_onsite_in_allowed_cities: allowOnsite,
         },
       });
     } finally {
       setSaving(false);
     }
   };
+
+  const toggleTrack = (id: string) =>
+    setSelectedTracks((prev) =>
+      prev.includes(id) ? (prev.length > 1 ? prev.filter((t) => t !== id) : prev) : [...prev, id]
+    );
+  const toggleLevel = (value: string) =>
+    setLevels((prev) => (prev.includes(value) ? prev.filter((l) => l !== value) : [...prev, value]));
 
   const parsedSkills = splitComma(skills);
   const initials = (name || "KR")
@@ -316,9 +353,63 @@ export function ProfileView({ profile, onSave }: ProfileViewProps) {
             <div>
               <h2 className="text-lg font-bold">Critérios de Busca & Modalidades</h2>
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                Defina limites de experiência, score mínimo e formatos aceitos.
+                Defina áreas, níveis, locais, limites de experiência e formatos aceitos.
               </p>
             </div>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <span className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
+              Áreas (trilhas) — escolha uma ou mais
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {tracks.map((t) => (
+                <ChipToggle
+                  key={t.id}
+                  active={selectedTracks.includes(t.id)}
+                  onClick={() => toggleTrack(t.id)}
+                  title={t.description}
+                >
+                  {t.name}
+                </ChipToggle>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <span className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
+              Níveis buscados (nenhum marcado = todos)
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {LEVEL_OPTIONS.map((lvl) => (
+                <ChipToggle key={lvl.value} active={levels.includes(lvl.value)} onClick={() => toggleLevel(lvl.value)}>
+                  {lvl.label}
+                </ChipToggle>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <label className="flex flex-col gap-1.5 text-sm font-medium">
+              <span style={{ color: "var(--text-secondary)" }}>Cidades para híbrido/presencial (vírgula)</span>
+              <input
+                type="text"
+                value={cities}
+                onChange={(e) => setCities(e.target.value)}
+                placeholder="Ex.: Recife, Olinda"
+                className="input-modern rounded-xl px-3.5 py-2.5 text-sm"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm font-medium">
+              <span style={{ color: "var(--text-secondary)" }}>Estados dessas cidades (vírgula)</span>
+              <input
+                type="text"
+                value={states}
+                onChange={(e) => setStates(e.target.value)}
+                placeholder="Ex.: PE"
+                className="input-modern rounded-xl px-3.5 py-2.5 text-sm"
+              />
+            </label>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
@@ -345,11 +436,11 @@ export function ProfileView({ profile, onSave }: ProfileViewProps) {
               />
             </label>
             <label className="flex flex-col gap-1.5 text-sm font-medium">
-              <span style={{ color: "var(--text-secondary)" }}>Máximo de anos exigidos</span>
+              <span style={{ color: "var(--text-secondary)" }}>Máximo de anos exigidos (0 = sem limite)</span>
               <input
                 type="number"
-                min={1}
-                max={10}
+                min={0}
+                max={20}
                 value={maxYears}
                 onChange={(e) => setMaxYears(Number(e.target.value))}
                 className="input-modern rounded-xl px-3.5 py-2.5 text-sm font-mono-num"
@@ -358,21 +449,6 @@ export function ProfileView({ profile, onSave }: ProfileViewProps) {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-            <div
-              className="rounded-2xl p-4"
-              style={{
-                backgroundColor: "var(--bg-subtle)",
-                border: "1px solid var(--border-hairline)",
-              }}
-            >
-              <ToggleSwitch
-                checked={includePleno}
-                onChange={setIncludePleno}
-                label="Incluir vagas nível Pleno"
-                description="Amplia o alcance além de oportunidades Júnior"
-              />
-            </div>
-
             <div
               className="rounded-2xl p-4"
               style={{
@@ -396,10 +472,10 @@ export function ProfileView({ profile, onSave }: ProfileViewProps) {
               }}
             >
               <ToggleSwitch
-                checked={allowHybridSantos}
-                onChange={setAllowHybridSantos}
-                label="Aceitar Híbrido em Santos-SP"
-                description="Inclui oportunidades híbridas na Baixada"
+                checked={allowHybrid}
+                onChange={setAllowHybrid}
+                label="Aceitar Híbrido nas cidades permitidas"
+                description="Inclui vagas híbridas nas cidades informadas acima"
               />
             </div>
 
@@ -411,10 +487,25 @@ export function ProfileView({ profile, onSave }: ProfileViewProps) {
               }}
             >
               <ToggleSwitch
-                checked={allowOnsiteSantos}
-                onChange={setAllowOnsiteSantos}
-                label="Aceitar Presencial em Santos-SP"
-                description="Inclui posições presenciais na região"
+                checked={allowOnsite}
+                onChange={setAllowOnsite}
+                label="Aceitar Presencial nas cidades permitidas"
+                description="Inclui vagas presenciais nas cidades informadas acima"
+              />
+            </div>
+
+            <div
+              className="rounded-2xl p-4"
+              style={{
+                backgroundColor: "var(--bg-subtle)",
+                border: "1px solid var(--border-hairline)",
+              }}
+            >
+              <ToggleSwitch
+                checked={allowInternational}
+                onChange={setAllowInternational}
+                label="Aceitar remoto internacional"
+                description="Vagas em inglês de empresas do exterior que contratam no Brasil"
               />
             </div>
           </div>

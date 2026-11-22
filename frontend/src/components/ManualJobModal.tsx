@@ -182,7 +182,7 @@ export function ManualJobModal({
                     type="text"
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
-                    placeholder="Remoto - Brasil ou Santos - SP"
+                    placeholder="Remoto - Brasil ou Cidade - UF"
                     className="input-modern rounded-xl px-3.5 py-2.5 text-sm"
                   />
                 </label>
@@ -197,8 +197,9 @@ export function ManualJobModal({
                     className="input-modern rounded-xl px-3.5 py-2.5 text-sm"
                   >
                     <option value="remoto">Remoto (Brasil)</option>
-                    <option value="hibrido_santos">Híbrido — Santos/SP</option>
-                    <option value="presencial_santos">Presencial — Santos/SP</option>
+                    <option value="remoto_internacional">Remoto · Internacional</option>
+                    <option value="hibrido">Híbrido (informe a cidade)</option>
+                    <option value="presencial">Presencial (informe a cidade)</option>
                     <option value="nao_informado">Não informado</option>
                   </select>
                 </label>
@@ -210,8 +211,11 @@ export function ManualJobModal({
                     onChange={(e) => setSeniority(e.target.value)}
                     className="input-modern rounded-xl px-3.5 py-2.5 text-sm"
                   >
+                    <option value="estagio">Estágio</option>
                     <option value="junior">Júnior</option>
                     <option value="pleno">Pleno</option>
+                    <option value="senior">Sênior</option>
+                    <option value="lideranca">Liderança</option>
                     <option value="nao_informado">Não informado</option>
                   </select>
                 </label>

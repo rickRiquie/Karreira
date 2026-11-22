@@ -8,6 +8,7 @@ import type {
   SearchRun,
   SearchStatusResponse,
   Stats,
+  TrackInfo,
 } from "./types";
 
 interface FetchOptions extends RequestInit {
@@ -67,6 +68,7 @@ export const api = {
     minScore?: number;
     query?: string;
     sort?: string;
+    track?: string;
   }) => {
     const qs = new URLSearchParams();
     if (params.status) qs.set("status", params.status);
@@ -75,6 +77,7 @@ export const api = {
     if (params.minScore && params.minScore > 0) qs.set("min_score", String(params.minScore));
     if (params.query?.trim()) qs.set("q", params.query.trim());
     if (params.sort) qs.set("sort", params.sort);
+    if (params.track) qs.set("track", params.track);
     return apiFetch<{ jobs: Job[]; stats: Stats }>(`/api/jobs?${qs.toString()}`);
   },
 
@@ -127,6 +130,8 @@ export const api = {
     }),
 
   searchStatus: () => apiFetch<SearchStatusResponse>("/api/search/status"),
+
+  listTracks: () => apiFetch<{ tracks: TrackInfo[] }>("/api/tracks"),
 
   listRuns: () => apiFetch<{ runs: SearchRun[] }>("/api/runs"),
 

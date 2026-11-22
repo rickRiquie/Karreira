@@ -17,7 +17,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { Job, JobStatus, Profile, Stats } from "../types";
+import type { Job, JobStatus, Profile, Stats, TrackInfo } from "../types";
 import {
   ALL_STATUSES,
   MODALITY_LABELS,
@@ -47,6 +47,10 @@ interface JobsViewProps {
   onModalityChange: (m: string) => void;
   source: string;
   onSourceChange: (s: string) => void;
+  track: string;
+  onTrackChange: (t: string) => void;
+  trackOptions: TrackInfo[];
+  trackNames: Record<string, string>;
   minScore: number;
   onMinScoreChange: (score: number) => void;
   sort: string;
@@ -94,6 +98,10 @@ export function JobsView(props: JobsViewProps) {
     onModalityChange,
     source,
     onSourceChange,
+    track,
+    onTrackChange,
+    trackOptions,
+    trackNames,
     minScore,
     onMinScoreChange,
     sort,
@@ -158,6 +166,7 @@ export function JobsView(props: JobsViewProps) {
   const activeFiltersCount =
     (modality ? 1 : 0) +
     (source ? 1 : 0) +
+    (track ? 1 : 0) +
     (minScore > 0 ? 1 : 0) +
     (sort !== "score" ? 1 : 0);
 
@@ -167,6 +176,7 @@ export function JobsView(props: JobsViewProps) {
     onQueryChange("");
     onModalityChange("");
     onSourceChange("");
+    onTrackChange("");
     onMinScoreChange(0);
     onSortChange("score");
   };
@@ -237,7 +247,7 @@ export function JobsView(props: JobsViewProps) {
                 </span>
               </h1>
               <p className="text-sm sm:text-[15px] mt-1.5" style={{ color: "var(--text-secondary)" }}>
-                Curadoria inteligente alinhada ao seu stack · Remoto no Brasil e Santos/SP
+                Curadoria inteligente alinhada às suas trilhas, níveis e locais de trabalho
               </p>
             </div>
 
@@ -252,7 +262,7 @@ export function JobsView(props: JobsViewProps) {
                   type="search"
                   value={query}
                   onChange={(e) => onQueryChange(e.target.value)}
-                  placeholder="Busque por cargo, empresa, Python, Node.js, Santos..."
+                  placeholder="Busque por cargo, empresa, tecnologia ou cidade..."
                   className="input-modern w-full rounded-2xl pl-11 pr-10 py-3 text-sm shadow-xs"
                   style={{ backgroundColor: "var(--bg-card)" }}
                 />
@@ -298,24 +308,22 @@ export function JobsView(props: JobsViewProps) {
                 <button
                   type="button"
                   onClick={() =>
-                    onModalityChange(
-                      modality === "hibrido_santos" ? "" : "hibrido_santos"
-                    )
+                    onModalityChange(modality === "hibrido" ? "" : "hibrido")
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-all"
                   style={{
                     backgroundColor:
-                      modality === "hibrido_santos" ? "var(--accent-cobalt)" : "var(--bg-card)",
+                      modality === "hibrido" ? "var(--accent-cobalt)" : "var(--bg-card)",
                     color:
-                      modality === "hibrido_santos" ? "#ffffff" : "var(--text-secondary)",
+                      modality === "hibrido" ? "#ffffff" : "var(--text-secondary)",
                     border:
-                      modality === "hibrido_santos"
+                      modality === "hibrido"
                         ? "1px solid var(--accent-cobalt)"
                         : "1px solid var(--border-hairline)",
                   }}
                 >
                   <MapPin className="w-3 h-3" />
-                  <span>Híbrido · Santos/SP</span>
+                  <span>Híbrido</span>
                 </button>
 
                 <button
@@ -676,10 +684,29 @@ export function JobsView(props: JobsViewProps) {
                       >
                         <option value="">Todas</option>
                         <option value="remoto">Remoto (Brasil)</option>
-                        <option value="hibrido_santos">Híbrido — Santos/SP</option>
-                        <option value="presencial_santos">Presencial — Santos/SP</option>
+                        <option value="remoto_internacional">Remoto · Internacional</option>
+                        <option value="hibrido">Híbrido</option>
+                        <option value="presencial">Presencial</option>
                       </select>
                     </label>
+
+                    {trackOptions.length > 1 && (
+                      <label className="flex flex-col gap-1 text-xs font-semibold">
+                        <span style={{ color: "var(--text-muted)" }}>Trilha</span>
+                        <select
+                          value={track}
+                          onChange={(e) => onTrackChange(e.target.value)}
+                          className="input-modern rounded-xl px-3 py-2 text-sm"
+                        >
+                          <option value="">Todas</option>
+                          {trackOptions.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
 
                     <label className="flex flex-col gap-1 text-xs font-semibold">
                       <span style={{ color: "var(--text-muted)" }}>Fonte</span>
@@ -915,6 +942,20 @@ export function JobsView(props: JobsViewProps) {
                   <X className="w-3 h-3" />
                 </button>
               )}
+              {track && (
+                <button
+                  type="button"
+                  onClick={() => onTrackChange("")}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--accent-cobalt-soft)",
+                    color: "var(--accent-link)",
+                  }}
+                >
+                  <span>{trackNames[track] || track}</span>
+                  <X className="w-3 h-3" />
+                </button>
+              )}
               {source && (
                 <button
                   type="button"
@@ -1058,6 +1099,7 @@ export function JobsView(props: JobsViewProps) {
                   selected={job.id === selectedJobId}
                   onSelect={onSelectJob}
                   onToggleSave={(id, nextStatus) => onChangeJobStatus(id, nextStatus)}
+                  trackName={job.track ? trackNames[job.track] : undefined}
                 />
               ))}
             </div>
@@ -1074,6 +1116,7 @@ export function JobsView(props: JobsViewProps) {
             onDelete={onDeleteJob}
             analyzing={selectedJob !== null && analyzingJobId === selectedJob.id}
             feedback={detailFeedback}
+            trackName={selectedJob?.track ? trackNames[selectedJob.track] : undefined}
           />
         </div>
       )}

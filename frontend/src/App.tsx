@@ -17,6 +17,7 @@ import type {
   SearchRun,
   Stats,
   TabKey,
+  TrackInfo,
   ToastMessage,
 } from "./types";
 
@@ -46,6 +47,8 @@ export function App() {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [modality, setModality] = useState("");
   const [source, setSource] = useState("");
+  const [track, setTrack] = useState("");
+  const [tracks, setTracks] = useState<TrackInfo[]>([]);
   const [minScore, setMinScore] = useState(0);
   const [sort, setSort] = useState("score");
 
@@ -107,10 +110,11 @@ export function App() {
       minScore,
       query: debouncedQuery,
       sort,
+      track: track || undefined,
     });
     setJobs(data.jobs);
     setStats(data.stats);
-  }, [activeStatus, modality, source, minScore, debouncedQuery, sort]);
+  }, [activeStatus, modality, source, track, minScore, debouncedQuery, sort]);
 
   const loadRuns = useCallback(async () => {
     const data = await api.listRuns();
@@ -122,16 +126,25 @@ export function App() {
     setProfile(data.profile);
   }, []);
 
+  const loadTracks = useCallback(async () => {
+    const data = await api.listTracks();
+    setTracks(data.tracks);
+  }, []);
+
   const loadSettings = useCallback(async () => {
     const data = await api.getSettings();
     setSettings(data.settings);
   }, []);
 
   useEffect(() => {
-    Promise.all([loadHealth(), loadRuns(), loadProfile(), loadSettings()]).catch((err) => {
+    Promise.all([loadHealth(), loadRuns(), loadProfile(), loadSettings(), loadTracks()]).catch((err) => {
       pushToast(err instanceof Error ? err.message : String(err), "error");
     });
-  }, [loadHealth, loadRuns, loadProfile, loadSettings, pushToast]);
+  }, [loadHealth, loadRuns, loadProfile, loadSettings, loadTracks, pushToast]);
+
+  const trackNames = Object.fromEntries(tracks.map((t) => [t.id, t.name]));
+  const profileTrackIds = profile?.preferences?.tracks || [];
+  const trackOptions = tracks.filter((t) => profileTrackIds.includes(t.id));
 
   useEffect(() => {
     loadJobs().catch((err) => {
@@ -475,6 +488,10 @@ export function App() {
                   onModalityChange={setModality}
                   source={source}
                   onSourceChange={setSource}
+                  track={track}
+                  onTrackChange={setTrack}
+                  trackOptions={trackOptions}
+                  trackNames={trackNames}
                   minScore={minScore}
                   onMinScoreChange={setMinScore}
                   sort={sort}
@@ -518,7 +535,7 @@ export function App() {
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
               >
-                <ProfileView profile={profile} onSave={handleSaveProfile} />
+                <ProfileView profile={profile} tracks={tracks} onSave={handleSaveProfile} />
               </motion.div>
             )}
 

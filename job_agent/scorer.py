@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from job_agent.filters import extract_min_years_experience, is_english_text, normalize_text
+from job_agent.filters import extract_min_years_experience, is_english_text, match_tracks, normalize_text
 from job_agent.models import LEVELS, JobAnalysis
 from job_agent.profile_prefs import ResolvedPreferences, resolve_preferences
 from job_agent.tracks import Track, resolve_tracks
@@ -142,8 +142,15 @@ def heuristic_analyze(job_data: dict[str, Any], profile: dict[str, Any]) -> JobA
     if english_gap:
         common -= ENGLISH_GAP_PENALTY
 
+    # Concorrem as trilhas que aceitam a vaga, priorizando as que batem pelo título do cargo
+    # (a área da vaga); se nenhuma aceitar, todas concorrem
+    profile_tracks = resolve_tracks(prefs.tracks)
+    accepted = match_tracks(title, f"{tags}\n{description}", profile_tracks)
+    by_title = [t for t in accepted if any(p.search(title_norm) for p in t.titles)]
+    candidates = by_title or accepted or profile_tracks
+
     best: _TrackScore | None = None
-    for track in resolve_tracks(prefs.tracks):
+    for track in candidates:
         candidate = _score_track(track, title_norm, combined, profile_skills)
         if best is None or candidate.score > best.score:
             best = candidate
