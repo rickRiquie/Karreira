@@ -9,10 +9,12 @@ from job_agent.config import AppSettings
 from job_agent.db import JobDatabase, normalize_url
 from job_agent.filters import evaluate_filters, extract_salary, extract_tags
 from job_agent.gemini_client import GeminiAPIError, GeminiClient
-from job_agent.models import RawJob
+from job_agent.models import VALID_MODALITIES, RawJob
+from job_agent.profile_prefs import resolve_preferences
 from job_agent.scorer import heuristic_analyze
 from job_agent.sources import SOURCE_REGISTRY
 from job_agent.sources.base import JobSource
+from job_agent.tracks import resolve_tracks
 
 
 class JobSearchPipeline:
@@ -120,6 +122,7 @@ class JobSearchPipeline:
                             "ai_gaps": heuristic.gaps,
                             "ai_cv_tips": heuristic.cv_tips,
                             "ai_pitch": heuristic.pitch,
+                            "track": heuristic.track,
                         }
                     )
                     job_id, is_new = self.db.upsert_job(base_payload)
@@ -224,17 +227,18 @@ class JobSearchPipeline:
             raise ValueError("URL da vaga inválida. Informe um endereço http:// ou https://.")
         location = str(payload.get("location") or "").strip()
         modality = str(payload.get("modality") or "remoto").strip()
-        if modality not in ("remoto", "hibrido_santos", "presencial_santos", "nao_informado"):
+        if modality not in VALID_MODALITIES:
             modality = "nao_informado"
         seniority = str(payload.get("seniority") or "junior").strip()
         salary = str(payload.get("salary") or "").strip() or extract_salary(description)
-        tags = extract_tags(f"{title}\n{description}")
+        tracks = resolve_tracks(resolve_preferences(self.profile.get("preferences")).tracks)
+        tags = extract_tags(f"{title}\n{description}", tracks)
 
         if not location:
             if modality == "remoto":
                 location = "Remoto (Brasil)"
-            elif modality in ("hibrido_santos", "presencial_santos"):
-                location = "Santos - SP"
+            elif modality == "remoto_internacional":
+                location = "Remoto (Internacional)"
 
         raw = RawJob(
             source="manual",
@@ -271,6 +275,7 @@ class JobSearchPipeline:
                 "ai_gaps": heuristic.gaps,
                 "ai_cv_tips": heuristic.cv_tips,
                 "ai_pitch": heuristic.pitch,
+                "track": heuristic.track,
             }
         )
         job_id, _ = self.db.upsert_job(job_dict)
@@ -305,10 +310,8 @@ class JobSearchPipeline:
             modality = job.get("modality") or ""
             is_remote_hint: bool | None = True if modality == "remoto" else None
             modality_hint = ""
-            if modality == "hibrido_santos":
-                modality_hint = "hibrido"
-            elif modality == "presencial_santos":
-                modality_hint = "presencial"
+            if modality in ("hibrido", "presencial"):
+                modality_hint = modality
 
             raw = RawJob(
                 source=str(job.get("source") or ""),

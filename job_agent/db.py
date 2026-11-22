@@ -120,6 +120,7 @@ def _row_to_job_dict(row: sqlite3.Row) -> dict[str, Any]:
         "status": row["status"],
         "notes": row["notes"],
         "published_at": row["published_at"],
+        "track": row["track"] if "track" in row.keys() else "",
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -193,7 +194,8 @@ class JobDatabase:
                     notes TEXT NOT NULL DEFAULT '',
                     published_at TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    track TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
@@ -215,6 +217,17 @@ class JobDatabase:
                 );
                 """
             )
+            self._migrate(conn)
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        """Migrações idempotentes de bancos criados por versões anteriores."""
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
+        if "track" not in columns:
+            conn.execute("ALTER TABLE jobs ADD COLUMN track TEXT NOT NULL DEFAULT ''")
+        conn.execute("UPDATE jobs SET modality = 'hibrido' WHERE modality = 'hibrido_santos'")
+        conn.execute("UPDATE jobs SET modality = 'presencial' WHERE modality = 'presencial_santos'")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_track ON jobs(track)")
 
     def upsert_job(self, job_data: dict[str, Any]) -> tuple[int, bool]:
         """Insere ou atualiza vaga preservando status, notas e análise Gemini."""
@@ -231,6 +244,7 @@ class JobDatabase:
         ai_pitch = str(job_data.get("ai_pitch") or "")[:4000]
         notes = str(job_data.get("notes") or "")[:10000]
         published_at = str(job_data.get("published_at") or "").strip()[:60]
+        track = str(job_data.get("track") or "").strip()[:40]
         fingerprint = job_data.get("fingerprint") or compute_fingerprint(
             url, source, company, title
         )
@@ -262,8 +276,8 @@ class JobDatabase:
                         modality, seniority, salary, description, tags_json,
                         match_score, analysis_source, ai_summary,
                         ai_strengths_json, ai_gaps_json, ai_cv_tips_json,
-                        ai_pitch, status, notes, published_at, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ai_pitch, status, notes, published_at, created_at, updated_at, track
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         fingerprint,
@@ -289,6 +303,7 @@ class JobDatabase:
                         published_at,
                         now,
                         now,
+                        track,
                     ),
                 )
                 return int(cursor.lastrowid), True
@@ -313,6 +328,7 @@ class JobDatabase:
                         description = CASE WHEN length(?) > length(description) THEN ? ELSE description END,
                         tags_json = ?,
                         published_at = CASE WHEN ? != '' THEN ? ELSE published_at END,
+                        track = CASE WHEN ? != '' THEN ? ELSE track END,
                         updated_at = ?
                     WHERE id = ?
                     """,
@@ -332,6 +348,8 @@ class JobDatabase:
                         tags_json,
                         published_at,
                         published_at,
+                        track,
+                        track,
                         now,
                         job_id,
                     ),
@@ -357,6 +375,7 @@ class JobDatabase:
                         ai_cv_tips_json = ?,
                         ai_pitch = ?,
                         published_at = CASE WHEN ? != '' THEN ? ELSE published_at END,
+                        track = CASE WHEN ? != '' THEN ? ELSE track END,
                         updated_at = ?
                     WHERE id = ?
                     """,
@@ -383,6 +402,8 @@ class JobDatabase:
                         ai_pitch,
                         published_at,
                         published_at,
+                        track,
+                        track,
                         now,
                         job_id,
                     ),
@@ -403,6 +424,7 @@ class JobDatabase:
                     ai_gaps_json = ?,
                     ai_cv_tips_json = ?,
                     ai_pitch = ?,
+                    track = CASE WHEN ? != '' THEN ? ELSE track END,
                     updated_at = ?
                 WHERE id = ?
                 """,
@@ -414,6 +436,8 @@ class JobDatabase:
                     json.dumps(analysis.gaps, ensure_ascii=False),
                     json.dumps(analysis.cv_tips, ensure_ascii=False),
                     analysis.pitch,
+                    analysis.track,
+                    analysis.track,
                     now,
                     job_id,
                 ),
@@ -477,6 +501,7 @@ class JobDatabase:
         query: str | None = None,
         sort: str = "score",
         limit: int = 200,
+        track: str | None = None,
     ) -> list[dict[str, Any]]:
         """Lista vagas com filtros parametrizados e ordenação segura."""
         clauses: list[str] = []
@@ -495,6 +520,10 @@ class JobDatabase:
         if source:
             clauses.append("source = ?")
             params.append(source)
+
+        if track:
+            clauses.append("track = ?")
+            params.append(track)
 
         if min_score and min_score > 0:
             clauses.append("match_score >= ?")

@@ -9,12 +9,18 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-_MODALITY_LABELS = {
-    "remoto": "Remoto (Brasil)",
-    "hibrido_santos": "Híbrido — Santos/SP",
-    "presencial_santos": "Presencial — Santos/SP",
-    "nao_informado": "Não informado",
-}
+def modality_label(modality: str, location: str = "") -> str:
+    """Rótulo legível da modalidade, com a cidade para híbrido e presencial."""
+    place = (location or "").strip()
+    if modality == "remoto":
+        return "Remoto (Brasil)"
+    if modality == "remoto_internacional":
+        return "Remoto (Internacional)"
+    if modality == "hibrido":
+        return f"Híbrido · {place}" if place else "Híbrido"
+    if modality == "presencial":
+        return f"Presencial · {place}" if place else "Presencial"
+    return "Não informado"
 
 _STATUS_LABELS = {
     "nova": "Nova",
@@ -79,7 +85,7 @@ def export_markdown(jobs: list[dict[str, Any]], stats: dict[str, Any]) -> str:
 
     for job in jobs:
         score = job.get("match_score", 0)
-        modality = _MODALITY_LABELS.get(job.get("modality", ""), job.get("modality", ""))
+        modality = modality_label(job.get("modality", ""), job.get("location", ""))
         status = _STATUS_LABELS.get(job.get("status", ""), job.get("status", ""))
         analysis_badge = "Gemini IA" if job.get("analysis_source") == "gemini" else "Heurística"
         url = job.get("url") or ""
@@ -147,7 +153,7 @@ def export_csv(jobs: list[dict[str, Any]]) -> str:
             job.get("analysis_source", ""),
             job.get("title", ""),
             job.get("company", ""),
-            _MODALITY_LABELS.get(job.get("modality", ""), job.get("modality", "")),
+            modality_label(job.get("modality", ""), job.get("location", "")),
             job.get("location", ""),
             job.get("seniority", ""),
             job.get("salary", ""),
