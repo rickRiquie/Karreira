@@ -30,6 +30,8 @@ from job_agent.db import JobDatabase, normalize_url, utc_now_iso
 from job_agent.exporter import export_csv, export_markdown
 from job_agent.gemini_client import GeminiAPIError, GeminiClient
 from job_agent.pipeline import JobSearchPipeline
+from job_agent.profile_prefs import apply_preference_defaults
+from job_agent.tracks import get_tracks
 from job_agent.sources.base import JobSource
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -508,6 +510,10 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 status = (qs.get("status", [""])[0] or "").strip() or None
                 modality = (qs.get("modality", [""])[0] or "").strip() or None
                 source = (qs.get("source", [""])[0] or "").strip() or None
+                track = (qs.get("track", [""])[0] or "").strip() or None
+                if track and track not in get_tracks():
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Trilha inválida"})
+                    return
                 query = (qs.get("q", qs.get("query", [""]))[0] or "").strip() or None
                 sort = (qs.get("sort", ["score"])[0] or "score").strip()
                 try:
@@ -525,6 +531,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                         query=query,
                         sort=sort,
                         limit=limit,
+                        track=track,
                     )
                 except ValueError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -569,12 +576,20 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                         {"error": "Perfil não encontrado. Crie data/profile.json."},
                     )
                     return
-                self._send_json(HTTPStatus.OK, {"profile": profile})
+                self._send_json(HTTPStatus.OK, {"profile": apply_preference_defaults(profile)})
                 return
 
             if path == "/api/settings":
                 settings = load_settings(ctx.env_path)
                 self._send_json(HTTPStatus.OK, {"settings": settings.to_public_dict()})
+                return
+
+            if path == "/api/tracks":
+                tracks = sorted(get_tracks().values(), key=lambda t: t.name.lower())
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"tracks": [{"id": t.id, "name": t.name, "description": t.description} for t in tracks]},
+                )
                 return
 
             if path == "/api/export":

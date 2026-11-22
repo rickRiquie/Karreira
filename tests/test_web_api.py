@@ -180,5 +180,42 @@ class TestWebAPI(unittest.TestCase):
         self.assertTrue(json.loads(del_raw)["deleted"])
 
 
+    def test_tracks_endpoint(self) -> None:
+        code, raw, _ = self._request("GET", "/api/tracks")
+        self.assertEqual(code, 200)
+        tracks = json.loads(raw)["tracks"]
+        self.assertEqual(len(tracks), 12)
+        ids = [t["id"] for t in tracks]
+        self.assertIn("backend-node", ids)
+        self.assertIn("ia-aplicada", ids)
+        names = [t["name"] for t in tracks]
+        self.assertEqual(names, sorted(names, key=str.lower))
+        self.assertEqual(set(tracks[0]), {"id", "name", "description"})
+
+    def test_jobs_track_filter(self) -> None:
+        self.db.upsert_job({"source": "manual", "title": "A", "company": "X", "url": "https://a.io/1", "track": "backend-node"})
+        self.db.upsert_job({"source": "manual", "title": "B", "company": "Y", "url": "https://a.io/2", "track": "frontend"})
+        code, raw, _ = self._request("GET", "/api/jobs?track=frontend")
+        self.assertEqual(code, 200)
+        self.assertEqual([j["title"] for j in json.loads(raw)["jobs"]], ["B"])
+        code, raw, _ = self._request("GET", "/api/jobs?track=cobol-mainframe")
+        self.assertEqual(code, 400)
+        self.assertIn("Trilha inválida", json.loads(raw)["error"])
+
+    def test_profile_endpoint_fills_defaults(self) -> None:
+        profile = json.loads(self.profile_path.read_text(encoding="utf-8"))
+        prefs = profile["preferences"]
+        for key in ("tracks", "target_levels", "allow_remote_international"):
+            prefs.pop(key, None)
+        prefs["exclude_seniority"] = ["pleno", "senior", "staff", "estagio"]
+        self.profile_path.write_text(json.dumps(profile), encoding="utf-8")
+        code, raw, _ = self._request("GET", "/api/profile")
+        self.assertEqual(code, 200)
+        returned = json.loads(raw)["profile"]["preferences"]
+        self.assertEqual(returned["tracks"], ["backend-node"])
+        self.assertEqual(returned["target_levels"], ["junior"])
+        self.assertIs(returned["allow_remote_international"], False)
+
+
 if __name__ == "__main__":
     unittest.main()

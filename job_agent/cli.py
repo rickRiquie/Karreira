@@ -24,6 +24,7 @@ from job_agent.config import (
 from job_agent.db import JobDatabase
 from job_agent.exporter import export_csv, export_markdown
 from job_agent.pipeline import JobSearchPipeline
+from job_agent.profile_prefs import resolve_preferences
 from job_agent.sources import SOURCE_REGISTRY
 from job_agent.web.server import (
     MIN_ACCESS_TOKEN_LENGTH,
@@ -199,10 +200,14 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
             f"Perfil: {profile.get('name')} — {profile.get('target_role')} "
             f"({profile.get('location')})"
         )
+        resolved = resolve_preferences(prefs)
+        print(f"Trilhas: {', '.join(resolved.tracks)}")
+        print(f"Níveis: {', '.join(resolved.target_levels)}")
         print(
-            f"Preferências: Remoto BR={prefs.get('allow_remote_brazil', True)} | "
-            f"Cidades locais={prefs.get('allowed_local_cities', [])} | "
-            f"Queries={prefs.get('search_queries', [])}"
+            f"Preferências: Remoto BR={resolved.allow_remote_brazil} | "
+            f"Remoto internacional={resolved.allow_remote_international} | "
+            f"Cidades locais={list(resolved.allowed_cities)} | "
+            f"Queries={list(resolved.search_queries)}"
         )
     except Exception as exc:  # noqa: BLE001
         print(f"ERRO no perfil ({PROFILE_PATH}): {exc}")
