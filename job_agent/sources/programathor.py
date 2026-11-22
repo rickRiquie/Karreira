@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import html
 import re
+from urllib.parse import urlencode
 from typing import Any
 
 from job_agent.config import AppSettings
 from job_agent.models import RawJob, SourceResult
+from job_agent.search_plan import MAX_REQUESTS, build_search_plan
 from job_agent.sources.base import JobSource, SourceFetchError, http_get_text, strip_html
 
-PROGRAMATHOR_URLS: tuple[str, ...] = (
-    "https://programathor.com.br/jobs?expertise=J%C3%BAnior",
-    "https://programathor.com.br/jobs?expertise=J%C3%BAnior&page=2",
-)
+PROGRAMATHOR_JOBS_URL = "https://programathor.com.br/jobs"
+# Valores do filtro "expertise" do site (não existe filtro de estágio)
+_LEVEL_TO_EXPERTISE = {"junior": "Júnior", "pleno": "Pleno", "senior": "Sênior", "lideranca": "Sênior"}
 
 _BROWSER_HEADERS = {
     "User-Agent": (
@@ -127,8 +128,19 @@ def parse_programathor_html(raw_html: str) -> list[RawJob]:
     return jobs
 
 
+def programathor_urls(plan) -> list[str]:
+    """Página 1 de cada nível, depois página 2 de cada nível, até o teto."""
+    expertises = list(dict.fromkeys(_LEVEL_TO_EXPERTISE[l] for l in plan.levels if l in _LEVEL_TO_EXPERTISE))
+    urls: list[str] = []
+    for page in (1, 2):
+        for expertise in expertises:
+            url = f"{PROGRAMATHOR_JOBS_URL}?{urlencode({'expertise': expertise})}"
+            urls.append(url if page == 1 else f"{url}&page=2")
+    return urls[: MAX_REQUESTS["programathor"]]
+
+
 class ProgramaThorJobSource(JobSource):
-    """Coleta vagas júnior listadas no portal ProgramaThor."""
+    """Coleta vagas listadas no portal ProgramaThor nos níveis escolhidos."""
 
     name = "programathor"
 
@@ -139,7 +151,7 @@ class ProgramaThorJobSource(JobSource):
         collected: list[RawJob] = []
         errors: list[str] = []
 
-        for url in PROGRAMATHOR_URLS:
+        for url in programathor_urls(build_search_plan(profile, queries)):
             try:
                 raw_html = http_get_text(url, headers=_BROWSER_HEADERS, timeout=20)
             except SourceFetchError as exc:

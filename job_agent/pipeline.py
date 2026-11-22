@@ -65,7 +65,7 @@ class JobSearchPipeline:
             active_sources = ["linkedin", "programathor", "vagas_com", "gupy", "github"]
 
         run_id = self.db.create_search_run(active_sources)
-        queries = prefs.get("search_queries") or ["Node.js", "TypeScript", "Backend"]
+        queries: list[str] = []  # vazio: cada fonte monta o plano com termos do perfil + trilhas
         min_keyword_score = int(prefs.get("min_keyword_score", 25))
 
         total_fetched = 0

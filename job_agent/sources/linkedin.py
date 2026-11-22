@@ -10,7 +10,11 @@ from urllib.parse import urlencode
 
 from job_agent.config import AppSettings
 from job_agent.models import RawJob, SourceResult
+from job_agent.search_plan import MAX_REQUESTS, build_search_plan
 from job_agent.sources.base import JobSource, SourceFetchError, http_get_text, strip_html
+
+# Filtro de experiência do LinkedIn (f_E): 1 estágio, 2 júnior, 3 associado, 4 pleno/sênior
+_LEVEL_TO_F_E = {"estagio": "1", "junior": "2", "pleno": "3", "senior": "4", "lideranca": "4"}
 
 LINKEDIN_SEARCH_URL = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
 LINKEDIN_DETAIL_URL = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}"
@@ -108,7 +112,7 @@ def parse_linkedin_detail_html(raw_html: str) -> str:
 
 
 class LinkedInJobSource(JobSource):
-    """Coleta vagas júnior públicas do LinkedIn Brasil (Remoto e Santos-SP)."""
+    """Coleta vagas públicas do LinkedIn (remoto, cidades do perfil e, opcionalmente, internacional)."""
 
     name = "linkedin"
 
@@ -119,39 +123,28 @@ class LinkedInJobSource(JobSource):
     def fetch(
         self, queries: list[str], profile: dict[str, Any], settings: AppSettings
     ) -> SourceResult:
-        search_specs = [
-            {
-                "keywords": "Desenvolvedor Node.js Junior",
-                "location": "Brasil",
-                "geoId": "106057199",
-                "f_E": "2",
-                "f_WT": "2",
-                "f_TPR": "r2592000",
-                "start": "0",
-                "_remote": True,
-                "_modality": "remoto",
-            },
-            {
-                "keywords": "Backend TypeScript Junior",
-                "location": "Brasil",
-                "geoId": "106057199",
-                "f_E": "2",
-                "f_WT": "2",
-                "f_TPR": "r2592000",
-                "start": "0",
-                "_remote": True,
-                "_modality": "remoto",
-            },
-            {
-                "keywords": "Desenvolvedor Junior",
-                "location": "Santos, São Paulo, Brasil",
-                "f_E": "2",
-                "f_TPR": "r2592000",
-                "start": "0",
-                "_remote": None,
-                "_modality": "",
-            },
-        ]
+        plan = build_search_plan(profile, queries)
+        levels_f_e = sorted({_LEVEL_TO_F_E[lvl] for lvl in plan.levels if lvl in _LEVEL_TO_F_E})
+
+        locations: list[tuple[dict[str, str], bool | None, str]] = []
+        if plan.allow_remote_brazil:
+            locations.append(({"location": "Brasil", "geoId": "106057199", "f_WT": "2"}, True, "remoto"))
+        state = plan.states[0] if plan.states else ""
+        for city in plan.cities[:2]:
+            place = f"{city}, {state}, Brasil" if state else f"{city}, Brasil"
+            locations.append(({"location": place}, None, ""))
+        if plan.allow_remote_international:
+            locations.append(({"location": "Worldwide", "f_WT": "2"}, True, "remoto"))
+
+        search_specs: list[dict[str, Any]] = []
+        for term in plan.terms:
+            for loc_params, remote_hint, modality in locations:
+                spec: dict[str, Any] = {"keywords": term, **loc_params}
+                if levels_f_e:
+                    spec["f_E"] = ",".join(levels_f_e)
+                spec.update({"f_TPR": "r2592000", "start": "0", "_remote": remote_hint, "_modality": modality})
+                search_specs.append(spec)
+        search_specs = search_specs[: MAX_REQUESTS["linkedin"]]
 
         seen_keys: set[str] = set()
         collected: list[RawJob] = []

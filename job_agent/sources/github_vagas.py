@@ -7,13 +7,8 @@ from typing import Any
 
 from job_agent.config import AppSettings
 from job_agent.models import RawJob, SourceResult
+from job_agent.search_plan import MAX_REQUESTS, build_search_plan
 from job_agent.sources.base import JobSource, SourceFetchError, http_get_json
-
-DEFAULT_GITHUB_REPOS: tuple[str, ...] = (
-    "backend-br/vagas",
-    "nodejsdevbr/vagas",
-)
-
 
 def _infer_company_and_location(title: str, body: str, labels: list[str]) -> tuple[str, str]:
     company = ""
@@ -71,7 +66,7 @@ def _infer_company_and_location(title: str, body: str, labels: list[str]) -> tup
             for lb in labels
             if any(
                 k in lb.lower()
-                for k in ("remot", "santos", "híbrid", "hibrid", "presencial", "sp", "brasil")
+                for k in ("remot", "híbrid", "hibrid", "presencial", "brasil", "home office")
             )
         ]
         if loc_labels:
@@ -86,7 +81,7 @@ class GitHubVagasSource(JobSource):
     name = "github"
 
     def __init__(
-        self, repos: tuple[str, ...] = DEFAULT_GITHUB_REPOS, per_page: int = 30
+        self, repos: tuple[str, ...] = (), per_page: int = 30
     ) -> None:
         self.repos = repos
         self.per_page = per_page
@@ -105,7 +100,8 @@ class GitHubVagasSource(JobSource):
         errors: list[str] = []
         seen_urls: set[str] = set()
 
-        for repo in self.repos:
+        repos = self.repos or build_search_plan(profile, queries).github_repos
+        for repo in repos[: MAX_REQUESTS["github"]]:
             url = f"https://api.github.com/repos/{repo}/issues?state=open&per_page={self.per_page}"
             try:
                 payload = http_get_json(url, headers=headers, timeout=20)

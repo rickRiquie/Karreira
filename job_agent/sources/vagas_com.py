@@ -8,14 +8,10 @@ from typing import Any
 
 from job_agent.config import AppSettings
 from job_agent.models import RawJob, SourceResult
+from job_agent.search_plan import MAX_REQUESTS, build_search_plan, slugify_term
 from job_agent.sources.base import JobSource, SourceFetchError, http_get_text, strip_html
 
-VAGAS_COM_URLS: tuple[str, ...] = (
-    "https://www.vagas.com.br/vagas-de-desenvolvedor-node-js",
-    "https://www.vagas.com.br/vagas-de-desenvolvedor-backend-junior",
-    "https://www.vagas.com.br/vagas-de-desenvolvedor-typescript",
-    "https://www.vagas.com.br/vagas-de-desenvolvedor-junior-em-santos",
-)
+VAGAS_COM_BASE = "https://www.vagas.com.br/vagas-de-"
 
 _BROWSER_HEADERS = {
     "User-Agent": (
@@ -128,6 +124,18 @@ def parse_vagas_com_html(raw_html: str) -> list[RawJob]:
     return jobs
 
 
+def vagas_com_urls(plan) -> list[str]:
+    """URLs de listagem: um por termo e o primeiro termo na primeira cidade do perfil."""
+    slugs = [slug for slug in (slugify_term(t) for t in plan.terms) if len(slug) >= 2]
+    city_slug = slugify_term(plan.cities[0]) if plan.cities else ""
+    urls: list[str] = []
+    for idx, slug in enumerate(slugs):
+        urls.append(f"{VAGAS_COM_BASE}{slug}")
+        if idx == 0 and len(city_slug) >= 2:
+            urls.append(f"{VAGAS_COM_BASE}{slug}-em-{city_slug}")
+    return urls[: MAX_REQUESTS["vagas_com"]]
+
+
 class VagasComJobSource(JobSource):
     """Coleta vagas públicas de tecnologia no portal Vagas.com.br."""
 
@@ -140,7 +148,7 @@ class VagasComJobSource(JobSource):
         collected: list[RawJob] = []
         errors: list[str] = []
 
-        for url in VAGAS_COM_URLS:
+        for url in vagas_com_urls(build_search_plan(profile, queries)):
             try:
                 raw_html = http_get_text(url, headers=_BROWSER_HEADERS, timeout=20)
             except SourceFetchError as exc:

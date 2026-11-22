@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from job_agent.config import AppSettings
 from job_agent.models import RawJob, SourceResult
+from job_agent.search_plan import MAX_REQUESTS, build_search_plan
 from job_agent.sources.base import JobSource, SourceFetchError, http_get_text, strip_html
 
 GUPY_SEARCH_URL_TEMPLATE = "https://portal.gupy.io/job-search/term={term}"
@@ -129,7 +130,7 @@ class GupyJobSource(JobSource):
     def fetch(
         self, queries: list[str], profile: dict[str, Any], settings: AppSettings
     ) -> SourceResult:
-        search_terms = queries[:4] or ["Node.js", "TypeScript", "Backend"]
+        search_terms = list(build_search_plan(profile, queries).terms[: MAX_REQUESTS["gupy"]])
         seen_keys: set[str] = set()
         collected: list[RawJob] = []
         errors: list[str] = []

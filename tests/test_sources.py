@@ -59,6 +59,17 @@ class _FakeFailingSource(JobSource):
         raise RuntimeError("Timeout simulado no GitHub")
 
 
+def _first_then_empty(first_html: str):
+    """Mock de http_get_text: devolve o HTML do teste na primeira chamada e vazio nas seguintes."""
+    calls = {"n": 0}
+
+    def fake(url: str, *args, **kwargs) -> str:
+        calls["n"] += 1
+        return first_html if calls["n"] == 1 else ""
+
+    return fake
+
+
 class TestSourcesAndPipeline(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -196,7 +207,8 @@ class TestSourcesAndPipeline(unittest.TestCase):
           <p>Buscamos dev júnior com Node.js, TypeScript e APIs REST.</p>
         </div>
         """
-        mock_get.side_effect = [search_html, "", "", detail_html]
+        search_once = _first_then_empty(search_html)
+        mock_get.side_effect = lambda url, *a, **k: detail_html if "jobPosting/" in url else search_once(url)
         source = LinkedInJobSource(delay_seconds=0, max_details=2)
         res = source.fetch(["Node.js"], self.profile, self.settings)
         self.assertEqual(res.error, "")
@@ -224,7 +236,7 @@ class TestSourcesAndPipeline(unittest.TestCase):
           </div>
         </a>
         """
-        mock_get.side_effect = [pt_html, ""]
+        mock_get.side_effect = _first_then_empty(pt_html)
         res = ProgramaThorJobSource().fetch(["Node.js"], self.profile, self.settings)
         self.assertEqual(res.error, "")
         self.assertEqual(len(res.jobs), 1)
@@ -246,7 +258,7 @@ class TestSourcesAndPipeline(unittest.TestCase):
           <span class="data-publicacao">20/11/2026</span>
         </li>
         """
-        mock_get.side_effect = [vagas_html, "", "", ""]
+        mock_get.side_effect = _first_then_empty(vagas_html)
         res = VagasComJobSource().fetch(["Node.js"], self.profile, self.settings)
         self.assertEqual(res.error, "")
         self.assertEqual(len(res.jobs), 1)
