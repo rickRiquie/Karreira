@@ -69,7 +69,7 @@ export function RunsView({ runs, onRefresh }: RunsViewProps) {
               </div>
               <div>
                 <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-                  Telemetria & Coletas
+                  Histórico de buscas
                 </h1>
                 <p className="text-xs sm:text-sm mt-0.5" style={{ color: "var(--text-muted)" }}>
                   Desempenho recente das varreduras e análises Gemini.

@@ -102,7 +102,7 @@ export function SettingsView({
   return (
     <div className="pt-1 flex flex-col gap-5">
       <div>
-        <h1 className="text-3xl font-extrabold tracking-tight">Central de IA & Cofre</h1>
+        <h1 className="text-3xl font-extrabold tracking-tight">Configurações</h1>
         <p className="text-sm mt-1" style={{ color: "var(--text-muted)" }}>
           Gerencie o motor Gemini, escolha o modelo ativo e proteja suas credenciais locais.
         </p>

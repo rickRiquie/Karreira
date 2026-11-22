@@ -5,7 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  test: { environment: "jsdom", environmentOptions: { jsdom: { url: "http://localhost/" } }, setupFiles: ["./src/test-setup.ts"] },
+  test: { globals: true, environment: "jsdom", environmentOptions: { jsdom: { url: "http://localhost/" } }, setupFiles: ["./src/test-setup.ts"] },
   base: "/static/",
   build: {
     outDir: "../job_agent/web/static",

@@ -169,7 +169,7 @@ export function ProfileView({ profile, tracks, onSave }: ProfileViewProps) {
     <div className="pt-1 flex flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-extrabold tracking-tight">Estúdio de Perfil</h1>
+          <h1 className="text-3xl font-extrabold tracking-tight">Seu perfil</h1>
           <p className="text-sm mt-1" style={{ color: "var(--text-muted)" }}>
             Personalize seu passaporte de carreira utilizado pelos filtros e pelo Gemini.
           </p>

@@ -41,10 +41,10 @@ const RAIL_ITEMS: Array<{
   mobileLabel: string;
   Icon: typeof Briefcase;
 }> = [
-  { key: "jobs", label: "Explorar Vagas", mobileLabel: "Vagas", Icon: Briefcase },
-  { key: "runs", label: "Telemetria", mobileLabel: "Coletas", Icon: Activity },
-  { key: "profile", label: "Estúdio de Perfil", mobileLabel: "Perfil", Icon: UserCheck },
-  { key: "settings", label: "Central de IA", mobileLabel: "IA", Icon: Sliders },
+  { key: "jobs", label: "Vagas", mobileLabel: "Vagas", Icon: Briefcase },
+  { key: "profile", label: "Perfil", mobileLabel: "Perfil", Icon: UserCheck },
+  { key: "runs", label: "Histórico", mobileLabel: "Histórico", Icon: Activity },
+  { key: "settings", label: "Configurações", mobileLabel: "Ajustes", Icon: Sliders },
 ];
 
 export function SidebarRail({
@@ -68,7 +68,7 @@ export function SidebarRail({
     <>
       {/* Desktop Floating Spatial Rail */}
       <aside
-        aria-label="Navegação principal"
+        aria-label="Menu lateral"
         className="hidden lg:flex lg:flex-col lg:sticky lg:top-4 lg:w-[256px] lg:h-[calc(100vh-32px)] shrink-0 rounded-3xl glass-panel-strong p-4 justify-between gap-4 overflow-y-auto clean-scroll"
       >
         {/* Top: Brand Identity + Live Gemini Status */}
@@ -102,12 +102,7 @@ export function SidebarRail({
               >
                 KARREIRA
               </span>
-              <span
-                className="text-[10px] font-bold uppercase tracking-[0.12em] mt-1"
-                style={{ color: "var(--accent-emerald)" }}
-              >
-                Estúdio de Carreira
-              </span>
+
             </div>
           </button>
 
@@ -158,15 +153,14 @@ export function SidebarRail({
           )}
 
           {/* Vertical Nav Stack */}
-          <nav className="flex flex-col gap-1.5 pt-1" role="tablist" aria-orientation="vertical">
+          <nav className="flex flex-col gap-1.5 pt-1" aria-label="Navegação principal">
             {RAIL_ITEMS.map(({ key, label, Icon }) => {
               const active = activeTab === key;
               return (
                 <button
                   key={key}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
+                  aria-current={active ? "page" : undefined}
                   onClick={() => onSelectTab(key)}
                   className="relative w-full px-3.5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer flex items-center justify-between gap-2 transition-colors text-left"
                   style={{
