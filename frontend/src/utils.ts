@@ -31,6 +31,22 @@ export const LEVEL_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "lideranca", label: "Liderança" },
 ];
 
+/** Mesmos padrões de profile_prefs.DEFAULT_MAX_YEARS (0 = sem limite). */
+const LEVEL_DEFAULT_MAX_YEARS: Record<string, number> = {
+  estagio: 2,
+  junior: 2,
+  pleno: 5,
+  senior: 0,
+  lideranca: 0,
+};
+
+/** Limite padrão de anos para o nível mais alto escolhido; nenhum nível = todos = sem limite. */
+export function defaultMaxYears(levels: string[]): number {
+  const ordered = LEVEL_OPTIONS.map((l) => l.value).filter((v) => levels.includes(v));
+  if (ordered.length === 0) return 0;
+  return LEVEL_DEFAULT_MAX_YEARS[ordered[ordered.length - 1]] ?? 0;
+}
+
 export const SENIORITY_LABELS: Record<string, string> = {
   junior: "Júnior",
   pleno: "Pleno",

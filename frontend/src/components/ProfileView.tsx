@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
 import { Briefcase, Compass, Cpu, MapPin, Save, Sliders } from "lucide-react";
 import type { Profile, TrackInfo } from "../types";
-import { LEVEL_OPTIONS } from "../utils";
+import { defaultMaxYears, LEVEL_OPTIONS } from "../utils";
 import { ToggleSwitch } from "./ui/ToggleSwitch";
 
 interface ProfileViewProps {
@@ -129,8 +129,12 @@ export function ProfileView({ profile, tracks, onSave }: ProfileViewProps) {
     setSelectedTracks((prev) =>
       prev.includes(id) ? (prev.length > 1 ? prev.filter((t) => t !== id) : prev) : [...prev, id]
     );
-  const toggleLevel = (value: string) =>
-    setLevels((prev) => (prev.includes(value) ? prev.filter((l) => l !== value) : [...prev, value]));
+  // Ao mudar os níveis, o limite de anos volta ao padrão do nível mais alto (continua editável)
+  const toggleLevel = (value: string) => {
+    const next = levels.includes(value) ? levels.filter((l) => l !== value) : [...levels, value];
+    setLevels(next);
+    setMaxYears(defaultMaxYears(next));
+  };
 
   const parsedSkills = splitComma(skills);
   const initials = (name || "KR")
@@ -437,6 +441,9 @@ export function ProfileView({ profile, tracks, onSave }: ProfileViewProps) {
             </label>
             <label className="flex flex-col gap-1.5 text-sm font-medium">
               <span style={{ color: "var(--text-secondary)" }}>Máximo de anos exigidos (0 = sem limite)</span>
+              <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                Ajustado ao nível mais alto quando você muda os níveis.
+              </span>
               <input
                 type="number"
                 min={0}
