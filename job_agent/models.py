@@ -18,8 +18,9 @@ LEVELS: tuple[str, ...] = ("estagio", "junior", "pleno", "senior", "lideranca")
 
 VALID_MODALITIES: tuple[str, ...] = (
     "remoto",
-    "hibrido_santos",
-    "presencial_santos",
+    "remoto_internacional",
+    "hibrido",
+    "presencial",
     "nao_informado",
 )
 

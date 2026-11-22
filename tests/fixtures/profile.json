@@ -65,15 +65,6 @@
     "preferred_seniority": [
       "junior"
     ],
-    "exclude_seniority": [
-      "pleno",
-      "senior",
-      "staff",
-      "principal",
-      "especialista",
-      "tech lead",
-      "estagio"
-    ],
     "max_required_years": 2,
     "search_queries": [
       "Node.js Junior",

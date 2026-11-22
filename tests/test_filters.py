@@ -5,11 +5,12 @@ import unittest
 from pathlib import Path
 
 from job_agent.config import load_profile
-from job_agent.filters import evaluate_filters
+from job_agent.filters import detect_seniority, evaluate_filters, match_tracks
+from job_agent.models import RawJob
+from job_agent.tracks import resolve_tracks
 
 # Perfil fictício: os testes não dependem do data/profile.json (dados pessoais, fora do Git)
 PROFILE_PATH = Path(__file__).resolve().parent / "fixtures" / "profile.json"
-from job_agent.models import RawJob
 
 
 class TestJobFilters(unittest.TestCase):
@@ -67,7 +68,8 @@ class TestJobFilters(unittest.TestCase):
         )
         ok_h, reason_h, meta_h = evaluate_filters(hybrid, self.prefs)
         self.assertTrue(ok_h, reason_h)
-        self.assertEqual(meta_h["modality"], "hibrido_santos")
+        self.assertEqual(meta_h["modality"], "hibrido")
+        self.assertIn("Santos", meta_h["location"])
 
         onsite = RawJob(
             source="gemini_search",
@@ -79,7 +81,8 @@ class TestJobFilters(unittest.TestCase):
         )
         ok_o, reason_o, meta_o = evaluate_filters(onsite, self.prefs)
         self.assertTrue(ok_o, reason_o)
-        self.assertEqual(meta_o["modality"], "presencial_santos")
+        self.assertEqual(meta_o["modality"], "presencial")
+        self.assertIn("Santos", meta_o["location"])
 
     def test_rejects_other_brazilian_cities_when_not_remote(self) -> None:
         for city, state, loc in [
@@ -161,10 +164,7 @@ class TestJobFilters(unittest.TestCase):
                 self.assertEqual(meta["seniority"], expected_level)
 
         # Quando usuário habilita explicitamente Pleno nas preferências, deve aceitar Pleno (mas continuar rejeitando Pleno/Sênior)
-        prefs_with_pleno = {
-            **self.prefs,
-            "exclude_seniority": ["senior", "staff", "principal", "especialista", "tech lead", "estagio"],
-        }
+        prefs_with_pleno = {**self.prefs, "target_levels": ["junior", "pleno"]}
         pleno_job = RawJob(
             source="github",
             title="Backend TypeScript Pleno",
@@ -185,6 +185,73 @@ class TestJobFilters(unittest.TestCase):
         )
         ok_pl_sr, _, _ = evaluate_filters(pl_sr_job, prefs_with_pleno)
         self.assertFalse(ok_pl_sr)
+
+    def test_generic_city_matching(self) -> None:
+        def onsite(location: str, city: str = "", state: str = "") -> RawJob:
+            return RawJob(
+                source="gupy",
+                title="Desenvolvedor Node.js Júnior",
+                company="Empresa Local",
+                location=location,
+                city=city,
+                state=state,
+                is_remote_hint=False,
+                modality_hint="presencial",
+                description=f"Atuação presencial em {location} com Node.js e TypeScript.",
+            )
+
+        sv_prefs = {**self.prefs, "allowed_local_cities": ["São Vicente"], "allowed_local_states": ["SP"]}
+        ok, reason, meta = evaluate_filters(onsite("sao vicente - sp"), sv_prefs)
+        self.assertTrue(ok, reason)
+        self.assertEqual(meta["modality"], "presencial")
+        ok_santos, _, _ = evaluate_filters(onsite("Santos - SP", "Santos", "SP"), sv_prefs)
+        self.assertFalse(ok_santos)
+
+        santos_prefs = {**self.prefs, "allowed_local_cities": ["Santos"], "allowed_local_states": ["SP"]}
+        for loc, city, state in [
+            ("Santo André - SP", "Santo André", "SP"),
+            ("Santos Dumont - MG", "Santos Dumont", "MG"),
+            ("Espírito Santo", "Vitória", "ES"),
+        ]:
+            ok_fp, _, _ = evaluate_filters(onsite(loc, city, state), santos_prefs)
+            self.assertFalse(ok_fp, f"Deveria rejeitar {loc}")
+
+        empty_loc = RawJob(
+            source="gupy",
+            title="Desenvolvedor Node.js Júnior",
+            company="Empresa Local",
+            city="São Vicente",
+            state="SP",
+            is_remote_hint=False,
+            modality_hint="hibrido",
+            description="Modelo híbrido com Node.js.",
+        )
+        ok_e, reason_e, meta_e = evaluate_filters(empty_loc, sv_prefs)
+        self.assertTrue(ok_e, reason_e)
+        self.assertEqual(meta_e["location"], "São Vicente - SP")
+
+    def test_lideranca_level(self) -> None:
+        self.assertEqual(detect_seniority("Tech Lead Node.js"), "lideranca")
+        self.assertEqual(detect_seniority("Staff Backend Engineer Node.js"), "lideranca")
+        self.assertEqual(detect_seniority("Desenvolvedor Node.js Sênior"), "senior")
+        senior_prefs = {**self.prefs, "target_levels": ["senior", "lideranca"], "max_required_years": 0}
+        job = RawJob(
+            source="github",
+            title="Desenvolvedor Sênior Node.js",
+            company="Empresa Sr",
+            is_remote_hint=True,
+            description="APIs REST com Node.js, 6 anos de experiência.",
+        )
+        ok, reason, meta = evaluate_filters(job, senior_prefs)
+        self.assertTrue(ok, reason)
+        self.assertEqual(meta["seniority"], "senior")
+
+    def test_match_tracks_multi(self) -> None:
+        tracks = resolve_tracks(["backend-node"])
+        self.assertEqual(match_tracks("Designer de Produto", "Figma e prototipação.", tracks), [])
+        self.assertEqual(match_tracks("Desenvolvedor Java Júnior", "Spring Boot, APIs REST.", tracks), [])
+        accepted = match_tracks("Desenvolvedor Back-end Júnior", "APIs REST em Node.js.", tracks)
+        self.assertEqual([t.id for t in accepted], ["backend-node"])
 
     def test_rejects_excessive_years_experience(self) -> None:
         for desc in [

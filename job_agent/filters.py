@@ -7,18 +7,8 @@ import unicodedata
 from typing import Any
 
 from job_agent.models import RawJob
-
-_FALSE_POSITIVE_SANTOS = (
-    "espirito santo",
-    "santos dumont",
-    "todos os santos",
-    "santo andre",
-    "santo amaro",
-    "santo antonio",
-    "feira de santana",
-    "silvio santos",
-    "lulu santos",
-)
+from job_agent.profile_prefs import resolve_preferences
+from job_agent.tracks import Track, resolve_tracks
 
 _FOREIGN_ONLY_PATTERNS = (
     r"\bus\s+only\b",
@@ -83,96 +73,6 @@ _REMOTE_POSITIVE_PATTERNS = (
 
 _HYBRID_PATTERNS = (r"\bhibrid[oa]\b", r"\bhybrid\b")
 
-_TECH_SIGNALS = (
-    "node",
-    "node.js",
-    "nodejs",
-    "typescript",
-    "javascript",
-    "back-end",
-    "backend",
-    "api rest",
-    "restful",
-    "apis",
-    "microsservico",
-    "microservice",
-    "express",
-    "nestjs",
-    "fastify",
-    "sequelize",
-    "mongoose",
-    "prisma",
-    "mysql",
-    "postgresql",
-    "mongodb",
-    "docker",
-    "aws",
-    "python",
-    "deluge",
-    "zoho",
-    "integrac",
-    "fullstack",
-    "full-stack",
-    "full stack",
-    "desenvolvedor",
-    "developer",
-    "engenharia de software",
-    "engenheiro de software",
-    "programador",
-)
-
-_CORE_NODE_STACK = (
-    "node",
-    "nodejs",
-    "node.js",
-    "typescript",
-    "javascript",
-    "express",
-    "nestjs",
-    "fastify",
-    "sequelize",
-    "mongoose",
-    "prisma",
-    "zoho",
-    "deluge",
-)
-
-_NON_TARGET_TITLE_STACKS = (
-    r"\bjava\b",
-    r"\bc#\b",
-    r"\b\.net\b",
-    r"\bdotnet\b",
-    r"\bphp\b",
-    r"\blaravel\b",
-    r"\bruby\b",
-    r"\brails\b",
-    r"\bgolang\b",
-    r"\bgo\s*(?=[/|,&+-]|$|\)|developer|engineer|dev|backend|back-end|fullstack|pleno|junior|senior)",
-    r"\b(?:developer|engineer|desenvolvedor|programador|backend|back-end|fullstack)\b[^a-z0-9]{1,3}go\b",
-    r"\brust\b",
-    r"\belixir\b",
-    r"\bkotlin\b",
-    r"\bswift\b",
-    r"\bios\b",
-    r"\bandroid\b",
-    r"\bflutter\b",
-    r"\breact\s+native\b",
-    r"\bsap\b",
-    r"\babap\b",
-    r"\bcobol\b",
-    r"\bsalesforce\b",
-    r"\bdelphi\b",
-    r"\bwordpress\b",
-)
-
-_NON_TARGET_SPECIALIST_TITLES = (
-    r"\bforward\s+deployed\b",
-    r"\bsolutions?\s+architect\b",
-    r"\bdata\s+engineer\b",
-    r"\bml\s+engineer\b",
-    r"\bmachine\s+learning\s+engineer\b",
-)
-
 _NON_DEV_TITLE_ROLES = (
     r"\bvendedor\b",
     r"\bvendas\b",
@@ -196,35 +96,6 @@ _NON_DEV_TITLE_ROLES = (
     r"\bui/ux\b",
 )
 
-_TAG_PATTERNS: list[tuple[str, str]] = [
-    ("Node.js", r"\bnode(?:\.js|js)?\b"),
-    ("TypeScript", r"\btypescript\b"),
-    ("JavaScript", r"\bjavascript\b"),
-    ("APIs REST", r"\b(?:api\s*rest|apis?\s*rest|restful)\b"),
-    ("Microsserviços", r"\bmicros?servi[cç]os?\b|\bmicroservices?\b"),
-    ("Express", r"\bexpress(?:\.js|js)?\b"),
-    ("NestJS", r"\bnest(?:\.js|js)?\b"),
-    ("Fastify", r"\bfastify\b"),
-    ("MySQL", r"\bmysql\b"),
-    ("PostgreSQL", r"\bpostgres(?:ql)?\b"),
-    ("MongoDB", r"\bmongo(?:db)?\b"),
-    ("Sequelize", r"\bsequelize\b"),
-    ("Mongoose", r"\bmongoose\b"),
-    ("Prisma", r"\bprisma\b"),
-    ("Docker", r"\bdocker\b"),
-    ("AWS", r"\baws\b|amazon\s+web\s+services"),
-    ("Segurança / OWASP", r"\bowasp\b|\bseguranca\b|\bsecurity\b|\brbac\b"),
-    ("Python", r"\bpython\b"),
-    ("Zoho / Deluge", r"\bzoho\b|\bdeluge\b"),
-    ("Git", r"\bgit(?:hub)?\b"),
-    ("Linux", r"\blinux\b"),
-    ("Redis", r"\bredis\b"),
-    ("GraphQL", r"\bgraphql\b"),
-    ("Kubernetes", r"\bkubernetes\b|\bk8s\b"),
-    ("IA / LLMs", r"\b(?:llm|gemini|openai|inteligencia\s+artificial|generative\s+ai)\b"),
-]
-
-
 def normalize_text(text: str) -> str:
     """Remove acentos, converte para minúsculas e normaliza espaços."""
     if not text:
@@ -234,36 +105,71 @@ def normalize_text(text: str) -> str:
     return " ".join(ascii_only.lower().split())
 
 
-def _strip_santos_false_positives(normalized: str) -> str:
-    cleaned = normalized
-    for phrase in _FALSE_POSITIVE_SANTOS:
-        cleaned = cleaned.replace(phrase, " ")
-    return " ".join(cleaned.split())
+_UF_NAMES: dict[str, str] = {
+    "ac": "acre", "al": "alagoas", "ap": "amapa", "am": "amazonas", "ba": "bahia",
+    "ce": "ceara", "df": "distrito federal", "es": "espirito santo", "go": "goias",
+    "ma": "maranhao", "mt": "mato grosso", "ms": "mato grosso do sul", "mg": "minas gerais",
+    "pa": "para", "pb": "paraiba", "pr": "parana", "pe": "pernambuco", "pi": "piaui",
+    "rj": "rio de janeiro", "rn": "rio grande do norte", "rs": "rio grande do sul",
+    "ro": "rondonia", "rr": "roraima", "sc": "santa catarina", "sp": "sao paulo",
+    "se": "sergipe", "to": "tocantins",
+}
+_NAME_TO_UF = {name: uf for uf, name in _UF_NAMES.items()}
+
+_LOCAL_CONTEXT_RE = r"\b(?:presencial|hibrid[oa]|atuacao|escritorio|unidade|em|para)\s+(?:em\s+)?"
 
 
-def is_santos_sp(city: str = "", state: str = "", text: str = "") -> bool:
-    """Verifica se a localização se refere especificamente a Santos - SP."""
-    city_clean = _strip_santos_false_positives(normalize_text(city))
-    state_clean = normalize_text(state)
-    text_clean = _strip_santos_false_positives(normalize_text(text))
+def _expand_states(states: list[str] | tuple[str, ...]) -> set[str]:
+    """Normaliza estados do perfil incluindo sigla e nome por extenso (SP <-> São Paulo)."""
+    expanded: set[str] = set()
+    for raw in states:
+        norm = normalize_text(raw)
+        if not norm:
+            continue
+        expanded.add(norm)
+        if norm in _UF_NAMES:
+            expanded.add(_UF_NAMES[norm])
+        if norm in _NAME_TO_UF:
+            expanded.add(_NAME_TO_UF[norm])
+    return expanded
 
-    if city_clean == "santos" and state_clean in ("", "sp", "sao paulo"):
-        return True
 
-    if re.search(r"\bsantos\s*[-/,|]\s*(?:sp|sao paulo)\b", text_clean):
-        return True
+def _city_label(city: str, states: list[str] | tuple[str, ...]) -> str:
+    uf = next((s.strip().upper() for s in states if len(s.strip()) == 2), "")
+    if not uf:
+        uf = next((s.strip() for s in states if s.strip()), "")
+    return f"{city.strip()} - {uf}" if uf else city.strip()
 
-    if re.search(
-        r"\b(?:presencial|hibrid[oa]|atuacao|escritorio|unidade|em|para)\s+(?:em\s+)?santos\b",
-        text_clean,
-    ):
-        if "sao paulo" in text_clean or re.search(r"\bsp\b", text_clean) or "baixada santista" in text_clean:
-            return True
 
-    if "baixada santista" in text_clean and re.search(r"\bsantos\b", text_clean):
-        return True
+def matches_allowed_city(
+    city: str,
+    state: str,
+    text: str,
+    allowed_cities: list[str] | tuple[str, ...],
+    allowed_states: list[str] | tuple[str, ...],
+) -> str | None:
+    """Verifica se a vaga é numa das cidades do perfil; devolve o rótulo 'Cidade - UF' ou None."""
+    states_norm = _expand_states(allowed_states)
+    city_norm = normalize_text(city)
+    state_norm = normalize_text(state)
+    text_norm = normalize_text(text)
+    state_alt = "|".join(re.escape(s) for s in sorted(states_norm, key=len, reverse=True))
 
-    return False
+    for allowed in allowed_cities:
+        target = normalize_text(allowed)
+        if not target:
+            continue
+        label = _city_label(allowed, allowed_states)
+        city_re = re.escape(target)
+        if city_norm == target and (not states_norm or not state_norm or state_norm in states_norm):
+            return label
+        if state_alt and re.search(rf"\b{city_re}\s*[-/,|]\s*(?:{state_alt})\b", text_norm):
+            return label
+        if re.search(rf"{_LOCAL_CONTEXT_RE}{city_re}\b", text_norm) and (
+            not states_norm or re.search(rf"\b(?:{state_alt})\b", text_norm)
+        ):
+            return label
+    return None
 
 
 def _matches_any(patterns: tuple[str, ...], text: str) -> bool:
@@ -281,7 +187,7 @@ def is_spanish_only_latam(raw_text: str, normalized_text: str | None = None) -> 
     return spanish_hits >= 2
 
 
-def classify_modality(
+def _classify(
     title: str,
     location: str,
     description: str,
@@ -291,12 +197,12 @@ def classify_modality(
     modality_hint: str = "",
     labels: list[str] | tuple[str, ...] = (),
     preferences: dict[str, Any] | None = None,
-) -> tuple[str | None, str]:
-    """Classifica modalidade e valida restrição geográfica (Remoto BR ou Santos-SP)."""
-    prefs = preferences or {}
-    allow_remote = prefs.get("allow_remote_brazil", True)
-    allow_hybrid_local = prefs.get("accept_hybrid_in_allowed_cities", True)
-    allow_onsite_local = prefs.get("accept_onsite_in_allowed_cities", True)
+) -> tuple[str | None, str, str]:
+    """Classifica modalidade; devolve (modalidade | None, motivo, rótulo de local)."""
+    resolved = resolve_preferences(preferences)
+    allow_remote = resolved.allow_remote_brazil
+    allow_hybrid_local = resolved.accept_hybrid
+    allow_onsite_local = resolved.accept_onsite
 
     labels_norm = normalize_text(" ".join(labels))
     header_norm = normalize_text(f"{title} {location} {city} {state} {labels_norm}")
@@ -304,10 +210,10 @@ def classify_modality(
     combined_norm = f"{header_norm} {desc_norm}".strip()
 
     if _matches_any(_FOREIGN_ONLY_PATTERNS, combined_norm):
-        return None, "Vaga restrita a candidatos fora do Brasil"
+        return None, "Vaga restrita a candidatos fora do Brasil", ""
 
     if is_spanish_only_latam(f"{title}\n{location}\n{description}", combined_norm):
-        return None, "Vaga em espanhol (Latam fora do foco Brasil)"
+        return None, "Vaga em espanhol (Latam fora do foco Brasil)", ""
 
     hint_norm = normalize_text(modality_hint)
     has_negated_remote = _matches_any(_REMOTE_NEGATION_PATTERNS, combined_norm)
@@ -332,21 +238,45 @@ def classify_modality(
 
     if is_remote:
         if not allow_remote:
-            return None, "Modalidade remota desabilitada nas preferências"
-        return "remoto", ""
+            return None, "Modalidade remota desabilitada nas preferências", ""
+        return "remoto", "", "Remoto (Brasil)"
 
-    santos_match = is_santos_sp(city=city, state=state, text=f"{location} {title} {description}")
-    if santos_match:
+    local_label = matches_allowed_city(
+        city,
+        state,
+        f"{location} {title} {description}",
+        resolved.allowed_cities,
+        resolved.allowed_states,
+    )
+    if local_label:
         is_hybrid = hint_norm in ("hibrido", "hybrid") or _matches_any(_HYBRID_PATTERNS, combined_norm)
         if is_hybrid:
             if not allow_hybrid_local:
-                return None, "Modalidade híbrida em Santos desabilitada nas preferências"
-            return "hibrido_santos", ""
+                return None, "Modalidade híbrida desabilitada nas preferências", ""
+            return "hibrido", "", local_label
         if not allow_onsite_local:
-            return None, "Modalidade presencial em Santos desabilitada nas preferências"
-        return "presencial_santos", ""
+            return None, "Modalidade presencial desabilitada nas preferências", ""
+        return "presencial", "", local_label
 
-    return None, "Fora da área permitida (nem Remoto Brasil nem Santos-SP)"
+    return None, "Fora da área permitida (nem remoto nem cidades do perfil)", ""
+
+
+def classify_modality(
+    title: str,
+    location: str,
+    description: str,
+    is_remote_hint: bool | None = None,
+    city: str = "",
+    state: str = "",
+    modality_hint: str = "",
+    labels: list[str] | tuple[str, ...] = (),
+    preferences: dict[str, Any] | None = None,
+) -> tuple[str | None, str]:
+    """Classifica modalidade e valida restrição geográfica (remoto ou cidades do perfil)."""
+    modality, reason, _label = _classify(
+        title, location, description, is_remote_hint, city, state, modality_hint, labels, preferences
+    )
+    return modality, reason
 
 
 def detect_seniority(
@@ -369,37 +299,48 @@ def detect_seniority(
         if re.search(r"\b(?:pleno|pl\.?|mid[\s-]*level|intermediario)\b", text):
             found.add("pleno")
         if re.search(
-            r"\b(?:senior|sr\.?|staff|principal|especialista|tech\s*lead|lider\s*tecnico|coordenador|gerente|arquiteto|architect)\b",
+            r"\b(?:staff|principal|especialista|tech\s*lead|lider\s*tecnico|coordenador|gerente|arquiteto|architect)\b",
             text,
         ):
+            found.add("lideranca")
+        if re.search(r"\b(?:senior|sr\.?)\b", text):
             found.add("senior")
         if re.search(r"\b(?:estagio|estagiario|intern|internship|jovem\s*aprendiz)\b", text):
             found.add("estagio")
         return found
 
+    def top_level(levels: set[str]) -> str | None:
+        if "lideranca" in levels:
+            return "lideranca"
+        if "senior" in levels:
+            return "senior"
+        return None
+
     header_levels = find_levels(header)
     if header_levels:
-        if "senior" in header_levels and "junior" not in header_levels:
-            return "senior"
+        top = top_level(header_levels)
+        if top and "junior" not in header_levels:
+            return top
         if "junior" in header_levels:
             return "junior"
         if "pleno" in header_levels:
             return "pleno"
         if "estagio" in header_levels:
             return "estagio"
-        if "senior" in header_levels:
-            return "senior"
+        if top:
+            return top
 
     body_levels = find_levels(body)
     if body_levels:
         if "junior" in body_levels:
             return "junior"
-        if "pleno" in body_levels and "senior" not in body_levels:
+        top = top_level(body_levels)
+        if "pleno" in body_levels and not top:
             return "pleno"
         if "estagio" in body_levels and len(body_levels) == 1:
             return "estagio"
-        if "senior" in body_levels and "junior" not in body_levels and "pleno" not in body_levels:
-            return "senior"
+        if top and "pleno" not in body_levels:
+            return top
 
     return "nao_informado"
 
@@ -425,37 +366,28 @@ def extract_min_years_experience(text: str) -> int | None:
     return min(found) if found else None
 
 
+_LEVEL_LABELS = {
+    "estagio": "Estágio",
+    "junior": "Júnior",
+    "pleno": "Pleno",
+    "senior": "Sênior",
+    "lideranca": "Liderança",
+}
+
+
 def is_seniority_allowed(
     seniority: str,
     title: str,
     preferences: dict[str, Any] | None = None,
     description: str = "",
 ) -> tuple[bool, str]:
-    """Verifica se a senioridade e anos exigidos são compatíveis com o perfil."""
-    prefs = preferences or {}
-    excluded = {normalize_text(item) for item in prefs.get("exclude_seniority", [])}
-    title_norm = normalize_text(title)
+    """Verifica se o nível e os anos exigidos são compatíveis com os níveis escolhidos no perfil."""
+    resolved = resolve_preferences(preferences)
+    if seniority != "nao_informado" and seniority not in resolved.target_levels:
+        label = _LEVEL_LABELS.get(seniority, seniority)
+        return False, f"Nível {label} fora dos níveis escolhidos"
 
-    if seniority == "estagio" and "estagio" in excluded:
-        return False, "Vaga de estágio (excluída nas preferências)"
-
-    if seniority == "pleno" and "pleno" in excluded:
-        return False, "Vaga de nível Pleno (acima do filtro Júnior atual)"
-
-    if seniority == "senior" and (
-        "senior" in excluded
-        or "staff" in excluded
-        or "principal" in excluded
-        or "tech lead" in excluded
-        or "especialista" in excluded
-    ):
-        return False, "Vaga exclusiva para nível Sênior/Liderança"
-
-    for term in ("staff", "principal", "tech lead", "especialista", "coordenador", "gerente"):
-        if term in excluded and re.search(rf"\b{re.escape(term)}\b", title_norm):
-            return False, f"Vaga de nível incompatível ({term})"
-
-    max_years = int(prefs.get("max_required_years", 2) or 0)
+    max_years = resolved.max_required_years
     if max_years > 0 and description:
         min_years = extract_min_years_experience(description)
         if min_years is not None and min_years > max_years:
@@ -467,13 +399,14 @@ def is_seniority_allowed(
     return True, ""
 
 
-def extract_tags(text: str) -> list[str]:
-    """Extrai tags técnicas padronizadas a partir do texto da vaga."""
+def extract_tags(text: str, tracks: list[Track] | tuple[Track, ...] | None = None) -> list[str]:
+    """Tags padronizadas: rótulos das tecnologias das trilhas que aparecem no texto."""
     norm = normalize_text(text)
     tags: list[str] = []
-    for label, pattern in _TAG_PATTERNS:
-        if re.search(pattern, norm):
-            tags.append(label)
+    for track in tracks if tracks is not None else resolve_tracks([]):
+        for skill in track.skills:
+            if skill.label not in tags and skill.pattern.search(norm):
+                tags.append(skill.label)
     return tags
 
 
@@ -493,30 +426,34 @@ def extract_salary(text: str) -> str:
     return ""
 
 
-def is_tech_relevant(title: str, description: str, tags: list[str]) -> tuple[bool, str]:
-    """Filtra vagas fora da área de desenvolvimento back-end/Node/TypeScript."""
+def _relevant_tracks(
+    title: str, description: str, tracks: list[Track] | tuple[Track, ...]
+) -> tuple[list[Track], str]:
     title_norm = normalize_text(title)
     combined_norm = normalize_text(f"{title} {description}")
 
-    if _matches_any(_NON_DEV_TITLE_ROLES, title_norm):
-        return False, "Cargo fora da área de desenvolvimento"
+    title_hits = [t for t in tracks if any(p.search(title_norm) for p in t.titles)]
+    if _matches_any(_NON_DEV_TITLE_ROLES, title_norm) and not title_hits:
+        return [], "Cargo fora da área de tecnologia"
 
-    if _matches_any(_NON_TARGET_SPECIALIST_TITLES, title_norm) and not re.search(
-        r"\b(?:back[\s-]*end|backend|node(?:\.js|js)?)\b", title_norm
-    ):
-        return False, "Especialidade fora do foco Back-end Júnior"
+    accepted: list[Track] = []
+    for track in tracks:
+        if any(p.search(title_norm) for p in track.title_exclude):
+            continue
+        if track in title_hits or any(s.pattern.search(combined_norm) for s in track.skills):
+            accepted.append(track)
+    if not accepted:
+        names = ", ".join(t.name for t in tracks)
+        return [], f"Fora das trilhas escolhidas ({names})"
+    return accepted, ""
 
-    # Se o título exige outra linguagem principal (Java, Go, C#, PHP, Ruby, etc.), descarta mesmo com Node junto
-    if _matches_any(_NON_TARGET_TITLE_STACKS, title_norm):
-        return False, "Stack principal no título exige outra linguagem (Java/Go/C#/PHP/etc.)"
 
-    if tags:
-        return True, ""
-
-    if any(sig in combined_norm for sig in _TECH_SIGNALS):
-        return True, ""
-
-    return False, "Sem aderência mínima ao perfil técnico Back-end"
+def match_tracks(
+    title: str, description: str, tracks: list[Track] | tuple[Track, ...]
+) -> list[Track]:
+    """Trilhas escolhidas que aceitam a vaga (título não excluído e cargo ou tecnologia da área)."""
+    accepted, _reason = _relevant_tracks(title, description, tracks)
+    return accepted
 
 
 def evaluate_filters(
@@ -524,11 +461,16 @@ def evaluate_filters(
 ) -> tuple[bool, str, dict[str, Any]]:
     """Executa todos os filtros e retorna metadados normalizados para persistência."""
     prefs = preferences or {}
-    combined_text = f"{raw_job.title}\n{raw_job.location}\n{' '.join(raw_job.labels)}\n{raw_job.description}"
+    resolved = resolve_preferences(prefs)
+    tracks = resolve_tracks(resolved.tracks)
+    labels_text = " ".join(raw_job.labels)
+    combined_text = f"{raw_job.title}\n{raw_job.location}\n{labels_text}\n{raw_job.description}"
 
-    tags = extract_tags(combined_text)
-    relevant, reason = is_tech_relevant(raw_job.title, raw_job.description, tags)
-    if not relevant:
+    tags = extract_tags(combined_text, tracks)
+    accepted_tracks, reason = _relevant_tracks(
+        raw_job.title, f"{labels_text}\n{raw_job.description}", tracks
+    )
+    if not accepted_tracks:
         return False, reason, {}
 
     seniority = detect_seniority(
@@ -543,7 +485,7 @@ def evaluate_filters(
     if not seniority_ok:
         return False, reason, {}
 
-    modality, reason = classify_modality(
+    modality, reason, location_label = _classify(
         title=raw_job.title,
         location=raw_job.location,
         description=raw_job.description,
@@ -558,12 +500,7 @@ def evaluate_filters(
         return False, reason, {}
 
     salary = raw_job.salary.strip() or extract_salary(raw_job.description)
-    location = raw_job.location.strip()
-    if not location:
-        if modality == "remoto":
-            location = "Remoto (Brasil)"
-        elif modality in ("hibrido_santos", "presencial_santos"):
-            location = "Santos - SP"
+    location = raw_job.location.strip() or location_label
 
     metadata = {
         "modality": modality,
@@ -571,5 +508,6 @@ def evaluate_filters(
         "tags": tags,
         "salary": salary,
         "location": location,
+        "tracks": [t.id for t in accepted_tracks],
     }
     return True, "", metadata
