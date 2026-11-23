@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { DIRECT_SEARCH_SOURCES } from "./utils";
 import type {
   HealthResponse,
   Job,
@@ -9,13 +10,37 @@ import type {
   SearchRun,
   Stats,
   TabKey,
-  TrackInfo,
   ToastMessage,
+  TrackInfo,
 } from "./types";
+
+export type ViewMode = "split" | "grid" | "kanban";
+
+const VIEW_STORAGE_KEY = "karreira_view_mode";
+
+function readViewMode(): ViewMode {
+  try {
+    const val = localStorage.getItem(VIEW_STORAGE_KEY);
+    return val === "split" || val === "grid" || val === "kanban" ? val : "split";
+  } catch {
+    return "split";
+  }
+}
+
+function saveViewMode(mode: ViewMode): void {
+  try {
+    localStorage.setItem(VIEW_STORAGE_KEY, mode);
+  } catch {
+    // Armazenamento indisponível em navegação restrita
+  }
+}
 
 /** Estado e ações do painel (dados da API), separados da parte visual. */
 export function useKarreira() {
   const [activeTab, setActiveTab] = useState<TabKey>("jobs");
+  const [viewMode, setViewModeState] = useState<ViewMode>(readViewMode);
+  const [cmdOpen, setCmdOpen] = useState(false);
+
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -37,15 +62,10 @@ export function useKarreira() {
   const [minScore, setMinScore] = useState(0);
   const [sort, setSort] = useState("score");
 
-  const [enabledSources, setEnabledSources] = useState<string[]>([
-    "linkedin",
-    "programathor",
-    "vagas_com",
-    "gupy",
-    "github",
-  ]);
+  const [enabledSources, setEnabledSources] = useState<string[]>([...DIRECT_SEARCH_SOURCES]);
   const [useAiOnSearch, setUseAiOnSearch] = useState(false);
   const [searchRunning, setSearchRunning] = useState(false);
+  const [searchStartedAt, setSearchStartedAt] = useState<number | null>(null);
 
   const [analyzingJobId, setAnalyzingJobId] = useState<number | null>(null);
   const [detailFeedback, setDetailFeedback] = useState<{
@@ -57,6 +77,15 @@ export function useKarreira() {
 
   const pollTimerRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const setViewMode = useCallback((mode: ViewMode) => {
+    setViewModeState(mode);
+    saveViewMode(mode);
+    setDetailOpen(false);
+    if (mode === "kanban") {
+      setActiveStatus("");
+    }
+  }, []);
 
   const pushToast = useCallback((text: string, type: ToastMessage["type"] = "info") => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -74,8 +103,11 @@ export function useKarreira() {
   const loadHealth = useCallback(async () => {
     const data = await api.health();
     setHealth(data);
-    setEnabledSources(["linkedin", "programathor", "vagas_com", "gupy", "github"]);
-    setUseAiOnSearch(Boolean(data.gemini_configured));
+    const configured = Boolean(data.gemini_configured);
+    setEnabledSources(
+      configured ? [...DIRECT_SEARCH_SOURCES, "gemini_search"] : [...DIRECT_SEARCH_SOURCES]
+    );
+    setUseAiOnSearch(configured);
   }, []);
 
   const loadJobs = useCallback(async () => {
@@ -140,7 +172,8 @@ export function useKarreira() {
       setSelectedJob(current);
       return;
     }
-    const isDesktop = window.matchMedia("(min-width: 901px)").matches;
+    const isDesktop =
+      typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1024px)").matches;
     if (isDesktop) {
       setSelectedJobId(jobs[0].id);
       setSelectedJob(jobs[0]);
@@ -167,7 +200,7 @@ export function useKarreira() {
     [jobs, pushToast]
   );
 
-  // Navegação por teclado (↑ / ↓ / ← / →, Escape e Cmd/Ctrl+K / / para busca)
+  // Navegação por teclado (⌘K / / para Command Palette, Escape para fechar, ↑/↓ na lista)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -176,25 +209,24 @@ export function useKarreira() {
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setActiveTab("jobs");
-        window.setTimeout(() => searchInputRef.current?.focus(), 40);
+        setCmdOpen((prev) => !prev);
         return;
       }
 
       if (e.key === "/" && !inInput) {
         e.preventDefault();
-        setActiveTab("jobs");
-        window.setTimeout(() => searchInputRef.current?.focus(), 40);
+        setCmdOpen(true);
         return;
       }
 
       if (e.key === "Escape") {
+        setCmdOpen(false);
         setManualModalOpen(false);
         setDetailOpen(false);
         return;
       }
 
-      if (inInput || activeTab !== "jobs" || jobs.length === 0) return;
+      if (inInput || cmdOpen || manualModalOpen || activeTab !== "jobs" || jobs.length === 0) return;
 
       if (
         e.key === "ArrowDown" ||
@@ -216,7 +248,7 @@ export function useKarreira() {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [activeTab, jobs, selectedJobId, handleSelectJob]);
+  }, [activeTab, jobs, selectedJobId, cmdOpen, manualModalOpen, handleSelectJob]);
 
   useEffect(() => {
     return () => {
@@ -239,6 +271,7 @@ export function useKarreira() {
           pollTimerRef.current = null;
         }
         setSearchRunning(false);
+        setSearchStartedAt(null);
         if (res.search.last_error) {
           pushToast(`Erro na busca: ${res.search.last_error}`, "error");
         } else if (res.search.last_result) {
@@ -258,10 +291,26 @@ export function useKarreira() {
           pollTimerRef.current = null;
         }
         setSearchRunning(false);
+        setSearchStartedAt(null);
         pushToast(err instanceof Error ? err.message : String(err), "error");
       }
     }, 1200);
   }, [loadJobs, loadRuns, pushToast]);
+
+  useEffect(() => {
+    api
+      .searchStatus()
+      .then((res) => {
+        if (!res.search.running) return;
+        const parsed = Date.parse(res.search.started_at);
+        setSearchStartedAt(Number.isFinite(parsed) ? parsed : Date.now());
+        setSearchRunning(true);
+        startPolling();
+      })
+      .catch(() => {
+        // Ignora caso o servidor ainda esteja inicializando
+      });
+  }, [startPolling]);
 
   const handleStartSearch = async () => {
     if (enabledSources.length === 0) {
@@ -269,12 +318,14 @@ export function useKarreira() {
       return;
     }
     setActiveTab("runs");
+    setSearchStartedAt(Date.now());
     setSearchRunning(true);
     try {
       await api.startSearch(enabledSources, useAiOnSearch);
       startPolling();
     } catch (err) {
       setSearchRunning(false);
+      setSearchStartedAt(null);
       pushToast(err instanceof Error ? err.message : String(err), "error");
     }
   };
@@ -418,10 +469,13 @@ export function useKarreira() {
     );
   };
 
-
   return {
     activeTab,
     setActiveTab,
+    viewMode,
+    setViewMode,
+    cmdOpen,
+    setCmdOpen,
     health,
     jobs,
     stats,
@@ -452,6 +506,7 @@ export function useKarreira() {
     useAiOnSearch,
     setUseAiOnSearch,
     searchRunning,
+    searchStartedAt,
     analyzingJobId,
     detailFeedback,
     manualModalOpen,

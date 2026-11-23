@@ -1,17 +1,20 @@
 /** Caminhos das imagens da marca e paleta de avatares das empresas. */
 const base = import.meta.env.BASE_URL;
+
 export const BRAND = {
   logo: `${base}brand/logo-full.png`,
+  logoHorizontal: `${base}brand/logo-horizontal.png`,
   capyWaving: `${base}brand/mascot-front.png`,
   capyRunning: `${base}brand/mascot-running.png`,
 };
 
 const AVATARS = [
-  { bg: "#3d4d5a", fg: "#f2d4a8" },
-  { bg: "#e3e8d5", fg: "#3f4a2d" },
-  { bg: "#f6ebdd", fg: "#6b4a2a" },
-  { bg: "#e4e9ed", fg: "#3d4d5a" },
-  { bg: "#f2d4a8", fg: "#3d4d5a" },
+  { bg: "#54582f", fg: "#f6f4ee" },
+  { bg: "#40574D", fg: "#f6f4ee" },
+  { bg: "#AC7B70", fg: "#f6f4ee" },
+  { bg: "#716d71", fg: "#f6f4ee" },
+  { bg: "#646938", fg: "#f6f4ee" },
+  { bg: "#8a6552", fg: "#f6f4ee" },
 ];
 
 export function avatarFor(company: string): { initials: string; bg: string; fg: string } {

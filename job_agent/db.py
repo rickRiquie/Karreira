@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from job_agent.http_security import UnsafeDestinationError, validate_external_http_url
 from job_agent.models import JobAnalysis, VALID_STATUSES
 
 _TRACKING_PARAM_PREFIXES = ("utm_",)
@@ -41,26 +42,29 @@ def _enforce_private_db_permissions(db_path: Path) -> None:
 
 
 def _sanitize_job_url(url: str) -> str:
-    """Mantém apenas URLs HTTP/HTTPS válidas, bloqueando esquemas como javascript: ou file:."""
+    """Mantém apenas URLs HTTP/HTTPS públicas válidas, bloqueando localhost/IPs privados/javascript."""
     raw = (url or "").strip()
     if not raw:
         return ""
-    parsed = urlsplit(raw)
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+    try:
+        validate_external_http_url(raw)
+    except UnsafeDestinationError:
         return ""
     return raw[:2048]
 
 
 def normalize_url(url: str) -> str:
-    """Normaliza uma URL removendo parâmetros de tracking e barra final."""
+    """Normaliza uma URL externa pública removendo parâmetros de tracking e barra final."""
     raw = (url or "").strip()
     if not raw:
+        return ""
+    try:
+        validate_external_http_url(raw)
+    except UnsafeDestinationError:
         return ""
     parsed = urlsplit(raw)
     scheme = parsed.scheme.lower()
     netloc = parsed.netloc.lower()
-    if scheme not in ("http", "https") or not netloc:
-        return ""
 
     path = parsed.path.rstrip("/") or "/"
     filtered_params = [
@@ -530,9 +534,14 @@ class JobDatabase:
             params.append(int(min_score))
 
         if query and query.strip():
-            like_q = f"%{query.strip()}%"
+            clean_q = query.strip()[:200]
+            escaped_q = (
+                clean_q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            )
+            like_q = f"%{escaped_q}%"
             clauses.append(
-                "(title LIKE ? OR company LIKE ? OR description LIKE ? OR tags_json LIKE ? OR location LIKE ?)"
+                "(title LIKE ? ESCAPE '\\' OR company LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' "
+                "OR tags_json LIKE ? ESCAPE '\\' OR location LIKE ? ESCAPE '\\')"
             )
             params.extend([like_q, like_q, like_q, like_q, like_q])
 

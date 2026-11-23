@@ -11,7 +11,17 @@ from job_agent.profile_prefs import resolve_preferences
 from job_agent.tracks import resolve_tracks
 
 # Teto de requisições HTTP por fonte em cada execução
-MAX_REQUESTS: dict[str, int] = {"linkedin": 6, "vagas_com": 4, "programathor": 4, "gupy": 4, "github": 6}
+MAX_REQUESTS: dict[str, int] = {
+    "linkedin": 6,
+    "vagas_com": 4,
+    "programathor": 4,
+    "gupy": 4,
+    "github": 6,
+    "catho": 4,
+    "geekhunter": 4,
+    "remotar": 4,
+    "99jobs": 4,
+}
 MAX_TERMS = 8
 
 

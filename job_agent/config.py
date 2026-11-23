@@ -77,7 +77,7 @@ def enforce_private_file(path: Path, mode: int = 0o600) -> None:
         pass
 
 
-def _write_private_text(path: Path, content: str, mode: int = 0o600) -> None:
+def write_private_text(path: Path, content: str, mode: int = 0o600) -> None:
     """Grava de forma atômica (arquivo temporário 0o600 + os.replace).
 
     - O arquivo nunca existe com permissão aberta (mkstemp cria com 0o600).
@@ -100,6 +100,19 @@ def _write_private_text(path: Path, content: str, mode: int = 0o600) -> None:
         except OSError:
             pass
         raise
+
+
+_write_private_text = write_private_text
+
+
+def redact_secrets(text: str, *secrets_to_hide: str) -> str:
+    """Substitui ocorrências literais de segredos em mensagens de erro/log."""
+    result = str(text or "")
+    for secret in secrets_to_hide:
+        clean = (secret or "").strip()
+        if len(clean) >= 6 and clean in result:
+            result = result.replace(clean, "[REDACTED]")
+    return result
 
 
 @dataclass

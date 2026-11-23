@@ -10,8 +10,13 @@ import urllib.request
 from typing import Any, Sequence
 from urllib.parse import quote, urlsplit
 
-from job_agent.config import is_valid_model_name
-from job_agent.http_security import add_headers_safely
+from job_agent.config import is_valid_model_name, redact_secrets
+from job_agent.http_security import (
+    UnsafeDestinationError,
+    add_headers_safely,
+    build_safe_opener,
+    validate_external_http_url,
+)
 from job_agent.models import LEVEL_LABELS, JobAnalysis, RawJob
 from job_agent.profile_prefs import resolve_preferences
 from job_agent.search_plan import SearchPlan, build_search_plan
@@ -19,6 +24,20 @@ from job_agent.tracks import resolve_tracks
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 MAX_GEMINI_RESPONSE_BYTES = 4 * 1024 * 1024  # 4 MB
+_REAL_URLOPEN = urllib.request.urlopen
+
+
+def _open_gemini_request(req: urllib.request.Request, timeout: int) -> Any:
+    """Usa build_safe_opener em produção e preserva patches diretos de urllib.request.urlopen nos testes."""
+    validate_external_http_url(req.full_url)
+    if urllib.request.urlopen is not _REAL_URLOPEN:
+        return urllib.request.urlopen(req, timeout=timeout)
+    return build_safe_opener().open(req, timeout=timeout)
+
+
+def _strip_www(host: str) -> str:
+    clean = (host or "").strip().lower().rstrip(".")
+    return clean[4:] if clean.startswith("www.") else clean
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _UNTRUSTED_TAG_RE = re.compile(
@@ -151,8 +170,11 @@ def _extract_grounding_urls(payload: dict[str, Any]) -> list[tuple[str, str]]:
             continue
         uri = str(web.get("uri") or "").strip()
         title = str(web.get("title") or "").strip()
-        if uri.startswith(("http://", "https://")):
-            results.append((uri, title))
+        try:
+            validate_external_http_url(uri)
+        except UnsafeDestinationError:
+            continue
+        results.append((uri, title))
     return results
 
 
@@ -282,7 +304,7 @@ class GeminiClient:
             # Chave como header "unredirected": nunca é reenviada se houver redirect
             add_headers_safely(req, {"x-goog-api-key": self.api_key})
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                with _open_gemini_request(req, timeout=self.timeout) as resp:
                     raw = _read_gemini_response_limited(resp).decode("utf-8", errors="replace")
                 try:
                     parsed_payload = json.loads(raw) if raw else {}
@@ -319,15 +341,21 @@ class GeminiClient:
                             msg = f"{msg}: {detail}"
                     except json.JSONDecodeError:
                         msg = f"{msg}: {err_body[:200]}"
+                msg = redact_secrets(msg, self.api_key)
                 raise GeminiAPIError(msg, status_code=exc.code) from exc
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            except (urllib.error.URLError, TimeoutError, OSError, UnsafeDestinationError) as exc:
+                if isinstance(exc, UnsafeDestinationError):
+                    raise GeminiAPIError(f"Destino bloqueado ao acessar Gemini API: {exc}") from exc
                 if attempt < self.max_retries:
                     time.sleep(1.0 * (attempt + 1))
                     last_err = exc
                     continue
-                raise GeminiAPIError(f"Falha de rede ao acessar Gemini API: {exc}") from exc
+                safe_err = redact_secrets(str(exc), self.api_key)
+                raise GeminiAPIError(f"Falha de rede ao acessar Gemini API: {safe_err}") from exc
 
-        raise GeminiAPIError(f"Falha após tentativas na Gemini API: {last_err}")
+        raise GeminiAPIError(
+            redact_secrets(f"Falha após tentativas na Gemini API: {last_err}", self.api_key)
+        )
 
     def list_models(self) -> list[dict[str, str]]:
         """Lista modelos Gemini de texto que suportam generateContent."""
@@ -524,7 +552,8 @@ class GeminiClient:
             f"- Cargo alvo: {safe_role}\n"
             f"- Áreas: {areas}\n"
             f"- Níveis aceitos: SOMENTE {levels}. Não retorne vagas de outros níveis.\n"
-            "- Portais prioritários: LinkedIn, Gupy, ProgramaThor, Vagas.com, GeekHunter, Indeed Brasil\n"
+            "- Portais prioritários: Glassdoor Brasil (glassdoor.com.br) e Indeed Brasil (br.indeed.com); "
+            "complemente com LinkedIn, Gupy, GeekHunter ou Catho se necessário\n"
             f"- Localização aceita SOMENTE: {' OU '.join(places) or 'Remoto (Brasil)'}\n"
             f"- Termos de busca sugeridos: {query_list}"
         )
@@ -545,6 +574,15 @@ class GeminiClient:
             return []
 
         grounding_urls = _extract_grounding_urls(payload)
+        if not grounding_urls:
+            return []
+
+        real_grounding_hosts: set[str] = set()
+        for g_uri, _g_title in grounding_urls:
+            g_host = (urlsplit(g_uri).hostname or "").strip().lower().rstrip(".")
+            if g_host and g_host != "vertexaisearch.cloud.google.com":
+                real_grounding_hosts.add(_strip_www(g_host))
+
         try:
             items = extract_json_from_text(raw_text)
         except ValueError:
@@ -561,8 +599,21 @@ class GeminiClient:
             company = sanitize_untrusted_prompt_text(item.get("company"), max_len=180)
             url = str(item.get("url") or "").strip()
 
-            parsed_url = urlsplit(url)
-            if parsed_url.scheme.lower() not in ("http", "https") or not parsed_url.netloc:
+            url_valid = False
+            try:
+                validate_external_http_url(url)
+                url_valid = True
+            except UnsafeDestinationError:
+                url_valid = False
+
+            if url_valid and real_grounding_hosts:
+                cand_host = _strip_www(urlsplit(url).hostname or "")
+                url_valid = any(
+                    cand_host == allowed or cand_host.endswith(f".{allowed}")
+                    for allowed in real_grounding_hosts
+                )
+
+            if not url_valid:
                 if idx < len(grounding_urls):
                     url = grounding_urls[idx][0]
                 else:

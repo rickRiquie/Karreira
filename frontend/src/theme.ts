@@ -6,17 +6,17 @@ export type ResolvedTheme = "light" | "dark";
 const STORAGE_KEY = "karreira_theme";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
-/** Ciclo do botão de tema: claro → escuro → sistema → claro. */
+/** Ciclo do botão de tema: escuro → claro → sistema → escuro (Dark-first). */
 export function nextThemeChoice(choice: ThemeChoice): ThemeChoice {
-  return choice === "light" ? "dark" : choice === "dark" ? "system" : "light";
+  return choice === "dark" ? "light" : choice === "light" ? "system" : "dark";
 }
 
 export function readThemeChoice(): ThemeChoice {
   try {
     const value = localStorage.getItem(STORAGE_KEY);
-    return value === "light" || value === "dark" || value === "system" ? value : "system";
+    return value === "light" || value === "dark" || value === "system" ? value : "dark";
   } catch {
-    return "system";
+    return "dark";
   }
 }
 
