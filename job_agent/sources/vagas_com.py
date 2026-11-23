@@ -9,7 +9,13 @@ from typing import Any
 from job_agent.config import AppSettings
 from job_agent.models import RawJob, SourceResult
 from job_agent.search_plan import MAX_REQUESTS, build_search_plan, slugify_term
-from job_agent.sources.base import JobSource, SourceFetchError, http_get_text, strip_html
+from job_agent.sources.base import (
+    JobSource,
+    SourceFetchError,
+    http_get_text,
+    iter_tag_blocks,
+    strip_html,
+)
 
 VAGAS_COM_BASE = "https://www.vagas.com.br/vagas-de-"
 
@@ -22,38 +28,36 @@ _BROWSER_HEADERS = {
     "Accept-Language": "pt-BR,pt;q=0.9",
 }
 
-_VAGA_LI_RE = re.compile(
-    r'<li[^>]+class="[^"]*\bvaga\b[^"]*"[^>]*>(.*?)</li>',
-    re.DOTALL | re.IGNORECASE,
-)
+_LI_OPEN_RE = re.compile(r"<li\b([^<>]{0,600})>", re.IGNORECASE)
+_VAGA_CLASS_RE = re.compile(r'\bclass=["\'][^"\'<>]{0,300}\bvaga\b', re.IGNORECASE)
 _LINK_RE = re.compile(
-    r'<a[^>]+class="[^"]*link-detalhes-vaga[^"]*"[^>]*href="([^"]+)"',
-    re.DOTALL | re.IGNORECASE,
+    r'<a\b[^<>]{0,400}\bclass=["\'][^"\'<>]{0,200}\blink-detalhes-vaga\b[^"\'<>]{0,200}["\'][^<>]{0,400}\bhref=["\']([^"\'<>]+)["\']',
+    re.IGNORECASE,
 )
 _TITLE_ATTR_RE = re.compile(
-    r'<a[^>]+class="[^"]*link-detalhes-vaga[^"]*"[^>]*title="([^"]+)"',
-    re.DOTALL | re.IGNORECASE,
+    r'<a\b[^<>]{0,400}\bclass=["\'][^"\'<>]{0,200}\blink-detalhes-vaga\b[^"\'<>]{0,200}["\'][^<>]{0,400}\btitle=["\']([^"\'<>]+)["\']',
+    re.IGNORECASE,
 )
-_ID_ATTR_RE = re.compile(r'data-id-vaga="(\d+)"', re.IGNORECASE)
+_ID_ATTR_RE = re.compile(r'data-id-vaga=["\'](\d+)["\']', re.IGNORECASE)
 _COMPANY_RE = re.compile(
-    r'<span[^>]+class="[^"]*emprVaga[^"]*"[^>]*>(.*?)</span>',
-    re.DOTALL | re.IGNORECASE,
+    r'<span\b[^<>]{0,300}\bemprVaga\b[^<>]{0,200}>([\s\S]{0,300}?)</span>',
+    re.IGNORECASE,
 )
 _LEVEL_RE = re.compile(
-    r'<span[^>]+class="[^"]*nivelVaga[^"]*"[^>]*>(.*?)</span>',
-    re.DOTALL | re.IGNORECASE,
+    r'<span\b[^<>]{0,300}\bnivelVaga\b[^<>]{0,200}>([\s\S]{0,200}?)</span>',
+    re.IGNORECASE,
 )
 _LOCAL_RE = re.compile(
-    r'<span[^>]+class="[^"]*vaga-local[^"]*"[^>]*>(.*?)</span>',
-    re.DOTALL | re.IGNORECASE,
+    r'<span\b[^<>]{0,300}\bvaga-local\b[^<>]{0,200}>([\s\S]{0,300}?)</span>',
+    re.IGNORECASE,
 )
 _DETAILS_RE = re.compile(
-    r'<div[^>]+class="[^"]*detalhes[^"]*"[^>]*>(.*?)</div>',
-    re.DOTALL | re.IGNORECASE,
+    r'<div\b[^<>]{0,300}\bdetalhes\b[^<>]{0,200}>([\s\S]{0,4000}?)</div>',
+    re.IGNORECASE,
 )
 _DATE_RE = re.compile(
-    r'<span[^>]+class="[^"]*data-publicacao[^"]*"[^>]*>(.*?)</span>',
-    re.DOTALL | re.IGNORECASE,
+    r'<span\b[^<>]{0,300}\bdata-publicacao\b[^<>]{0,200}>([\s\S]{0,150}?)</span>',
+    re.IGNORECASE,
 )
 
 
@@ -62,7 +66,9 @@ def parse_vagas_com_html(raw_html: str) -> list[RawJob]:
     jobs: list[RawJob] = []
     seen_urls: set[str] = set()
 
-    for block in _VAGA_LI_RE.findall(raw_html or ""):
+    for match, block in iter_tag_blocks(raw_html or "", _LI_OPEN_RE, "</li>"):
+        if not _VAGA_CLASS_RE.search(match.group(1)):
+            continue
         link_m = _LINK_RE.search(block)
         if not link_m:
             continue

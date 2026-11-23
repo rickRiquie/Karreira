@@ -10,10 +10,14 @@ from unittest.mock import patch
 
 from job_agent.config import AppSettings, load_profile
 from job_agent.search_plan import MAX_REQUESTS, build_search_plan, slugify_term
+from job_agent.sources.catho import CathoJobSource
+from job_agent.sources.geekhunter import GeekHunterJobSource
 from job_agent.sources.github_vagas import GitHubVagasSource
 from job_agent.sources.gupy import GupyJobSource
+from job_agent.sources.jobs99 import Jobs99JobSource
 from job_agent.sources.linkedin import LinkedInJobSource
 from job_agent.sources.programathor import ProgramaThorJobSource
+from job_agent.sources.remotar import RemotarJobSource
 from job_agent.sources.vagas_com import VagasComJobSource
 from job_agent.tracks import get_tracks, load_track_file
 
@@ -99,6 +103,10 @@ class TestSearchPlan(unittest.TestCase):
             ("programathor", "job_agent.sources.programathor.http_get_text", ProgramaThorJobSource(), ""),
             ("gupy", "job_agent.sources.gupy.http_get_text", GupyJobSource(), ""),
             ("github", "job_agent.sources.github_vagas.http_get_json", GitHubVagasSource(), []),
+            ("catho", "job_agent.sources.catho.http_get_text", CathoJobSource(delay_seconds=0), ""),
+            ("geekhunter", "job_agent.sources.geekhunter.http_get_text", GeekHunterJobSource(), ""),
+            ("remotar", "job_agent.sources.remotar.http_get_json", RemotarJobSource(), {}),
+            ("99jobs", "job_agent.sources.jobs99.http_get_text", Jobs99JobSource(), ""),
         ]
         with patch.dict(get_tracks(), {"frontend-teste": extra}):
             for name, target, source, empty in cases:
@@ -149,6 +157,33 @@ class TestSearchPlan(unittest.TestCase):
         pt_urls = [c.args[0] for c in mock_pt.call_args_list]
         self.assertTrue(pt_urls)
         self.assertTrue(all("expertise=Pleno" in u for u in pt_urls), pt_urls)
+
+        with patch("job_agent.sources.catho.http_get_text", return_value="") as mock_catho:
+            CathoJobSource(delay_seconds=0).fetch(["Node.js"], profile, SETTINGS)
+        catho_called = [c.args[0] for c in mock_catho.call_args_list]
+        self.assertIn("https://www.catho.com.br/vagas/node-js/?work_model=home_office", catho_called)
+        self.assertIn("https://www.catho.com.br/vagas/node-js/", catho_called)
+
+        with patch("job_agent.sources.geekhunter.http_get_text", return_value="") as mock_gh:
+            GeekHunterJobSource().fetch(["Node.js"], profile, SETTINGS)
+        gh_called = [c.args[0] for c in mock_gh.call_args_list]
+        self.assertEqual(
+            gh_called,
+            ["https://www.geekhunter.com/pt/vagas?searchTerm=Node.js&experienceLevel=mid"],
+        )
+
+        with patch("job_agent.sources.remotar.http_get_json", return_value={}) as mock_rem:
+            RemotarJobSource().fetch(["Node.js"], profile, SETTINGS)
+        rem_called = [c.args[0] for c in mock_rem.call_args_list]
+        self.assertEqual(rem_called, ["https://api.remotar.com.br/jobs?search=Node.js&per_page=25"])
+
+        with patch("job_agent.sources.jobs99.http_get_text", return_value="") as mock_99:
+            Jobs99JobSource().fetch(["Node.js"], profile, SETTINGS)
+        j99_called = [c.args[0] for c in mock_99.call_args_list]
+        self.assertEqual(
+            j99_called,
+            ["https://99jobs.com/opportunities/filtered_search?search%5Bterm%5D=Node.js"],
+        )
 
 
 if __name__ == "__main__":

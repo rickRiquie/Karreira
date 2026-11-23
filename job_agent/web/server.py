@@ -8,6 +8,7 @@ import json
 import mimetypes
 import sys
 import threading
+import time
 import traceback
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
@@ -23,16 +24,19 @@ from job_agent.config import (
     is_valid_secret_value,
     load_profile,
     load_settings,
+    redact_secrets,
     save_env_updates,
     save_profile,
 )
 from job_agent.db import JobDatabase, normalize_url, utc_now_iso
 from job_agent.exporter import export_csv, export_markdown
 from job_agent.gemini_client import GeminiAPIError, GeminiClient
+from job_agent.models import VALID_SOURCES
 from job_agent.pipeline import JobSearchPipeline
 from job_agent.profile_prefs import apply_preference_defaults
-from job_agent.tracks import get_tracks
+from job_agent.sources import SOURCE_REGISTRY
 from job_agent.sources.base import JobSource
+from job_agent.tracks import get_tracks
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_BODY_BYTES = 1 * 1024 * 1024  # 1 MB
@@ -43,6 +47,8 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 WILDCARD_HOSTS = frozenset({"0.0.0.0", "::", ""})
 AUTH_COOKIE_PREFIX = "karreira_auth"
 AUTH_COOKIE_MAX_AGE = 12 * 60 * 60
+AUTH_RATE_WINDOW_SECONDS = 60.0
+AUTH_MAX_FAILURES = 15
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; "
@@ -61,18 +67,65 @@ class _UnsupportedMediaTypeError(ValueError):
     """Content-Type não corresponde a application/json."""
 
 
-def _extract_valid_hostname(host_header: str) -> str:
-    """Extrai hostname de um header Host/Origin rejeitando credenciais embutidas ou barras."""
+def _extract_valid_host_and_port(host_header: str) -> tuple[str, int | None]:
+    """Extrai (hostname, port) de Host/Origin rejeitando credenciais, barras e porta inválida."""
     raw = (host_header or "").strip()
     if not raw or any(ch in raw for ch in ("@", "/", "\\", " ", "\t", "\r", "\n")):
-        return ""
+        return "", None
     try:
         parsed = urlsplit(f"http://{raw}")
+        port = parsed.port
     except ValueError:
-        return ""
+        return "", None
     if parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
-        return ""
-    return (parsed.hostname or "").lower()
+        return "", None
+    hostname = (parsed.hostname or "").lower()
+    if not hostname:
+        return "", None
+    return hostname, port
+
+
+def _extract_valid_hostname(host_header: str) -> str:
+    """Extrai hostname de um header Host/Origin rejeitando credenciais embutidas ou barras."""
+    hostname, _port = _extract_valid_host_and_port(host_header)
+    return hostname
+
+
+class _AuthRateLimiter:
+    """Limita tentativas consecutivas inválidas de token por IP (anti-força-bruta)."""
+
+    def __init__(
+        self,
+        max_failures: int = AUTH_MAX_FAILURES,
+        window_seconds: float = AUTH_RATE_WINDOW_SECONDS,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._max_failures = max_failures
+        self._window = window_seconds
+        self._failures: dict[str, list[float]] = {}
+
+    def is_limited(self, client_ip: str) -> bool:
+        now = time.monotonic()
+        cutoff = now - self._window
+        with self._lock:
+            recent = [ts for ts in self._failures.get(client_ip, []) if ts >= cutoff]
+            if recent:
+                self._failures[client_ip] = recent
+            else:
+                self._failures.pop(client_ip, None)
+            return len(recent) >= self._max_failures
+
+    def record_failure(self, client_ip: str) -> None:
+        now = time.monotonic()
+        cutoff = now - self._window
+        with self._lock:
+            recent = [ts for ts in self._failures.get(client_ip, []) if ts >= cutoff]
+            recent.append(now)
+            self._failures[client_ip] = recent
+
+    def reset(self, client_ip: str) -> None:
+        with self._lock:
+            self._failures.pop(client_ip, None)
 
 
 def _is_ip_literal(hostname: str) -> bool:
@@ -145,6 +198,7 @@ class SearchManager:
         def _worker() -> None:
             result: dict[str, Any] | None = None
             err_msg = ""
+            settings = None
             try:
                 settings = load_settings(ctx.env_path)
                 profile = load_profile(ctx.profile_path)
@@ -157,6 +211,10 @@ class SearchManager:
                 result = pipeline.run(selected_sources=selected_sources, use_ai=use_ai)
             except Exception as exc:  # noqa: BLE001
                 err_msg = str(exc)
+                if settings is not None:
+                    err_msg = redact_secrets(
+                        err_msg, settings.gemini_api_key, settings.github_token
+                    )
             finally:
                 with self._lock:
                     self._running = False
@@ -196,6 +254,7 @@ class WebAppContext:
         self.allowed_hosts = frozenset(
             h.strip().lower().strip("[]") for h in (allowed_hosts or []) if h and h.strip()
         )
+        self.auth_limiter = _AuthRateLimiter()
 
 
 def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
@@ -221,6 +280,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
             )
             self.send_header("Cross-Origin-Opener-Policy", "same-origin")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("X-Permitted-Cross-Domain-Policies", "none")
             self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
@@ -315,9 +375,42 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     HTTPStatus.UNAUTHORIZED, _unauthorized_html(), "text/html; charset=utf-8"
                 )
 
+        def _client_ip(self) -> str:
+            return str(self.client_address[0] if self.client_address else "unknown")
+
+        def _send_rate_limited(self, is_api: bool) -> None:
+            if is_api:
+                raw = json.dumps(
+                    {
+                        "error": "Muitas tentativas inválidas de autenticação. Aguarde antes de tentar novamente."
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                self._send_bytes(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    raw,
+                    "application/json; charset=utf-8",
+                    {"Retry-After": str(int(AUTH_RATE_WINDOW_SECONDS))},
+                )
+            else:
+                self._send_bytes(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    b"Muitas tentativas invalidas de autenticacao. Aguarde antes de tentar novamente.",
+                    "text/plain; charset=utf-8",
+                    {"Retry-After": str(int(AUTH_RATE_WINDOW_SECONDS))},
+                )
+
         def _require_auth(self, is_api: bool = True) -> bool:
-            if self._is_authenticated():
+            if not ctx.access_token:
                 return True
+            client_ip = self._client_ip()
+            if ctx.auth_limiter.is_limited(client_ip):
+                self._send_rate_limited(is_api)
+                return False
+            if self._is_authenticated():
+                ctx.auth_limiter.reset(client_ip)
+                return True
+            ctx.auth_limiter.record_failure(client_ip)
             self._send_unauthorized(is_api)
             return False
 
@@ -361,16 +454,32 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     return False
                 try:
                     origin_parsed = urlsplit(origin)
+                    origin_port = origin_parsed.port
                 except ValueError:
                     self._send_json(
                         HTTPStatus.FORBIDDEN,
                         {"error": "Requisição bloqueada: header Origin malformado."},
                     )
                     return False
+                origin_scheme = origin_parsed.scheme.lower()
                 origin_host = (origin_parsed.hostname or "").lower()
-                req_host = _extract_valid_hostname(self.headers.get("Host") or "")
-                origin_allowed = self._is_host_allowed(origin_host) and origin_host == req_host
-                if origin_parsed.scheme.lower() not in ("http", "https") or not origin_allowed:
+                effective_origin_port = (
+                    origin_port
+                    if origin_port is not None
+                    else (443 if origin_scheme == "https" else 80 if origin_scheme == "http" else None)
+                )
+                req_host, req_port = _extract_valid_host_and_port(self.headers.get("Host") or "")
+                effective_req_port = (
+                    req_port
+                    if req_port is not None
+                    else (443 if origin_scheme == "https" else 80)
+                )
+                origin_allowed = (
+                    self._is_host_allowed(origin_host)
+                    and origin_host == req_host
+                    and effective_origin_port == effective_req_port
+                )
+                if origin_scheme not in ("http", "https") or not origin_allowed:
                     self._send_json(
                         HTTPStatus.FORBIDDEN,
                         {"error": "Requisição bloqueada: Origin externo não autorizado (anti-CSRF)."},
@@ -469,9 +578,15 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
 
             # Login do modo remoto: /?token=... grava cookie HttpOnly e remove o token da URL
             if ctx.access_token and path == "/" and "token" in qs:
+                client_ip = self._client_ip()
+                if ctx.auth_limiter.is_limited(client_ip):
+                    self._send_rate_limited(is_api=False)
+                    return
                 if not self._token_matches((qs.get("token", [""])[0] or "").strip()):
+                    ctx.auth_limiter.record_failure(client_ip)
                     self._send_unauthorized(is_api=False)
                     return
+                ctx.auth_limiter.reset(client_ip)
                 cookie = (
                     f"{self._auth_cookie_name()}={ctx.access_token}; Path=/; HttpOnly; "
                     f"SameSite=Strict; Max-Age={AUTH_COOKIE_MAX_AGE}"
@@ -486,6 +601,15 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
 
             if not self._require_auth(is_api=path.startswith("/api/")):
                 return
+
+            if path.startswith("/api/"):
+                sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+                    self._send_json(
+                        HTTPStatus.FORBIDDEN,
+                        {"error": "Requisição bloqueada: origem cross-site detectada (Sec-Fetch-Site)."},
+                    )
+                    return
 
             if path == "/":
                 self._serve_static("index.html")
@@ -510,6 +634,9 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 status = (qs.get("status", [""])[0] or "").strip() or None
                 modality = (qs.get("modality", [""])[0] or "").strip() or None
                 source = (qs.get("source", [""])[0] or "").strip() or None
+                if source and source not in VALID_SOURCES:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Fonte inválida"})
+                    return
                 track = (qs.get("track", [""])[0] or "").strip() or None
                 if track and track not in get_tracks():
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Trilha inválida"})
@@ -638,16 +765,37 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
 
             if path == "/api/search":
                 sources = body.get("sources")
-                if sources is not None and (not isinstance(sources, list) or len(sources) > 20):
-                    self._send_json(
-                        HTTPStatus.BAD_REQUEST,
-                        {"error": "'sources' deve ser uma lista com até 20 fontes"},
-                    )
-                    return
+                normalized_sources: list[str] | None = None
+                if sources is not None:
+                    if not isinstance(sources, list) or len(sources) > 20:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": "'sources' deve ser uma lista com até 20 fontes"},
+                        )
+                        return
+                    allowed_sources = set(ctx.custom_sources or SOURCE_REGISTRY)
+                    deduped_sources: list[str] = []
+                    for raw_src in sources:
+                        src_name = str(raw_src or "").strip()[:40]
+                        if src_name not in allowed_sources:
+                            self._send_json(
+                                HTTPStatus.BAD_REQUEST,
+                                {"error": f"Fonte de busca desconhecida: {src_name}"},
+                            )
+                            return
+                        if src_name not in deduped_sources:
+                            deduped_sources.append(src_name)
+                    if not deduped_sources:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": "Informe ao menos uma fonte de busca válida."},
+                        )
+                        return
+                    normalized_sources = deduped_sources
                 use_ai = bool(body.get("use_ai", True))
                 started, status_data = ctx.search_manager.start(
                     ctx,
-                    selected_sources=[str(s)[:40] for s in sources] if sources is not None else None,
+                    selected_sources=normalized_sources,
                     use_ai=use_ai,
                 )
                 if not started:
@@ -731,7 +879,8 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     return
                 except GeminiAPIError as exc:
                     code = HTTPStatus.BAD_REQUEST if not settings.gemini_api_key else HTTPStatus.BAD_GATEWAY
-                    self._send_json(code, {"error": str(exc)})
+                    safe_err = redact_secrets(str(exc), settings.gemini_api_key)
+                    self._send_json(code, {"error": safe_err})
                     return
                 self._send_json(HTTPStatus.OK, {"job": job, "stats": ctx.db.get_stats()})
                 return
@@ -763,7 +912,8 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 try:
                     models = client.list_models()
                 except GeminiAPIError as exc:
-                    self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": str(exc)})
+                    safe_err = redact_secrets(str(exc), api_key, settings.gemini_api_key)
+                    self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": safe_err})
                     return
                 self._send_json(
                     HTTPStatus.OK,

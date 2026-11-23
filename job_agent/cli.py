@@ -20,6 +20,7 @@ from job_agent.config import (
     load_settings,
     mask_secret,
     parse_env_file,
+    write_private_text,
 )
 from job_agent.db import JobDatabase
 from job_agent.exporter import export_csv, export_markdown
@@ -179,8 +180,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
 
     if args.output:
         out_path = Path(args.output)
-        out_path.write_text(output, encoding="utf-8")
-        enforce_private_file(out_path)  # relatório contém notas pessoais
+        write_private_text(out_path, output, mode=0o600)  # grava já em 0o600 (sem TOCTOU)
         print(f"Relatório exportado ({len(jobs)} vagas) para {out_path}")
     else:
         print(output)
@@ -288,7 +288,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument(
         "--sources",
         default=None,
-        help="Lista de fontes separadas por vírgula (ex.: linkedin,programathor,vagas_com,gupy,github,gemini_search)",
+        help="Lista de fontes separadas por vírgula (ex.: linkedin,programathor,vagas_com,gupy,github,catho,geekhunter,remotar,99jobs,gemini_search)",
     )
     p_search.add_argument(
         "--no-ai",

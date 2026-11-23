@@ -14,7 +14,13 @@ from job_agent.filters import detect_seniority, match_tracks, normalize_text
 from job_agent.profile_prefs import resolve_preferences
 from job_agent.search_plan import MAX_REQUESTS, build_search_plan
 from job_agent.tracks import Track, get_tracks, resolve_tracks
-from job_agent.sources.base import JobSource, SourceFetchError, http_get_text, strip_html
+from job_agent.sources.base import (
+    JobSource,
+    SourceFetchError,
+    http_get_text,
+    iter_tag_blocks,
+    strip_html,
+)
 
 # Filtro de experiência do LinkedIn (f_E): 1 estágio, 2 júnior, 3 associado, 4 pleno/sênior
 _LEVEL_TO_F_E = {"estagio": "1", "junior": "2", "pleno": "3", "senior": "4", "lideranca": "4"}
@@ -31,28 +37,28 @@ _BROWSER_HEADERS = {
     "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
 }
 
-_CARD_RE = re.compile(r"<li[^>]*>(.*?)</li>", re.DOTALL | re.IGNORECASE)
+_LI_OPEN_RE = re.compile(r"<li\b[^<>]{0,500}>", re.IGNORECASE)
 _URN_ID_RE = re.compile(r"urn:li:jobPosting:(\d+)")
 _LINK_RE = re.compile(
-    r'<a[^>]+class="[^"]*base-card__full-link[^"]*"[^>]+href="([^"]+)"',
-    re.DOTALL | re.IGNORECASE,
+    r'<a\b[^<>]{0,500}\bclass=["\'][^"\'<>]{0,300}\bbase-card__full-link\b[^"\'<>]{0,300}["\'][^<>]{0,500}\bhref=["\']([^"\'<>]+)["\']',
+    re.IGNORECASE,
 )
 _TITLE_RE = re.compile(
-    r'<h3[^>]+class="[^"]*base-search-card__title[^"]*"[^>]*>(.*?)</h3>',
-    re.DOTALL | re.IGNORECASE,
+    r'<h3\b[^<>]{0,300}\bbase-search-card__title\b[^<>]{0,300}>([\s\S]{0,500}?)</h3>',
+    re.IGNORECASE,
 )
 _COMPANY_RE = re.compile(
-    r'<h4[^>]+class="[^"]*base-search-card__subtitle[^"]*"[^>]*>(.*?)</h4>',
-    re.DOTALL | re.IGNORECASE,
+    r'<h4\b[^<>]{0,300}\bbase-search-card__subtitle\b[^<>]{0,300}>([\s\S]{0,400}?)</h4>',
+    re.IGNORECASE,
 )
 _LOCATION_RE = re.compile(
-    r'<span[^>]+class="[^"]*job-search-card__location[^"]*"[^>]*>(.*?)</span>',
-    re.DOTALL | re.IGNORECASE,
+    r'<span\b[^<>]{0,300}\bjob-search-card__location\b[^<>]{0,300}>([\s\S]{0,300}?)</span>',
+    re.IGNORECASE,
 )
-_TIME_RE = re.compile(r'<time[^>]+datetime="([^"]+)"', re.IGNORECASE)
+_TIME_RE = re.compile(r'<time\b[^<>]{0,300}\bdatetime=["\']([^"\'<>]+)["\']', re.IGNORECASE)
 _DETAIL_MARKUP_RE = re.compile(
-    r'class="[^"]*show-more-less-html__markup[^"]*"[^>]*>(.*?)</div>',
-    re.DOTALL | re.IGNORECASE,
+    r'class=["\'][^"\'<>]{0,300}\bshow-more-less-html__markup\b[^"\'<>]{0,300}["\'][^<>]{0,300}>([\s\S]{0,30000}?)</div>',
+    re.IGNORECASE,
 )
 
 
@@ -61,7 +67,7 @@ def parse_linkedin_search_html(
 ) -> list[RawJob]:
     """Extrai cards de vagas do HTML retornado pelo endpoint guest do LinkedIn."""
     jobs: list[RawJob] = []
-    for block in _CARD_RE.findall(raw_html or ""):
+    for _m, block in iter_tag_blocks(raw_html or "", _LI_OPEN_RE, "</li>"):
         title_m = _TITLE_RE.search(block)
         if not title_m:
             continue

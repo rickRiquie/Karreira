@@ -37,6 +37,10 @@ VALID_SOURCES: tuple[str, ...] = (
     "vagas_com",
     "gupy",
     "github",
+    "catho",
+    "geekhunter",
+    "remotar",
+    "99jobs",
     "gemini_search",
     "manual",
 )

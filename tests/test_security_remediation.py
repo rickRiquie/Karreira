@@ -532,5 +532,290 @@ class TestPrivacyAndExport(unittest.TestCase):
         self.assertIn("'\n=HYPERLINK", csv_text)
 
 
+class TestAuditHardeningRemediation(_ServerMixin, unittest.TestCase):
+    """Testes de regressão para M-01..M-03, B-01..B-05 e defesas extras."""
+
+    def setUp(self) -> None:
+        self._start("127.0.0.1")
+
+    def tearDown(self) -> None:
+        self._stop()
+
+    def test_catho_detail_fetch_allows_only_catho_domain_and_blocks_protocol_relative(self) -> None:
+        from job_agent.sources.catho import CathoJobSource, parse_catho_html
+
+        html = """
+        <article>
+          <h2 class="title_offer"><a href="https://evil.example/steal/111">Vaga Externa</a></h2>
+          <p class="mb-2"><span>Evil Corp</span></p>
+        </article>
+        <article>
+          <h2 class="title_offer"><a href="//evil.example/proto">Protocol Relative</a></h2>
+          <p class="mb-2"><span>Proto Corp</span></p>
+        </article>
+        <article>
+          <h2 class="title_offer"><a href="/vagas/dev-node/222">Dev Node</a></h2>
+          <p class="mb-2"><span>Catho Corp</span></p>
+        </article>
+        """
+        parsed = parse_catho_html(html)
+        self.assertEqual([j.title for j in parsed], ["Vaga Externa", "Dev Node"])
+
+        called: list[str] = []
+
+        def fake_get(url: str, *a, **k) -> str:
+            called.append(url)
+            if "work_model=" in url:
+                return html
+            return ""
+
+        with patch("job_agent.sources.catho.http_get_text", side_effect=fake_get):
+            CathoJobSource(delay_seconds=0, max_details=5).fetch(
+                ["Node.js"], load_profile(PROFILE_PATH), load_settings(self.env_path)
+            )
+        self.assertFalse(any("evil.example" in u for u in called), called)
+        self.assertIn("https://www.catho.com.br/vagas/dev-node/222", called)
+
+    def test_db_and_manual_job_block_local_and_private_urls_and_escape_like(self) -> None:
+        for bad_url in (
+            "http://127.0.0.1:8765/api/settings",
+            "http://localhost/admin",
+            "https://user:pass@example.com/vaga",
+            "http://169.254.169.254/latest",
+        ):
+            job_id, _ = self.db.upsert_job(
+                {"source": "manual", "title": "Vaga", "company": "X", "url": bad_url}
+            )
+            self.assertEqual(self.db.get_job(job_id)["url"], "", bad_url)
+
+            code, _, _ = self._http(
+                "POST",
+                "/api/manual-job",
+                {
+                    "Host": f"127.0.0.1:{self.port}",
+                    "Content-Type": "application/json",
+                    "X-Karreira-Request": "1",
+                },
+                json.dumps(
+                    {
+                        "title": "Dev",
+                        "company": "Empresa",
+                        "url": bad_url,
+                        "description": "Node.js",
+                        "run_ai": False,
+                    }
+                ).encode(),
+            )
+            self.assertEqual(code, 400, bad_url)
+
+        self.db.upsert_job(
+            {"source": "gupy", "title": "Vaga 100% Remoto", "company": "A", "url": "https://a.gupy.io/1"}
+        )
+        self.db.upsert_job(
+            {"source": "gupy", "title": "Vaga 1000 dias", "company": "B", "url": "https://a.gupy.io/2"}
+        )
+        hits = self.db.list_jobs(query="100%")
+        self.assertEqual([h["title"] for h in hits], ["Vaga 100% Remoto"])
+
+    def test_grounding_requires_chunks_and_blocks_ungrounded_phishing_urls(self) -> None:
+        def make_payload(items: list[dict], chunks: list[dict]) -> dict:
+            md_json = f"```json\n{json.dumps(items)}\n```"
+            return {
+                "candidates": [
+                    {
+                        "content": {"parts": [{"text": md_json}]},
+                        "groundingMetadata": {"groundingChunks": chunks},
+                    }
+                ]
+            }
+
+        client = GeminiClient("AIzaFakeKey123456")
+        # Sem groundingChunks, nenhuma vaga é aceita
+        client._generate_content_with_fallback = lambda body: make_payload(  # type: ignore[method-assign]
+            [{"title": "Dev", "company": "X", "url": "https://evil.example/phish"}],
+            [],
+        )
+        self.assertEqual(client.search_jobs_with_grounding(["Node.js"], load_profile(PROFILE_PATH)), [])
+
+        # Com chunk de glassdoor.com.br, URL de outro domínio (phishing) é descartada/substituída
+        client._generate_content_with_fallback = lambda body: make_payload(  # type: ignore[method-assign]
+            [
+                {"title": "Dev 1", "company": "X", "url": "https://evil.example/phish"},
+                {"title": "Dev 2", "company": "Y", "url": "https://evil.example/phish2"},
+            ],
+            [{"web": {"uri": "https://www.glassdoor.com.br/Vaga/dev-123.htm", "title": "Glassdoor"}}],
+        )
+        jobs = client.search_jobs_with_grounding(["Node.js"], load_profile(PROFILE_PATH))
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0].url, "https://www.glassdoor.com.br/Vaga/dev-123.htm")
+
+    def test_index_html_has_no_inline_script_and_serves_theme_init(self) -> None:
+        import re
+
+        code, _, html = self._http("GET", "/", {"Host": f"127.0.0.1:{self.port}"})
+        self.assertEqual(code, 200)
+        for attrs, body in re.findall(r"<script\b([^>]*)>([\s\S]*?)</script>", html, re.IGNORECASE):
+            if body.strip():
+                self.fail(f"Script inline encontrado em index.html (viola script-src 'self'): {attrs}")
+        self.assertIn("/static/theme-init.js", html)
+
+        js_code, js_headers, js_body = self._http(
+            "GET", "/static/theme-init.js", {"Host": f"127.0.0.1:{self.port}"}
+        )
+        self.assertEqual(js_code, 200)
+        self.assertIn("javascript", js_headers.get("content-type", ""))
+        self.assertIn("karreira_theme", js_body)
+
+    def test_search_deduplicates_and_rejects_unknown_sources(self) -> None:
+        calls = {"n": 0}
+
+        class _CountingSource(JobSource):
+            name = "gupy"
+
+            def fetch(self, queries, profile, settings):
+                calls["n"] += 1
+                return SourceResult(source="gupy", jobs=[])
+
+        pipeline = JobSearchPipeline(
+            db=self.db,
+            settings=load_settings(self.env_path),
+            profile=load_profile(PROFILE_PATH),
+            sources={"gupy": _CountingSource()},
+        )
+        summary = pipeline.run(selected_sources=["gupy", "gupy", "gupy"], use_ai=False)
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(summary["sources"], ["gupy"])
+        with self.assertRaises(ValueError):
+            pipeline.run(selected_sources=["desconhecida"], use_ai=False)
+
+        code_bad, _, _ = self._http(
+            "POST",
+            "/api/search",
+            {
+                "Host": f"127.0.0.1:{self.port}",
+                "Content-Type": "application/json",
+                "X-Karreira-Request": "1",
+            },
+            json.dumps({"sources": ["fonte_inexistente"]}).encode(),
+        )
+        self.assertEqual(code_bad, 400)
+
+        code_src, _, _ = self._http(
+            "GET", "/api/jobs?source=fonte_inexistente", {"Host": f"127.0.0.1:{self.port}"}
+        )
+        self.assertEqual(code_src, 400)
+
+    def test_origin_port_mismatch_and_get_cross_site_blocked(self) -> None:
+        code_bad_port, _, _ = self._http(
+            "POST",
+            "/api/jobs/prune",
+            {
+                "Host": f"127.0.0.1:{self.port}",
+                "Origin": "http://127.0.0.1:3000",
+                "Content-Type": "application/json",
+                "X-Karreira-Request": "1",
+            },
+            b"{}",
+        )
+        self.assertEqual(code_bad_port, 403)
+
+        code_ok_port, _, _ = self._http(
+            "POST",
+            "/api/jobs/prune",
+            {
+                "Host": f"127.0.0.1:{self.port}",
+                "Origin": f"http://127.0.0.1:{self.port}",
+                "Content-Type": "application/json",
+                "X-Karreira-Request": "1",
+            },
+            b"{}",
+        )
+        self.assertEqual(code_ok_port, 200)
+
+        for path in ("/api/profile", "/api/export?format=csv"):
+            code_xs, _, _ = self._http(
+                "GET",
+                path,
+                {"Host": f"127.0.0.1:{self.port}", "Sec-Fetch-Site": "cross-site"},
+            )
+            self.assertEqual(code_xs, 403, path)
+
+    def test_gemini_client_uses_safe_opener_in_production_and_redacts_secrets(self) -> None:
+        from job_agent.config import redact_secrets
+        from job_agent.gemini_client import _open_gemini_request
+
+        req = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models")
+        with patch("job_agent.gemini_client.build_safe_opener") as mock_opener:
+            _open_gemini_request(req, timeout=5)
+            mock_opener.return_value.open.assert_called_once()
+
+        self.assertEqual(
+            redact_secrets("Erro com AIzaSecretKey123456 no log", "AIzaSecretKey123456"),
+            "Erro com [REDACTED] no log",
+        )
+
+    def test_html_parsers_resist_redos_on_unclosed_tags(self) -> None:
+        import time as _time
+        from job_agent.sources.catho import parse_catho_html
+        from job_agent.sources.geekhunter import parse_geekhunter_html
+        from job_agent.sources.jobs99 import parse_99jobs_html
+
+        for parser, tag in (
+            (parse_catho_html, "<article><h2 class='title_offer'>"),
+            (parse_geekhunter_html, "<li id='job-x'><h3>"),
+            (parse_99jobs_html, "<a class='opportunity-card' href='/x'><h1>"),
+        ):
+            evil_html = tag * 4000
+            t0 = _time.monotonic()
+            self.assertEqual(parser(evil_html), [])
+            self.assertLess(_time.monotonic() - t0, 0.5)
+
+    def test_cli_export_writes_atomically_with_0600_replacing_symlink(self) -> None:
+        from job_agent import cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            db_path = tmp_path / "jobs.db"
+            db = JobDatabase(db_path)
+            db.init_db()
+            db.upsert_job({"source": "manual", "title": "Dev", "company": "X", "url": "https://a.io/1"})
+
+            victim = tmp_path / "victim.txt"
+            victim.write_text("original", encoding="utf-8")
+            out_link = tmp_path / "report.md"
+            out_link.symlink_to(victim)
+
+            with patch.object(cli, "DB_PATH", db_path):
+                rc = cli.main(["export", "-o", str(out_link)])
+            self.assertEqual(rc, 0)
+            self.assertFalse(out_link.is_symlink())
+            self.assertEqual(victim.read_text(encoding="utf-8"), "original")
+            self.assertEqual(stat.S_IMODE(os.stat(out_link).st_mode), 0o600)
+
+
+class TestRemoteAuthRateLimit(_ServerMixin, unittest.TestCase):
+    def setUp(self) -> None:
+        self._start("0.0.0.0", access_token=TOKEN)
+
+    def tearDown(self) -> None:
+        self._stop()
+
+    def test_rate_limits_consecutive_invalid_tokens(self) -> None:
+        for _ in range(15):
+            code, _, _ = self._http(
+                "GET",
+                "/api/profile",
+                {"Host": f"127.0.0.1:{self.port}", "X-Karreira-Token": "wrong_" + "x" * 34},
+            )
+            self.assertEqual(code, 401)
+        code_limited, headers, _ = self._http(
+            "GET",
+            "/api/profile",
+            {"Host": f"127.0.0.1:{self.port}", "X-Karreira-Token": TOKEN},
+        )
+        self.assertEqual(code_limited, 429)
+        self.assertIn("retry-after", headers)
+
+
 if __name__ == "__main__":
     unittest.main()

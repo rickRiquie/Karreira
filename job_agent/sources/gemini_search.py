@@ -12,7 +12,7 @@ from job_agent.sources.base import JobSource
 
 
 class GeminiSearchJobSource(JobSource):
-    """Usa Gemini + Google Search Grounding para descobrir vagas recentes na web."""
+    """Usa Gemini + Google Search Grounding para descobrir vagas no Glassdoor, Indeed e web."""
 
     name = "gemini_search"
 
@@ -23,7 +23,7 @@ class GeminiSearchJobSource(JobSource):
             return SourceResult(
                 source=self.name,
                 jobs=[],
-                error="GEMINI_API_KEY não configurada — fonte Gemini Search ignorada.",
+                error="GEMINI_API_KEY não configurada — fonte Glassdoor & Indeed (via Gemini Web) ignorada.",
             )
 
         client = GeminiClient(
@@ -39,10 +39,10 @@ class GeminiSearchJobSource(JobSource):
                     source=self.name,
                     jobs=[],
                     error=(
-                        "Busca Web Gemini (Google Search Grounding): cota indisponível no plano "
-                        "gratuito do Google AI Studio (HTTP 429). As análises de vagas com Gemini "
-                        "continuam funcionando normalmente — mantenha 'Busca Web Gemini' desmarcada "
-                        "no menu Fontes ou ative o faturamento no AI Studio."
+                        "Glassdoor & Indeed (via Gemini Web / Google Search Grounding): cota de busca "
+                        "web indisponível no plano gratuito do Google AI Studio (HTTP 429). As análises "
+                        "de vagas com Gemini continuam funcionando normalmente — mantenha "
+                        "'Glassdoor & Indeed (IA)' desmarcada no Radar ou ative o faturamento no AI Studio."
                     ),
                 )
-            return SourceResult(source=self.name, jobs=[], error=f"Busca Web Gemini: {exc}")
+            return SourceResult(source=self.name, jobs=[], error=f"Glassdoor & Indeed (via Gemini Web): {exc}")

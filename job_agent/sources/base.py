@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
@@ -27,6 +28,7 @@ __all__ = [
     "_SafeRedirectHandler",
     "http_get_json",
     "http_get_text",
+    "iter_tag_blocks",
     "strip_html",
     "validate_external_http_url",
 ]
@@ -90,6 +92,43 @@ def strip_html(raw_html: str) -> str:
     parser.feed(raw_html)
     parser.close()
     return parser.get_text()
+
+
+def iter_tag_blocks(
+    raw_html: str,
+    start_pattern: re.Pattern[str],
+    close_tag: str,
+    max_block_chars: int = 32768,
+    max_blocks: int = 300,
+) -> list[tuple[re.Match[str], str]]:
+    """Extrai blocos delimitados por tag em tempo linear O(n), mitigando ReDoS."""
+    if not raw_html:
+        return []
+    close_lower = close_tag.lower()
+    lower_html = raw_html.lower()
+    html_len = len(raw_html)
+    blocks: list[tuple[re.Match[str], str]] = []
+    pos = 0
+
+    while pos < html_len and len(blocks) < max_blocks:
+        match = start_pattern.search(raw_html, pos)
+        if not match:
+            break
+        content_start = match.end()
+        search_end = min(html_len, content_start + max_block_chars)
+        close_idx = lower_html.find(close_lower, content_start, search_end)
+        if close_idx == -1:
+            if search_end >= html_len:
+                break
+            next_close = lower_html.find(close_lower, search_end)
+            if next_close == -1:
+                break
+            pos = max(content_start, next_close - max_block_chars)
+            continue
+        blocks.append((match, raw_html[content_start:close_idx]))
+        pos = close_idx + len(close_lower)
+
+    return blocks
 
 
 def http_get_text(

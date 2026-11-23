@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from job_agent.config import AppSettings
+from job_agent.config import AppSettings, redact_secrets
 from job_agent.db import JobDatabase, normalize_url
 from job_agent.filters import evaluate_filters, extract_salary, extract_tags
 from job_agent.gemini_client import GeminiAPIError, GeminiClient
@@ -49,20 +49,53 @@ class JobSearchPipeline:
             "vagas_com",
             "gupy",
             "github",
+            "catho",
+            "geekhunter",
+            "remotar",
+            "99jobs",
         ]
         requested = selected_sources if selected_sources is not None else list(default_sources)
 
         active_sources: list[str] = []
+        seen_sources: set[str] = set()
         for src in requested:
-            if src not in self.sources:
+            if src not in self.sources or src in seen_sources:
                 continue
             if src == "gemini_search" and not self.settings.gemini_api_key and selected_sources is None:
                 # Se não houver chave configurada na execução padrão, ignora gemini_search silenciosamente
                 continue
+            seen_sources.add(src)
             active_sources.append(src)
 
+        if selected_sources is not None and not active_sources:
+            raise ValueError("Nenhuma fonte de busca válida foi informada.")
+
         if not active_sources:
-            active_sources = ["linkedin", "programathor", "vagas_com", "gupy", "github"]
+            active_sources = [
+                "linkedin",
+                "programathor",
+                "vagas_com",
+                "gupy",
+                "github",
+                "catho",
+                "geekhunter",
+                "remotar",
+                "99jobs",
+            ]
+
+        if (
+            selected_sources is None
+            and use_ai
+            and self.settings.gemini_api_key
+            and "gemini_search" in self.sources
+            and "gemini_search" not in active_sources
+        ):
+            active_sources.append("gemini_search")
+
+        def _redact(msg: str) -> str:
+            return redact_secrets(
+                msg, self.settings.gemini_api_key, self.settings.github_token
+            )
 
         run_id = self.db.create_search_run(active_sources)
         queries: list[str] = []  # vazio: cada fonte monta o plano com termos do perfil + trilhas
@@ -82,11 +115,11 @@ class JobSearchPipeline:
                 try:
                     result = source_obj.fetch(queries, self.profile, self.settings)
                 except Exception as exc:  # noqa: BLE001 - isola falha de uma fonte
-                    errors.append(f"{src_name}: {exc}")
+                    errors.append(_redact(f"{src_name}: {exc}"))
                     continue
 
                 if result.error:
-                    errors.append(result.error)
+                    errors.append(_redact(result.error))
 
                 for raw_job in result.jobs:
                     total_fetched += 1
@@ -149,13 +182,13 @@ class JobSearchPipeline:
                         self.db.update_job_analysis(int(job_dict["id"]), analysis)
                         ai_analyzed += 1
                     except GeminiAPIError as exc:
-                        errors.append(f"Gemini (vaga #{job_dict['id']}): {exc}")
+                        errors.append(_redact(f"Gemini (vaga #{job_dict['id']}): {exc}"))
                         if exc.status_code in (401, 403, 429):
                             break
 
         except Exception as exc:
             # Nunca deixa a execução presa em "running" no histórico
-            errors.append(f"Falha inesperada na execução: {exc}")
+            errors.append(_redact(f"Falha inesperada na execução: {exc}"))
             self.db.finish_search_run(
                 run_id=run_id,
                 status="failed",

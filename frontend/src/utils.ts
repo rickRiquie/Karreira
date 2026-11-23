@@ -56,13 +56,29 @@ export const SENIORITY_LABELS: Record<string, string> = {
   nao_informado: "Não informado",
 };
 
+export const DIRECT_SEARCH_SOURCES = [
+  "linkedin",
+  "programathor",
+  "vagas_com",
+  "gupy",
+  "github",
+  "catho",
+  "geekhunter",
+  "remotar",
+  "99jobs",
+] as const;
+
 export const SOURCE_LABELS: Record<string, string> = {
   linkedin: "LinkedIn",
   programathor: "ProgramaThor",
   vagas_com: "Vagas.com",
   gupy: "Gupy",
   github: "GitHub",
-  gemini_search: "Gemini Web",
+  catho: "Catho",
+  geekhunter: "GeekHunter",
+  remotar: "Remotar",
+  "99jobs": "99jobs",
+  gemini_search: "Glassdoor & Indeed (IA)",
   manual: "Manual",
 };
 
@@ -129,13 +145,64 @@ const AVATAR_SWATCHES = [
   { from: "#7c634d", to: "#5e4937", fg: "#ffffff", softBg: "rgba(124, 99, 77, 0.15)", accent: "#7c634d" },
 ];
 
+const BLOCKED_URL_HOSTS = new Set([
+  "localhost",
+  "localhost.localdomain",
+  "ip6-localhost",
+  "0.0.0.0",
+  "::1",
+]);
+
+function isPrivateOrLocalHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+  if (!host) return true;
+  if (
+    BLOCKED_URL_HOSTS.has(host) ||
+    host.endsWith(".local") ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+  const parts = host.split(".");
+  if (parts.length === 4 && parts.every((p) => /^\d+$/.test(p))) {
+    const nums = parts.map(Number);
+    if (nums.some((n) => n < 0 || n > 255)) return true;
+    const [a, b] = nums;
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  if (
+    host.includes(":") &&
+    (host === "::1" ||
+      host.startsWith("fe80:") ||
+      host.startsWith("fc") ||
+      host.startsWith("fd") ||
+      host.startsWith("::ffff:127.") ||
+      host.startsWith("::ffff:10.") ||
+      host.startsWith("::ffff:192.168."))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function safeHttpUrl(raw?: string): string {
   if (!raw || typeof raw !== "string") return "";
   const trimmed = raw.trim();
-  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    if (parsed.username || parsed.password) return "";
+    if (isPrivateOrLocalHost(parsed.hostname)) return "";
     return trimmed;
+  } catch {
+    return "";
   }
-  return "";
 }
 
 export function companyAvatar(name: string): {

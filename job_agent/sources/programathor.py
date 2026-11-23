@@ -10,7 +10,13 @@ from typing import Any
 from job_agent.config import AppSettings
 from job_agent.models import RawJob, SourceResult
 from job_agent.search_plan import MAX_REQUESTS, build_search_plan
-from job_agent.sources.base import JobSource, SourceFetchError, http_get_text, strip_html
+from job_agent.sources.base import (
+    JobSource,
+    SourceFetchError,
+    http_get_text,
+    iter_tag_blocks,
+    strip_html,
+)
 
 PROGRAMATHOR_JOBS_URL = "https://programathor.com.br/jobs"
 # Valores do filtro "expertise" do site (não existe filtro de estágio)
@@ -25,22 +31,20 @@ _BROWSER_HEADERS = {
     "Accept-Language": "pt-BR,pt;q=0.9",
 }
 
-_ANCHOR_RE = re.compile(
-    r'<a[^>]+href="(/jobs/\d+-[^"]+)"[^>]*>(.*?)</a>',
-    re.DOTALL | re.IGNORECASE,
-)
-_H3_RE = re.compile(r"<h3[^>]*>(.*?)</h3>", re.DOTALL | re.IGNORECASE)
+_A_OPEN_RE = re.compile(r"<a\b([^<>]{0,600})>", re.IGNORECASE)
+_JOB_HREF_RE = re.compile(r'\bhref=["\'](/jobs/\d+-[^"\'<>]{1,300})["\']', re.IGNORECASE)
+_H3_RE = re.compile(r"<h3\b[^<>]{0,200}>([\s\S]{0,400}?)</h3>", re.IGNORECASE)
 _NEW_LABEL_RE = re.compile(
-    r'<span[^>]+class="[^"]*new-label[^"]*"[^>]*>.*?</span>',
-    re.DOTALL | re.IGNORECASE,
+    r'<span\b[^<>]{0,200}\bnew-label\b[^<>]{0,200}>[\s\S]{0,100}?</span>',
+    re.IGNORECASE,
 )
 _TAG_RE = re.compile(
-    r"<span[^>]+class=['\"][^'\"]*tag-list[^'\"]*['\"][^>]*>(.*?)</span>",
-    re.DOTALL | re.IGNORECASE,
+    r'<span\b[^<>]{0,200}\btag-list\b[^<>]{0,200}>([\s\S]{0,150}?)</span>',
+    re.IGNORECASE,
 )
 _ICON_SPAN_RE = re.compile(
-    r"<span>\s*<i[^>]+class=['\"]([^'\"]+)['\"][^>]*></i>\s*(.*?)</span>",
-    re.DOTALL | re.IGNORECASE,
+    r'<span>\s*<i\b[^<>]{0,200}\bclass=["\']([^"\'<>]{1,150})["\'][^<>]{0,200}></i>\s*([\s\S]{0,250}?)</span>',
+    re.IGNORECASE,
 )
 
 
@@ -49,7 +53,11 @@ def parse_programathor_html(raw_html: str) -> list[RawJob]:
     jobs: list[RawJob] = []
     seen_urls: set[str] = set()
 
-    for rel_href, inner_html in _ANCHOR_RE.findall(raw_html or ""):
+    for match, inner_html in iter_tag_blocks(raw_html or "", _A_OPEN_RE, "</a>"):
+        href_m = _JOB_HREF_RE.search(match.group(1))
+        if not href_m:
+            continue
+        rel_href = href_m.group(1)
         h3_m = _H3_RE.search(inner_html)
         if not h3_m:
             continue

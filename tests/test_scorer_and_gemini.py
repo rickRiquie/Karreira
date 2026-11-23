@@ -345,6 +345,9 @@ class TestScorerAndGemini(unittest.TestCase):
         self.assertNotIn("responseSchema", captured["body"]["generationConfig"])
         self.assertEqual(len(jobs), 1)
         self.assertEqual(jobs[0].url, "https://nuvembr.gupy.io/jobs/777")
+        prompt_sent = captured["body"]["contents"][0]["parts"][0]["text"]
+        self.assertIn("Glassdoor", prompt_sent)
+        self.assertIn("Indeed", prompt_sent)
 
     @patch("time.sleep")
     @patch("urllib.request.urlopen")
