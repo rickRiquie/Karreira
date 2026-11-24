@@ -41,7 +41,8 @@ from job_agent.tracks import get_tracks
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_BODY_BYTES = 1 * 1024 * 1024  # 1 MB
-MAX_IMPORT_BODY_BYTES = 7 * 1024 * 1024  # só a rota de import de currículo (arquivo de até 5 MB em base64)
+MAX_IMPORT_BODY_BYTES = 7 * 1024 * 1024
+MAX_DRAIN_BYTES = 16 * 1024 * 1024  # corpo grande demais ainda é lido e descartado até aqui  # só a rota de import de currículo (arquivo de até 5 MB em base64)
 SOCKET_TIMEOUT_SECONDS = 30  # mitiga Slowloris / conexões penduradas
 MAX_CONCURRENT_CONNECTIONS = 32
 MIN_ACCESS_TOKEN_LENGTH = 32
@@ -512,6 +513,15 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 raise ValueError("Header Content-Length inválido")
             if content_len > max_bytes:
                 self.close_connection = True
+                # Lê e descarta o corpo (até um teto) para o cliente receber o 413 em vez de
+                # uma conexão resetada; acima do teto, só fecha.
+                if content_len <= MAX_DRAIN_BYTES:
+                    remaining = content_len
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
                 raise _PayloadTooLargeError(
                     f"Corpo da requisição excede o limite permitido ({max_bytes // (1024 * 1024)} MB)"
                 )
@@ -787,11 +797,15 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                         {"error": "Envie 'filename' e 'content_base64' como texto."},
                     )
                     return
+                use_ai = body.get("use_ai", True)
+                if not isinstance(use_ai, bool):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'use_ai' deve ser true ou false."})
+                    return
                 try:
                     result = import_resume(
                         filename,
                         content,
-                        bool(body.get("use_ai", True)),
+                        use_ai,
                         load_settings(ctx.env_path),
                     )
                 except ResumeImportError as exc:

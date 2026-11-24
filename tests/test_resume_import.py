@@ -107,6 +107,41 @@ class TestDocxAndValidation(unittest.TestCase):
             extract_docx_text(bad)
         self.assertEqual(ctx.exception.status, 415)
 
+    def test_docx_text_box_not_duplicated_or_glued(self) -> None:
+        mc = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+        box = f"<w:txbxContent>{para(t('Python Django'))}</w:txbxContent>"
+        body = (
+            f'<w:p xmlns:mc="{mc}">{t("Antes")}<w:r><mc:AlternateContent>'
+            f"<mc:Choice>{box}</mc:Choice><mc:Fallback>{box}</mc:Fallback>"
+            "</mc:AlternateContent></w:r></w:p>"
+        )
+        text = extract_docx_text(make_docx(body))
+        self.assertEqual(text.count("Python Django"), 1, text)
+        self.assertNotIn("AntesPython", text)
+        self.assertIn("Antes", text)
+
+    def test_docx_other_namespace_prefix(self) -> None:
+        raw = (
+            f'<?xml version="1.0"?><ns0:document xmlns:ns0="{W_NS}"><ns0:body>'
+            "<ns0:p><ns0:r><ns0:t>Kotlin</ns0:t></ns0:r></ns0:p></ns0:body></ns0:document>"
+        ).encode()
+        self.assertIn("Kotlin", extract_docx_text(make_docx("", raw_document=raw)))
+
+    def test_docx_rejects_utf16_doctype(self) -> None:
+        raw = (
+            '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x [<!ENTITY a "x">]>'
+            f'<w:document xmlns:w="{W_NS}"><w:body>{para(t("&a;"))}</w:body></w:document>'
+        ).encode("utf-16")
+        with self.assertRaises(ResumeImportError) as ctx:
+            extract_docx_text(make_docx("", raw_document=raw))
+        self.assertEqual(ctx.exception.status, 415)
+
+    def test_docx_rejects_high_compression_ratio(self) -> None:
+        raw = b'<w:document xmlns:w="' + W_NS.encode() + b'">' + b" " * (2 * 1024 * 1024) + b"</w:document>"
+        with self.assertRaises(ResumeImportError) as ctx:
+            extract_docx_text(make_docx("", raw_document=raw))
+        self.assertEqual(ctx.exception.status, 415)
+
     def test_detect_kind(self) -> None:
         docx = make_docx(para(t("Oi")))
         self.assertEqual(detect_kind("cv.pdf", b"%PDF-1.7 conteudo"), "pdf")
@@ -208,6 +243,22 @@ class TestProposal(unittest.TestCase):
         self.assertLessEqual(len(p["experience"]), 15)
         self.assertEqual(p["experience"][0]["role"], "Cargo 0")
         self.assertEqual(p["languages"], {"Inglês": "intermediário"})
+
+    def test_clean_strips_control_chars_and_empty_entries(self) -> None:
+        p = clean_proposal(
+            {
+                "name": "Ana\x01\x1b[31m Fictícia",
+                "summary": "linha 1\nlinha 2\x07",
+                "core_skills": ["Py\x02thon"],
+                "experience": [{"role": "", "company": " ", "period": "", "highlights": []}, {"role": "Dev"}],
+                "languages": {"Inglês": {"nivel": 1}, "Espanhol": "básico"},
+            }
+        )
+        self.assertEqual(p["name"], "Ana[31m Fictícia")
+        self.assertEqual(p["summary"], "linha 1\nlinha 2")
+        self.assertEqual(p["core_skills"], ["Python"])
+        self.assertEqual([e["role"] for e in p["experience"]], ["Dev"])
+        self.assertEqual(p["languages"], {"Espanhol": "básico"})
 
     def test_clean_accepts_empty_name(self) -> None:
         p = clean_proposal({})

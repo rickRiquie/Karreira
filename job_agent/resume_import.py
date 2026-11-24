@@ -11,6 +11,7 @@ import binascii
 import io
 import re
 import xml.etree.ElementTree as ET
+import xml.parsers.expat as expat
 import zipfile
 import zlib
 from http import HTTPStatus
@@ -31,6 +32,8 @@ RATIO_CHECK_MIN_BYTES = 1024 * 1024
 MAX_FILENAME_CHARS = 200
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _DANGEROUS_XML = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.IGNORECASE)
 
 ResumeKind = Literal["pdf", "docx"]
@@ -118,26 +121,54 @@ def extract_docx_text(data: bytes) -> str:
         raise _invalid_docx() from None
     if len(raw) > MAX_DOCX_XML_BYTES or _DANGEROUS_XML.search(raw):
         raise _invalid_docx()
-    try:
-        root = ET.fromstring(raw)
-    except ET.ParseError:
-        raise _invalid_docx() from None
-
+    root = _parse_without_doctype(raw)
     paragraphs: list[str] = []
-    for p in root.iter(f"{_W}p"):
-        parts: list[str] = []
-        for el in p.iter():
-            if el.tag == f"{_W}t":
-                parts.append(el.text or "")
-            elif el.tag == f"{_W}tab":
-                parts.append("\t")
-            elif el.tag in (f"{_W}br", f"{_W}cr"):
-                parts.append("\n")
-        paragraphs.append("".join(parts))
+    _collect_paragraphs(root, None, paragraphs)
 
     text = "\n".join(paragraphs)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text[:MAX_TEXT_CHARS]
+
+
+class _DoctypeFound(Exception):
+    pass
+
+
+def _reject_doctype(*_args: Any) -> None:
+    raise _DoctypeFound
+
+
+def _parse_without_doctype(raw: bytes) -> ET.Element:
+    """Faz o parse recusando DOCTYPE/ENTITY em qualquer codificação (o filtro de bytes só vê UTF-8)."""
+    checker = expat.ParserCreate()
+    checker.StartDoctypeDeclHandler = _reject_doctype
+    checker.EntityDeclHandler = _reject_doctype
+    try:
+        checker.Parse(raw, True)
+        return ET.fromstring(raw)
+    except (_DoctypeFound, expat.ExpatError, ET.ParseError):
+        raise _invalid_docx() from None
+
+
+def _collect_paragraphs(el: ET.Element, current: list[str] | None, out: list[str]) -> None:
+    """Junta o texto de cada w:p. Parágrafos aninhados (caixas de texto) viram linhas próprias,
+    e a cópia de compatibilidade (mc:Fallback) é ignorada para não duplicar o texto."""
+    for child in el:
+        tag = child.tag
+        if tag == f"{_MC}Fallback":
+            continue
+        if tag == f"{_W}p":
+            parts: list[str] = []
+            _collect_paragraphs(child, parts, out)
+            out.append("".join(parts))
+        elif current is not None and tag == f"{_W}t":
+            current.append(child.text or "")
+        elif current is not None and tag == f"{_W}tab":
+            current.append("\t")
+        elif current is not None and tag in (f"{_W}br", f"{_W}cr"):
+            current.append("\n")
+        else:
+            _collect_paragraphs(child, current, out)
 
 
 def local_proposal(text: str) -> dict[str, Any]:
@@ -179,6 +210,15 @@ def _readable_skills(labels: list[str]) -> list[str]:
     return result
 
 
+def _txt(value: Any, max_len: int) -> str:
+    """Texto do modelo sem caracteres de controle (mantém quebra de linha e tab)."""
+    return _CONTROL_RE.sub("", _clean_text(value, max_len * 2)).strip()[:max_len]
+
+
+def _txt_list(items: Any, max_items: int, max_len: int) -> list[str]:
+    return [s for s in (_txt(i, max_len) for i in _clean_str_list(items, max_items, max_len * 2)) if s]
+
+
 def clean_proposal(raw: dict[str, Any]) -> dict[str, Any]:
     """Limpa a proposta com os limites do perfil; devolve sempre todas as PROPOSAL_KEYS e nada mais."""
     raw = raw if isinstance(raw, dict) else {}
@@ -187,7 +227,9 @@ def clean_proposal(raw: dict[str, Any]) -> dict[str, Any]:
     languages: dict[str, str] = {}
     if isinstance(raw.get("languages"), dict):
         for key, value in list(raw["languages"].items())[:20]:
-            k, v = _clean_text(key, 60), _clean_text(value, 60)
+            if not isinstance(key, str) or not isinstance(value, str):
+                continue
+            k, v = _txt(key, 60), _txt(value, 60)
             if k and v:
                 languages[k] = v
 
@@ -198,25 +240,25 @@ def clean_proposal(raw: dict[str, Any]) -> dict[str, Any]:
                 break
             if not isinstance(entry, dict):
                 continue
-            experience.append(
-                {
-                    "role": _clean_text(entry.get("role"), 150),
-                    "company": _clean_text(entry.get("company"), 150),
-                    "period": _clean_text(entry.get("period"), 100),
-                    "highlights": _clean_str_list(entry.get("highlights"), 15, 400),
-                }
-            )
+            item = {
+                "role": _txt(entry.get("role"), 150),
+                "company": _txt(entry.get("company"), 150),
+                "period": _txt(entry.get("period"), 100),
+                "highlights": _txt_list(entry.get("highlights"), 15, 400),
+            }
+            if item["role"] or item["company"] or item["period"] or item["highlights"]:
+                experience.append(item)
 
-    tracks = [t for t in dict.fromkeys(_clean_str_list(raw.get("tracks"), 20, 40)) if t in available]
-    chosen_levels = {lvl.lower() for lvl in _clean_str_list(raw.get("target_levels"), 10, 20)}
+    tracks = [t for t in dict.fromkeys(_txt_list(raw.get("tracks"), 20, 40)) if t in available]
+    chosen_levels = {lvl.lower() for lvl in _txt_list(raw.get("target_levels"), 10, 20)}
 
     return {
-        "name": _clean_text(raw.get("name"), 200),
-        "target_role": _clean_text(raw.get("target_role"), 200),
-        "location": _clean_text(raw.get("location"), 200),
-        "summary": _clean_text(raw.get("summary"), MAX_SUMMARY_CHARS),
-        "core_skills": list(dict.fromkeys(_clean_str_list(raw.get("core_skills"), 40, 200))),
-        "differentials": list(dict.fromkeys(_clean_str_list(raw.get("differentials"), 40, 250))),
+        "name": _txt(raw.get("name"), 200),
+        "target_role": _txt(raw.get("target_role"), 200),
+        "location": _txt(raw.get("location"), 200),
+        "summary": _txt(raw.get("summary"), MAX_SUMMARY_CHARS),
+        "core_skills": list(dict.fromkeys(_txt_list(raw.get("core_skills"), 40, 200))),
+        "differentials": list(dict.fromkeys(_txt_list(raw.get("differentials"), 40, 250))),
         "languages": languages,
         "experience": experience,
         "tracks": tracks[:MAX_SUGGESTED_TRACKS],

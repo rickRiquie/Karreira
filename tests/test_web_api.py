@@ -264,6 +264,19 @@ class TestWebAPI(unittest.TestCase):
         other = b'{"name":"' + b"a" * (2 * 1024 * 1024) + b'"}'
         self.assertIn(self._raw_post("/api/manual-job", other), (413, -1))
 
+    def test_profile_import_use_ai_must_be_boolean(self) -> None:
+        code, raw, _ = self._request(
+            "POST", "/api/profile/import", {"filename": "cv.pdf", "content_base64": "JVBERi0=", "use_ai": "false"}
+        )
+        self.assertEqual(code, 400, raw)
+        self.assertIn("use_ai", raw)
+
+    def test_oversized_body_gets_413_not_reset(self) -> None:
+        too_big_body = b'{"filename":"cv.pdf","content_base64":"' + b"A" * (7 * 1024 * 1024) + b'"}'
+        self.assertEqual(self._raw_post("/api/profile/import", too_big_body), 413)
+        other = b'{"name":"' + b"a" * (2 * 1024 * 1024) + b'"}'
+        self.assertEqual(self._raw_post("/api/manual-job", other), 413)
+
     def test_profile_import_415(self) -> None:
         import base64
 
