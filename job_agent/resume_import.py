@@ -153,8 +153,22 @@ def local_proposal(text: str) -> dict[str, Any]:
                 per_track.append((hits, -order, track_id))
     per_track.sort(reverse=True)
     return clean_proposal(
-        {"core_skills": skills, "tracks": [tid for _h, _o, tid in per_track[:MAX_SUGGESTED_TRACKS]]}
+        {"core_skills": _readable_skills(skills), "tracks": [tid for _h, _o, tid in per_track[:MAX_SUGGESTED_TRACKS]]}
     )
+
+
+def _readable_skills(labels: list[str]) -> list[str]:
+    """Tira rótulos de agrupamento do catálogo ("Scripting (Bash / Python)") e compostos
+    redundantes ("Node.js / TypeScript" quando "TypeScript" já está na lista)."""
+    simple = {normalize_text(lbl) for lbl in labels if " / " not in lbl and "(" not in lbl}
+    result: list[str] = []
+    for lbl in labels:
+        if "(" in lbl:
+            continue
+        if " / " in lbl and any(normalize_text(part) in simple for part in lbl.split(" / ")):
+            continue
+        result.append(lbl)
+    return result
 
 
 def clean_proposal(raw: dict[str, Any]) -> dict[str, Any]:

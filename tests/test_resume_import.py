@@ -144,6 +144,16 @@ class TestProposal(unittest.TestCase):
         self.assertEqual(p["name"], "")
         self.assertEqual(set(p), set(PROPOSAL_KEYS))
 
+    def test_local_skips_redundant_group_labels(self) -> None:
+        p = local_proposal("Experiência com Python, React, TypeScript, Docker e FastAPI.")
+        skills = p["core_skills"]
+        for simple in ("Python", "React", "TypeScript", "Docker", "FastAPI"):
+            self.assertIn(simple, skills)
+        self.assertFalse([s for s in skills if "(" in s], skills)
+        picked = {s.lower() for s in skills if " / " not in s}
+        redundant = [s for s in skills if " / " in s and any(part.strip().lower() in picked for part in s.split(" / "))]
+        self.assertEqual(redundant, [])
+
     def test_local_empty_text(self) -> None:
         p = local_proposal("")
         self.assertEqual(set(p), set(PROPOSAL_KEYS))
