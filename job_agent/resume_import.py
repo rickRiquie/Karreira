@@ -11,7 +11,12 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 from http import HTTPStatus
-from typing import Literal
+from typing import Any, Literal
+
+from job_agent.config import _clean_str_list, _clean_text
+from job_agent.filters import normalize_text
+from job_agent.models import LEVELS
+from job_agent.tracks import get_tracks
 
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_TEXT_CHARS = 30_000
@@ -25,6 +30,22 @@ _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _DANGEROUS_XML = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.IGNORECASE)
 
 ResumeKind = Literal["pdf", "docx"]
+
+PROPOSAL_KEYS = (
+    "name",
+    "target_role",
+    "location",
+    "summary",
+    "core_skills",
+    "differentials",
+    "languages",
+    "experience",
+    "tracks",
+    "target_levels",
+)
+MAX_SUGGESTED_TRACKS = 3
+MIN_SKILLS_PER_TRACK = 2
+MAX_SUMMARY_CHARS = 600
 
 
 class ResumeImportError(Exception):
@@ -110,3 +131,69 @@ def extract_docx_text(data: bytes) -> str:
     text = "\n".join(paragraphs)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text[:MAX_TEXT_CHARS]
+
+
+def local_proposal(text: str) -> dict[str, Any]:
+    """Proposta sem IA: tecnologias reconhecidas pelo catálogo das trilhas e trilhas sugeridas."""
+    norm = normalize_text(text or "")
+    skills: list[str] = []
+    per_track: list[tuple[int, int, str]] = []  # (acertos, ordem, id)
+    if norm:
+        for order, (track_id, track) in enumerate(get_tracks().items()):
+            hits = 0
+            for skill in track.skills:
+                if skill.pattern.search(norm):
+                    hits += 1
+                    if skill.label not in skills:
+                        skills.append(skill.label)
+            if hits >= MIN_SKILLS_PER_TRACK:
+                per_track.append((hits, -order, track_id))
+    per_track.sort(reverse=True)
+    return clean_proposal(
+        {"core_skills": skills, "tracks": [tid for _h, _o, tid in per_track[:MAX_SUGGESTED_TRACKS]]}
+    )
+
+
+def clean_proposal(raw: dict[str, Any]) -> dict[str, Any]:
+    """Limpa a proposta com os limites do perfil; devolve sempre todas as PROPOSAL_KEYS e nada mais."""
+    raw = raw if isinstance(raw, dict) else {}
+    available = get_tracks()
+
+    languages: dict[str, str] = {}
+    if isinstance(raw.get("languages"), dict):
+        for key, value in list(raw["languages"].items())[:20]:
+            k, v = _clean_text(key, 60), _clean_text(value, 60)
+            if k and v:
+                languages[k] = v
+
+    experience: list[dict[str, Any]] = []
+    if isinstance(raw.get("experience"), list):
+        for entry in raw["experience"]:
+            if len(experience) >= 15:
+                break
+            if not isinstance(entry, dict):
+                continue
+            experience.append(
+                {
+                    "role": _clean_text(entry.get("role"), 150),
+                    "company": _clean_text(entry.get("company"), 150),
+                    "period": _clean_text(entry.get("period"), 100),
+                    "highlights": _clean_str_list(entry.get("highlights"), 15, 400),
+                }
+            )
+
+    tracks = [t for t in dict.fromkeys(_clean_str_list(raw.get("tracks"), 20, 40)) if t in available]
+    chosen_levels = {lvl.lower() for lvl in _clean_str_list(raw.get("target_levels"), 10, 20)}
+
+    return {
+        "name": _clean_text(raw.get("name"), 200),
+        "target_role": _clean_text(raw.get("target_role"), 200),
+        "location": _clean_text(raw.get("location"), 200),
+        "summary": _clean_text(raw.get("summary"), MAX_SUMMARY_CHARS),
+        "core_skills": list(dict.fromkeys(_clean_str_list(raw.get("core_skills"), 40, 200))),
+        "differentials": list(dict.fromkeys(_clean_str_list(raw.get("differentials"), 40, 250))),
+        "languages": languages,
+        "experience": experience,
+        "tracks": tracks[:MAX_SUGGESTED_TRACKS],
+        "target_levels": [lvl for lvl in LEVELS if lvl in chosen_levels],
+    }

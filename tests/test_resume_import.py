@@ -12,9 +12,12 @@ import zipfile
 from job_agent.resume_import import (
     MAX_FILE_BYTES,
     MAX_TEXT_CHARS,
+    PROPOSAL_KEYS,
     ResumeImportError,
+    clean_proposal,
     detect_kind,
     extract_docx_text,
+    local_proposal,
 )
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -119,6 +122,64 @@ class TestDocxAndValidation(unittest.TestCase):
             extract_docx_text(make_docx("", raw_document=raw))
         self.assertNotIn("SEGREDO123", str(ctx.exception))
         self.assertNotIn("SEGREDO123", ctx.exception.message)
+
+
+
+class TestProposal(unittest.TestCase):
+    def test_local_detects_skills_and_tracks(self) -> None:
+        p = local_proposal("Trabalhei com Python, Django, FastAPI e PostgreSQL. Também React.")
+        for label in ("Python", "Django", "FastAPI", "React"):
+            self.assertIn(label, p["core_skills"])
+        self.assertEqual(len(p["core_skills"]), len(set(p["core_skills"])))
+        self.assertEqual(p["tracks"][0], "backend-python")
+        self.assertLessEqual(len(p["tracks"]), 3)
+        self.assertNotIn("frontend", p["tracks"])  # só 1 tecnologia (React): abaixo do mínimo de 2
+        self.assertEqual(p["name"], "")
+        self.assertEqual(set(p), set(PROPOSAL_KEYS))
+
+    def test_local_empty_text(self) -> None:
+        p = local_proposal("")
+        self.assertEqual(set(p), set(PROPOSAL_KEYS))
+        self.assertEqual(p["core_skills"], [])
+        self.assertEqual(p["tracks"], [])
+        self.assertEqual(p["experience"], [])
+
+    def test_clean_drops_unknown_tracks_levels_and_keys(self) -> None:
+        p = clean_proposal(
+            {
+                "tracks": ["backend-python", "hackers"],
+                "target_levels": ["pleno", "chefe"],
+                "contact": {"email": "x@y"},
+            }
+        )
+        self.assertEqual(p["tracks"], ["backend-python"])
+        self.assertEqual(p["target_levels"], ["pleno"])
+        self.assertNotIn("contact", p)
+        self.assertEqual(set(p), set(PROPOSAL_KEYS))
+
+    def test_clean_caps_sizes(self) -> None:
+        from job_agent.tracks import get_tracks
+
+        p = clean_proposal(
+            {
+                "summary": "a" * 5000,
+                "tracks": list(get_tracks()),
+                "core_skills": [f"Skill {i}" for i in range(100)],
+                "experience": ["texto solto"] + [{"role": f"Cargo {i}", "company": "Empresa"} for i in range(20)],
+                "languages": {"Inglês": "intermediário", "": "vazio"},
+            }
+        )
+        self.assertLessEqual(len(p["summary"]), 600)
+        self.assertLessEqual(len(p["tracks"]), 3)
+        self.assertLessEqual(len(p["core_skills"]), 40)
+        self.assertLessEqual(len(p["experience"]), 15)
+        self.assertEqual(p["experience"][0]["role"], "Cargo 0")
+        self.assertEqual(p["languages"], {"Inglês": "intermediário"})
+
+    def test_clean_accepts_empty_name(self) -> None:
+        p = clean_proposal({})
+        self.assertEqual(p["name"], "")
+        self.assertEqual(p["languages"], {})
 
 
 if __name__ == "__main__":
