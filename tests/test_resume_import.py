@@ -10,6 +10,7 @@ import io
 import json
 import unittest
 import zipfile
+import zlib
 from unittest.mock import patch
 
 from job_agent.config import AppSettings
@@ -17,12 +18,14 @@ from job_agent.gemini_client import GeminiAPIError, GeminiClient
 
 from job_agent.resume_import import (
     MAX_FILE_BYTES,
+    MAX_PDF_STREAM_BYTES,
     MAX_TEXT_CHARS,
     PROPOSAL_KEYS,
     ResumeImportError,
     clean_proposal,
     detect_kind,
     extract_docx_text,
+    extract_pdf_text,
     import_resume,
     local_proposal,
 )
@@ -363,6 +366,92 @@ NO_KEY = AppSettings(gemini_api_key="")
 WITH_KEY = AppSettings(gemini_api_key="chave-de-teste-123", gemini_model="gemini-3.5-flash-lite")
 
 
+def _make_pdf(*objects: tuple[int, str | bytes]) -> bytes:
+    """Monta um PDF mínimo válido em memória a partir de pares (obj_num, body)."""
+    parts: list[bytes] = [b"%PDF-1.4\n"]
+    for num, body in objects:
+        raw = body.encode("latin-1") if isinstance(body, str) else body
+        parts.append(f"{num} 0 obj\n".encode("ascii") + raw + b"\nendobj\n")
+    parts.append(b"%%EOF\n")
+    return b"".join(parts)
+
+
+class TestPdfExtractionAndLocal(unittest.TestCase):
+    def test_pdf_uncompressed_text_and_tm_spacing(self) -> None:
+        stream = (
+            "BT /F1 12 Tf 1 0 0 1 72 720 Tm (Ana Fict\\(Dev\\)) Tj "
+            "1 0 0 1 200 720 Tm (Santos - SP) Tj "
+            "1 0 0 1 72 700 Tm [(Python ) -140 (Django FastAPI)] TJ ET"
+        )
+        pdf = _make_pdf((1, f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream"))
+        text = extract_pdf_text(pdf)
+        self.assertIn("Ana Fict(Dev) Santos - SP", text)
+        self.assertIn("Python Django FastAPI", text)
+
+    def test_pdf_flate_stream_and_tounicode_cmap(self) -> None:
+        cmap = (
+            "/CIDInit /ProcSet findresource begin\n"
+            "1 beginbfchar\n<0001> <0050>\nendbfchar\n"
+            "1 beginbfrange\n<0002> <0006> <0079>\nendbfrange\n"
+            "1 beginbfrange\n<0007> <0008> [<0020> <0044>]\nendbfrange\n"
+        ).encode("ascii")
+        cmap_z = zlib.compress(cmap)
+        # \x00\x01='P', \x00\x02='y', \x00\x03='z' -> let's map Python cleanly via array!
+        cmap2 = (
+            "1 beginbfchar\n<0001> <0050>\nendbfchar\n"
+            "1 beginbfrange\n<0002> <0006> [<0079> <0074> <0068> <006F> <006E>]\nendbfrange\n"
+            "1 beginbfrange\n<0010> <0015> <0041>\nendbfrange\n"
+        ).encode("ascii")
+        cmap2_z = zlib.compress(cmap2)
+        content = zlib.compress(b"BT /F1 11 Tf <000100020003000400050006> Tj 0 -15 Td <001000110012> Tj ET")
+        pdf = _make_pdf(
+            (1, b"<< /Type /Page /Resources << /Font << /F1 2 0 R >> >> >>"),
+            (2, b"<< /Type /Font /ToUnicode 3 0 R >>"),
+            (3, f"<< /Filter /FlateDecode /Length {len(cmap2_z)} >>\nstream\n".encode("ascii") + cmap2_z + b"\nendstream"),
+            (4, f"<< /Filter /FlateDecode /Length {len(content)} >>\nstream\n".encode("ascii") + content + b"\nendstream"),
+        )
+        text = extract_pdf_text(pdf)
+        self.assertIn("Python", text)
+        self.assertIn("ABC", text)
+
+    def test_pdf_flate_zlib_bomb_is_bounded(self) -> None:
+        huge = b"BT (A" + b" " * (4 * 1024 * 1024) + b") Tj ET"
+        zdata = zlib.compress(huge, level=9)
+        pdf = _make_pdf((1, f"<< /Filter /FlateDecode /Length {len(zdata)} >>\nstream\n".encode("ascii") + zdata + b"\nendstream"))
+        text = extract_pdf_text(pdf)
+        self.assertLessEqual(len(text), MAX_PDF_STREAM_BYTES)
+        self.assertLessEqual(len(text), MAX_TEXT_CHARS)
+
+    def test_local_proposal_detects_language_and_location(self) -> None:
+        p = local_proposal(
+            "Ana Fictícia\nSantos - SP\nStack: Python, Django, FastAPI, PostgreSQL\n"
+            "Git - PR | Java - SE\nIdiomas: Inglês: Avançado | Espanhol nível básico"
+        )
+        self.assertEqual(p["location"], "Santos - SP")
+        self.assertEqual(p["languages"], {"Inglês": "Avançado", "Espanhol": "Básico"})
+
+    def test_local_proposal_ignores_tech_pairs_as_city(self) -> None:
+        p = local_proposal("Git - PR\nJava - SE\nPython, Django, FastAPI")
+        self.assertEqual(p["location"], "")
+
+    def test_local_proposal_detects_name_role_and_summary(self) -> None:
+        p = local_proposal(
+            "Ana Fictícia Silva\n"
+            "Santos - SP | (11) 99999-0000 | ana@exemplo.com | LinkedIn | GitHub\n"
+            "OBJETIVO PROFISSIONAL\n"
+            "Desenvolvedora Back-end Júnior | Node.js · TypeScript\n"
+            "RESUMO PROFISSIONAL\n"
+            "Profissional com experiência desde o estágio em APIs REST e bancos SQL.\n"
+            "COMPETÊNCIAS TÉCNICAS\n"
+            "Node.js, TypeScript, MySQL, Docker"
+        )
+        self.assertEqual(p["name"], "Ana Fictícia Silva")
+        self.assertEqual(p["location"], "Santos - SP")
+        self.assertEqual(p["target_role"], "Desenvolvedora Back-end Júnior")
+        self.assertEqual(p["target_levels"], ["junior"])
+        self.assertIn("APIs REST e bancos SQL", p["summary"])
+
+
 class TestImportResume(unittest.TestCase):
     def _factory(self, client: _FakeClient):
         created: list[tuple[str, str]] = []
@@ -445,6 +534,34 @@ class TestImportResume(unittest.TestCase):
             with self.assertRaises(GeminiAPIError):
                 client.extract_profile(text="cv", track_ids=TRACK_IDS, levels=LEVELS_)
         self.assertEqual(req.call_count, 1)
+
+    def test_pdf_without_key_extracts_text_locally(self) -> None:
+        stream = "BT /F1 12 Tf 72 720 Td (Santos - SP) Tj 0 -16 Td (Python, Django, FastAPI e PostgreSQL) Tj 0 -16 Td (Ingles: Avancado) Tj ET"
+        pdf = _make_pdf((1, f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream"))
+        r = import_resume("cv.pdf", _b64(pdf), True, NO_KEY)
+        self.assertEqual(r.source, "local")
+        self.assertIn("Python", r.proposal["core_skills"])
+        self.assertIn("backend-python", r.proposal["tracks"])
+        self.assertEqual(r.proposal["location"], "Santos - SP")
+        self.assertEqual(r.proposal["languages"], {"Inglês": "Avançado"})
+
+    def test_pdf_use_ai_false_stays_local(self) -> None:
+        stream = "BT /F1 12 Tf 72 720 Td (Python, Django, FastAPI e PostgreSQL) Tj ET"
+        pdf = _make_pdf((1, f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream"))
+        factory, created = self._factory(_FakeClient())
+        r = import_resume("cv.pdf", _b64(pdf), False, WITH_KEY, client_factory=factory)
+        self.assertEqual(r.source, "local")
+        self.assertEqual(created, [])
+        self.assertIn("Python", r.proposal["core_skills"])
+
+    def test_pdf_gemini_error_falls_back_local_when_readable(self) -> None:
+        stream = "BT /F1 12 Tf 72 720 Td (Python, Django, FastAPI e PostgreSQL) Tj ET"
+        pdf = _make_pdf((1, f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream"))
+        factory, _ = self._factory(_FakeClient(error=GeminiAPIError("timeout chave-de-teste-123")))
+        r = import_resume("cv.pdf", _b64(pdf), True, WITH_KEY, client_factory=factory)
+        self.assertEqual(r.source, "local")
+        self.assertTrue(any("Gemini" in w for w in r.warnings))
+        self.assertNotIn("chave-de-teste-123", " ".join(r.warnings))
 
     def test_bad_base64_is_400(self) -> None:
         with self.assertRaises(ResumeImportError) as ctx:

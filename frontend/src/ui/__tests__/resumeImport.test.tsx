@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import type { ResumeImportResponse, ResumeProposal } from "../../types";
 import { ProfileScreen } from "../ProfileScreen";
+import { LOCAL_PDF_NOTICE } from "../ResumeImport";
 import { profile, tracks } from "./fixtures";
 
 const GEMINI_NOTICE = "O arquivo será enviado ao Google Gemini para ser lido. Ele não fica guardado no Karreira.";
@@ -24,8 +25,16 @@ function proposal(over: Partial<ResumeProposal> = {}): ResumeProposal {
   };
 }
 
-function setup(opts: { gemini?: boolean; result?: Partial<ResumeProposal>; error?: Error } = {}) {
+function setup(
+  opts: {
+    gemini?: boolean;
+    result?: Partial<ResumeProposal>;
+    error?: Error;
+    withSaveAndSearch?: boolean;
+  } = {}
+) {
   const onSave = vi.fn().mockResolvedValue(undefined);
+  const onSaveAndSearch = opts.withSaveAndSearch ? vi.fn().mockResolvedValue(undefined) : undefined;
   const onImport = opts.error
     ? vi.fn().mockRejectedValue(opts.error)
     : vi.fn().mockResolvedValue({
@@ -38,11 +47,12 @@ function setup(opts: { gemini?: boolean; result?: Partial<ResumeProposal>; error
       profile={profile}
       tracks={tracks}
       onSave={onSave}
+      onSaveAndSearch={onSaveAndSearch}
       geminiConfigured={Boolean(opts.gemini)}
       onImport={onImport}
     />
   );
-  return { onSave, onImport };
+  return { onSave, onSaveAndSearch, onImport };
 }
 
 function pick(name: string, size = 20) {
@@ -60,13 +70,24 @@ describe("importar currículo", () => {
     expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeInTheDocument();
   });
 
-  it("PDF sem chave explica e não envia", () => {
+  it("PDF sem chave usa leitura local", async () => {
     const { onImport } = setup({ gemini: false });
     pick("cv.pdf");
     const dialog = screen.getByRole("dialog", { name: "Importar currículo" });
-    expect(within(dialog).getByText(/Ajustes/)).toBeInTheDocument();
-    expect(within(dialog).queryByRole("button", { name: "Enviar" })).toBeNull();
-    expect(onImport).not.toHaveBeenCalled();
+    expect(within(dialog).getByText(LOCAL_PDF_NOTICE)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Enviar" }));
+    await waitFor(() => expect(onImport).toHaveBeenCalled());
+    expect(onImport.mock.calls[0][0]).toMatchObject({ filename: "cv.pdf", use_ai: false });
+  });
+
+  it("PDF com chave pode escolher só leitura local", async () => {
+    const { onImport } = setup({ gemini: true });
+    pick("cv.pdf");
+    expect(screen.getByText(GEMINI_NOTICE)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Só leitura local" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    await waitFor(() => expect(onImport).toHaveBeenCalled());
+    expect(onImport.mock.calls[0][0].use_ai).toBe(false);
   });
 
   it("Word sem chave usa leitura local", async () => {
@@ -163,5 +184,28 @@ describe("importar currículo", () => {
     fireEvent.click(screen.getByRole("button", { name: /Salvar perfil/ }));
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     expect(onSave.mock.calls[0][0].experience).toEqual(exp);
+  });
+
+  it("substitui trilha padrão sem interseção e aplica e busca direto", async () => {
+    const { onSaveAndSearch } = setup({
+      gemini: true,
+      withSaveAndSearch: true,
+      result: {
+        location: "Curitiba - PR, Brasil",
+        core_skills: ["React", "TypeScript"],
+        tracks: ["frontend"],
+      },
+    });
+    pick("cv.pdf");
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    const preview = await screen.findByRole("dialog", { name: "O que encontrei no seu currículo" });
+    expect(within(preview).getByRole("checkbox", { name: /Substituir áreas atuais/ })).toBeChecked();
+    expect(within(preview).getByRole("checkbox", { name: /Filtro híbrido\/presencial/ })).toBeChecked();
+    fireEvent.click(within(preview).getByRole("button", { name: "Aplicar e buscar vagas" }));
+    await waitFor(() => expect(onSaveAndSearch).toHaveBeenCalled());
+    const saved = onSaveAndSearch!.mock.calls[0][0];
+    expect(saved.preferences.tracks).toEqual(["frontend"]);
+    expect(saved.preferences.allowed_local_cities).toEqual(["Curitiba"]);
+    expect(saved.preferences.allowed_local_states).toEqual(["PR"]);
   });
 });

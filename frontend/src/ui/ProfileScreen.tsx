@@ -1,11 +1,12 @@
 import { motion } from "framer-motion";
-import { Check, RotateCcw, Save } from "lucide-react";
+import { Check, RotateCcw, Save, Search } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type { Profile, ResumeImportResponse, TrackInfo } from "../types";
 import { defaultMaxYears, LEVEL_OPTIONS } from "../utils";
 import { BRAND } from "./brand";
 import { ResumeImportFlow, type ImportRequest } from "./ResumeImport";
+import type { MergeForm } from "./resumeMerge";
 
 function splitComma(v: string): string[] {
   return v
@@ -95,18 +96,70 @@ function Switch({
 const inputCls =
   "w-full rounded-xl px-3.5 py-2.5 text-sm bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink)] placeholder:text-[var(--k-ink-muted)] focus:border-[var(--k-primary-bright)] outline-none transition-colors";
 
+function toProfilePayload(profile: Profile, form: Form): Profile {
+  const {
+    exclude_seniority: _a,
+    preferred_seniority: _b,
+    search_queries: _c,
+    ...prev
+  } = profile.preferences || {};
+  const { search_queries: _topQueries, ...baseProfile } = profile as Profile & {
+    search_queries?: unknown;
+  };
+  return {
+    ...baseProfile,
+    name: form.name.trim(),
+    location: form.location.trim(),
+    target_role: form.targetRole.trim(),
+    summary: form.summary.trim(),
+    core_skills: splitComma(form.skills),
+    differentials: form.differentials,
+    languages: form.languages,
+    experience: form.experience,
+    preferences: {
+      ...prev,
+      tracks: form.tracks,
+      target_levels: form.levels,
+      max_required_years: Math.max(0, Number(form.maxYears) || 0),
+      allowed_local_cities: splitComma(form.cities),
+      allowed_local_states: splitComma(form.states),
+      allow_remote_brazil: form.remote,
+      allow_remote_international: form.international,
+      accept_hybrid_in_allowed_cities: form.hybrid,
+      accept_onsite_in_allowed_cities: form.onsite,
+    },
+  };
+}
+
+function appliedForm(form: Form, next: MergeForm): Form {
+  return {
+    ...form,
+    ...next,
+    cities: next.cities ?? form.cities,
+    states: next.states ?? form.states,
+    // Mesma regra do clique nos níveis: o limite de anos acompanha o nível escolhido.
+    maxYears: next.levels.join() === form.levels.join() ? form.maxYears : defaultMaxYears(next.levels),
+  };
+}
+
 export function ProfileScreen({
   profile,
   tracks,
   onSave,
+  onSaveAndSearch,
   geminiConfigured = false,
   onImport = api.importResume,
+  autoOpenImportSeq = 0,
+  onAutoOpenImportHandled,
 }: {
   profile: Profile | null;
   tracks: TrackInfo[];
   onSave: (p: Profile) => Promise<void>;
+  onSaveAndSearch?: (p: Profile) => Promise<void>;
   geminiConfigured?: boolean;
   onImport?: (body: ImportRequest) => Promise<ResumeImportResponse>;
+  autoOpenImportSeq?: number;
+  onAutoOpenImportHandled?: () => void;
 }) {
   const loaded = useMemo(() => (profile ? fromProfile(profile) : null), [profile]);
   const [form, setForm] = useState<Form | null>(loaded);
@@ -142,30 +195,7 @@ export function ProfileScreen({
     e.preventDefault();
     setSaving(true);
     try {
-      const { exclude_seniority: _a, preferred_seniority: _b, ...prev } = profile.preferences || {};
-      await onSave({
-        ...profile,
-        name: form.name.trim(),
-        location: form.location.trim(),
-        target_role: form.targetRole.trim(),
-        summary: form.summary.trim(),
-        core_skills: splitComma(form.skills),
-        differentials: form.differentials,
-        languages: form.languages,
-        experience: form.experience,
-        preferences: {
-          ...prev,
-          tracks: form.tracks,
-          target_levels: form.levels,
-          max_required_years: Math.max(0, Number(form.maxYears) || 0),
-          allowed_local_cities: splitComma(form.cities),
-          allowed_local_states: splitComma(form.states),
-          allow_remote_brazil: form.remote,
-          allow_remote_international: form.international,
-          accept_hybrid_in_allowed_cities: form.hybrid,
-          accept_onsite_in_allowed_cities: form.onsite,
-        },
-      });
+      await onSave(toProfilePayload(profile, form));
     } finally {
       setSaving(false);
     }
@@ -247,14 +277,17 @@ export function ProfileScreen({
               trackNames={Object.fromEntries(tracks.map((t) => [t.id, t.name]))}
               current={form}
               onImport={onImport}
-              onApply={(next) =>
-                setForm({
-                  ...form,
-                  ...next,
-                  // Mesma regra do clique nos níveis: o limite de anos acompanha o nível escolhido.
-                  maxYears:
-                    next.levels.join() === form.levels.join() ? form.maxYears : defaultMaxYears(next.levels),
-                })
+              autoOpenSeq={autoOpenImportSeq}
+              onAutoOpenHandled={onAutoOpenImportHandled}
+              onApply={(next) => setForm(appliedForm(form, next))}
+              onApplyAndSearch={
+                onSaveAndSearch
+                  ? async (next) => {
+                      const updated = appliedForm(form, next);
+                      setForm(updated);
+                      await onSaveAndSearch(toProfilePayload(profile, updated));
+                    }
+                  : undefined
               }
             />
           </div>
@@ -477,7 +510,7 @@ export function ProfileScreen({
           <span className="text-xs font-semibold text-[var(--k-cover-ink)]">
             Você mudou o perfil · vale para a próxima busca
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setForm(loaded)}
@@ -488,10 +521,31 @@ export function ProfileScreen({
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-60"
+              className={`px-4 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                onSaveAndSearch
+                  ? "bg-[var(--k-surface)] border border-[var(--k-border)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
+                  : "border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)]"
+              }`}
             >
               <Save size={13} aria-hidden="true" /> {saving ? "Salvando..." : "Salvar perfil"}
             </button>
+            {onSaveAndSearch && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true);
+                  try {
+                    await onSaveAndSearch(toProfilePayload(profile, form));
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                className="px-4 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-60"
+              >
+                <Search size={13} aria-hidden="true" /> {saving ? "Salvando..." : "Salvar e buscar vagas"}
+              </button>
+            )}
           </div>
         </div>
       ) : (

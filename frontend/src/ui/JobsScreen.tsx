@@ -2,6 +2,7 @@ import { LayoutGroup, motion, useReducedMotion } from "framer-motion";
 import {
   Bookmark,
   Columns2,
+  FileUp,
   Kanban,
   LayoutGrid,
   PanelLeftClose,
@@ -700,17 +701,27 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                 Nenhuma vaga por aqui ainda
               </h2>
               <p className="text-xs sm:text-sm text-[var(--k-ink-muted)] max-w-md m-0">
-                Peça para a capivara buscar vagas no seu perfil ou ajuste os filtros selecionados.
+                Peça para a capivara buscar vagas no seu perfil, importe seu currículo ou ajuste os filtros selecionados.
               </p>
-              <button
-                type="button"
-                disabled={k.searchRunning}
-                onClick={k.handleStartSearch}
-                className="px-5 py-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-65"
-              >
-                <Search size={14} aria-hidden="true" />
-                {k.searchRunning ? "Buscando..." : "Buscar vagas agora"}
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={k.searchRunning}
+                  onClick={k.handleStartSearch}
+                  className="px-5 py-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-65"
+                >
+                  <Search size={14} aria-hidden="true" />
+                  {k.searchRunning ? "Buscando..." : "Buscar vagas agora"}
+                </button>
+                <button
+                  type="button"
+                  onClick={k.openResumeImport}
+                  className="px-4 py-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
+                >
+                  <FileUp size={14} aria-hidden="true" />
+                  Importar currículo
+                </button>
+              </div>
             </section>
           ) : k.viewMode === "split" ? (
             /* MODO 1: SPLIT-VIEW UNIFICADO */

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
 from job_agent.config import AppSettings, _clean_str_list, _clean_text
-from job_agent.filters import normalize_text
+from job_agent.filters import _UF_NAMES, normalize_text
 from job_agent.models import LEVELS
 from job_agent.tracks import get_tracks
 
@@ -30,6 +30,11 @@ MAX_COMPRESSION_RATIO = 100
 # A taxa de compressão só importa quando o XML descompactado é grande (zip bomb).
 RATIO_CHECK_MIN_BYTES = 1024 * 1024
 MAX_FILENAME_CHARS = 200
+MAX_PDF_STREAMS = 400
+MAX_PDF_STREAM_BYTES = 2 * 1024 * 1024
+MAX_PDF_TOTAL_BYTES = 10 * 1024 * 1024
+MAX_CMAP_RANGE = 4096
+MIN_PDF_ALPHA_CHARS = 15
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
@@ -171,9 +176,852 @@ def _collect_paragraphs(el: ET.Element, current: list[str] | None, out: list[str
             _collect_paragraphs(child, current, out)
 
 
+_PDF_SKIP_STREAM_RE = re.compile(
+    rb"/Subtype\s*/(?:Image|Type1C|CIDFontType0C|OpenType)\b"
+    rb"|/(?:DCTDecode|JPXDecode|CCITTFaxDecode|JBIG2Decode|Crypt|ASCII85Decode|ASCIIHexDecode|LZWDecode|RunLengthDecode)\b"
+    rb"|/Length1\b"
+)
+_PDF_FILTER_RE = re.compile(rb"/Filter\b")
+_PDF_FLATE_RE = re.compile(rb"/(?:FlateDecode|Fl)(?![A-Za-z0-9_])")
+_PDF_LENGTH_INT_RE = re.compile(rb"/Length\s+(\d+)(?!\s+\d+\s+R\b)")
+_PDF_OBJ_RE = re.compile(rb"(\d+)\s+\d+\s+obj\b")
+_PDF_OBJSTM_RE = re.compile(rb"/Type\s*/ObjStm\b")
+_PDF_TOUNICODE_RE = re.compile(rb"/ToUnicode\s+(\d+)\s+\d+\s+R\b")
+_PDF_FONT_REF_RE = re.compile(rb"/([A-Za-z0-9_+.-]+)\s+(\d+)\s+\d+\s+R\b")
+_PDF_DELIMITERS = frozenset(b"()<>[]{}/%")
+_PDF_WHITESPACE = frozenset(b" \t\r\n\f\x00")
+_PDF_NUM_RE = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)$")
+
+
+def _find_pdf_dict_and_obj(header: bytes) -> tuple[bytes, int | None]:
+    """Localiza o dicionário << ... >> logo antes de 'stream' e o número do objeto."""
+    end = len(header)
+    while end > 0 and header[end - 1] in _PDF_WHITESPACE:
+        end -= 1
+    dict_bytes = b""
+    search_before = end
+    if end >= 2 and header[end - 2 : end] == b">>":
+        depth = 0
+        pos = end - 2
+        while pos >= 0:
+            if header[pos : pos + 2] == b">>":
+                depth += 1
+                pos -= 2
+            elif header[pos : pos + 2] == b"<<":
+                depth -= 1
+                if depth == 0:
+                    dict_bytes = header[pos:end]
+                    search_before = pos
+                    break
+                pos -= 2
+            else:
+                pos -= 1
+    obj_num: int | None = None
+    matches = list(_PDF_OBJ_RE.finditer(header[:search_before]))
+    if matches:
+        obj_num = int(matches[-1].group(1))
+    return dict_bytes, obj_num
+
+
+def _inflate_pdf_stream(dict_bytes: bytes, raw_stream: bytes, limit: int) -> bytes | None:
+    """Descomprime stream PDF respeitando teto de memória (mitiga zlib bomb)."""
+    if limit <= 0 or _PDF_SKIP_STREAM_RE.search(dict_bytes):
+        return None
+    if _PDF_FLATE_RE.search(dict_bytes):
+        for wbits in (zlib.MAX_WBITS, -zlib.MAX_WBITS):
+            try:
+                decomp = zlib.decompressobj(wbits)
+                return decomp.decompress(raw_stream, limit)
+            except zlib.error:
+                continue
+        return None
+    if _PDF_FILTER_RE.search(dict_bytes):
+        return None
+    return raw_stream[:limit]
+
+
+def _hex_to_bytes(hex_str: str) -> bytes:
+    cleaned = hex_str.strip()
+    if len(cleaned) % 2 == 1:
+        cleaned += "0"
+    try:
+        return bytes.fromhex(cleaned)
+    except ValueError:
+        return b""
+
+
+def _hex_to_utf16(hex_str: str) -> str:
+    cleaned = hex_str.strip()
+    if len(cleaned) % 2 == 1:
+        cleaned = "0" + cleaned
+    try:
+        return bytes.fromhex(cleaned).decode("utf-16-be", errors="ignore")
+    except ValueError:
+        return ""
+
+
+def _parse_cmap(stream_bytes: bytes) -> dict[bytes, str]:
+    """Lê tabelas beginbfchar / beginbfrange de um stream /ToUnicode."""
+    text = stream_bytes.decode("latin-1")
+    cmap: dict[bytes, str] = {}
+    for block_m in re.finditer(r"beginbfchar\b(.*?)endbfchar", text, re.DOTALL):
+        for src_hex, dst_hex in re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", block_m.group(1)):
+            src_padded = src_hex if len(src_hex) % 2 == 0 else "0" + src_hex
+            try:
+                src_bytes = bytes.fromhex(src_padded)
+            except ValueError:
+                continue
+            dst_text = _hex_to_utf16(dst_hex)
+            if src_bytes and dst_text:
+                cmap[src_bytes] = dst_text
+
+    for block_m in re.finditer(r"beginbfrange\b(.*?)endbfrange", text, re.DOTALL):
+        pattern = re.compile(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:\[(.*?)\]|<([0-9A-Fa-f]+)>)", re.DOTALL)
+        for m in pattern.finditer(block_m.group(1)):
+            s_hex, e_hex, arr_body, d_hex = m.groups()
+            s_pad = s_hex if len(s_hex) % 2 == 0 else "0" + s_hex
+            key_len = max(1, len(s_pad) // 2)
+            start = int(s_hex, 16)
+            end = int(e_hex, 16)
+            if end < start or (end - start) > MAX_CMAP_RANGE:
+                continue
+            if arr_body is not None:
+                items = re.findall(r"<([0-9A-Fa-f]+)>", arr_body)
+                for offset, item_hex in enumerate(items[: min(len(items), end - start + 1)]):
+                    dst_text = _hex_to_utf16(item_hex)
+                    if dst_text:
+                        try:
+                            cmap[(start + offset).to_bytes(key_len, "big")] = dst_text
+                        except OverflowError:
+                            break
+            elif d_hex:
+                dst_int = int(d_hex, 16)
+                dst_len = max(2, (len(d_hex) + 1) // 2)
+                for offset in range(end - start + 1):
+                    try:
+                        src_b = (start + offset).to_bytes(key_len, "big")
+                        dst_b = (dst_int + offset).to_bytes(dst_len, "big")
+                    except OverflowError:
+                        break
+                    decoded = dst_b.decode("utf-16-be", errors="ignore")
+                    if decoded:
+                        cmap[src_b] = decoded
+    return cmap
+
+
+def _extract_font_cmap_links(
+    raw_sources: list[bytes],
+) -> tuple[dict[int, int], dict[str, int]]:
+    """Mapeia objeto de fonte -> objeto ToUnicode e /FontName -> objeto de fonte."""
+    font_obj_to_cmap: dict[int, int] = {}
+    font_name_to_obj: dict[str, int] = {}
+
+    for blob in raw_sources:
+        for obj_m in _PDF_OBJ_RE.finditer(blob):
+            obj_num = int(obj_m.group(1))
+            snippet = blob[obj_m.end() : obj_m.end() + 2048]
+            endobj_pos = snippet.find(b"endobj")
+            if endobj_pos != -1:
+                snippet = snippet[:endobj_pos]
+            tu_m = _PDF_TOUNICODE_RE.search(snippet)
+            if tu_m:
+                font_obj_to_cmap[obj_num] = int(tu_m.group(1))
+
+        for font_m in re.finditer(rb"/Font\s*<<", blob):
+            start = font_m.end()
+            depth = 1
+            pos = start
+            limit = min(len(blob), start + 4096)
+            while pos < limit and depth > 0:
+                if blob[pos : pos + 2] == b"<<":
+                    depth += 1
+                    pos += 2
+                elif blob[pos : pos + 2] == b">>":
+                    depth -= 1
+                    pos += 2
+                else:
+                    pos += 1
+            block = blob[start : pos - 2 if depth == 0 else pos]
+            for name_b, target_b in _PDF_FONT_REF_RE.findall(block):
+                font_name_to_obj[name_b.decode("latin-1")] = int(target_b)
+
+    return font_obj_to_cmap, font_name_to_obj
+
+
+def _read_objstm_blobs(dict_bytes: bytes, stm: bytes) -> list[bytes]:
+    """Extrai objetos sintéticos de um stream /ObjStm para localizar dicionários de fonte."""
+    n_m = re.search(rb"/N\s+(\d+)", dict_bytes)
+    first_m = re.search(rb"/First\s+(\d+)", dict_bytes)
+    if not n_m or not first_m:
+        return []
+    count = min(int(n_m.group(1)), 500)
+    first = int(first_m.group(1))
+    if first <= 0 or first > len(stm):
+        return []
+    nums = [int(x) for x in re.findall(rb"\d+", stm[:first])[: count * 2]]
+    if len(nums) < 2:
+        return []
+    pairs = [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
+    out: list[bytes] = []
+    for idx, (obj_num, rel_off) in enumerate(pairs):
+        start = first + rel_off
+        end = first + pairs[idx + 1][1] if idx + 1 < len(pairs) else len(stm)
+        if 0 <= start < end <= len(stm):
+            out.append(f"{obj_num} 0 obj\n".encode("ascii") + stm[start:end] + b"\nendobj")
+    return out
+
+
+def _read_pdf_literal(data: bytes, start: int) -> tuple[bytes, int]:
+    """Lê string literal (...) com parênteses aninhados e escapes."""
+    n = len(data)
+    i = start + 1
+    depth = 1
+    out = bytearray()
+    escapes = {
+        ord("n"): 0x0A,
+        ord("r"): 0x0D,
+        ord("t"): 0x09,
+        ord("b"): 0x08,
+        ord("f"): 0x0C,
+        ord("("): 0x28,
+        ord(")"): 0x29,
+        ord("\\"): 0x5C,
+    }
+    while i < n and depth > 0:
+        b = data[i]
+        if b == ord("\\"):
+            i += 1
+            if i >= n:
+                break
+            esc = data[i]
+            if esc in escapes:
+                out.append(escapes[esc])
+                i += 1
+            elif esc == ord("\r"):
+                i += 2 if i + 1 < n and data[i + 1] == ord("\n") else 1
+            elif esc == ord("\n"):
+                i += 1
+            elif ord("0") <= esc <= ord("7"):
+                oct_digits = bytes([esc])
+                for _ in range(2):
+                    if i + 1 < n and ord("0") <= data[i + 1] <= ord("7"):
+                        i += 1
+                        oct_digits += bytes([data[i]])
+                    else:
+                        break
+                out.append(int(oct_digits, 8) & 0xFF)
+                i += 1
+            else:
+                out.append(esc)
+                i += 1
+        elif b == ord("("):
+            depth += 1
+            out.append(b)
+            i += 1
+        elif b == ord(")"):
+            depth -= 1
+            if depth > 0:
+                out.append(b)
+            i += 1
+        else:
+            out.append(b)
+            i += 1
+    return bytes(out), i
+
+
+def _tokenize_pdf_content(data: bytes) -> list[tuple[str, Any]]:
+    """Tokenizador linear para streams de conteúdo PDF (BT/Tf/Tj/TJ/Td/Tm)."""
+    tokens: list[tuple[str, Any]] = []
+    n = len(data)
+    i = 0
+    array_stack: list[list[Any]] | None = None
+
+    def _emit(tok: tuple[str, Any]) -> None:
+        if array_stack is not None:
+            array_stack[-1].append(tok)
+        else:
+            tokens.append(tok)
+
+    while i < n:
+        b = data[i]
+        if b in _PDF_WHITESPACE:
+            i += 1
+            continue
+        if b == ord("%"):
+            while i < n and data[i] not in (0x0A, 0x0D):
+                i += 1
+            continue
+        if b == ord("("):
+            raw, i = _read_pdf_literal(data, i)
+            _emit(("bytes", raw, False))
+            continue
+        if data[i : i + 2] in (b"<<", b">>"):
+            i += 2
+            continue
+        if b == ord("<"):
+            end = data.find(b">", i + 1)
+            if end == -1:
+                i += 1
+                continue
+            hex_only = re.sub(rb"\s+", b"", data[i + 1 : end]).decode("ascii", errors="ignore")
+            _emit(("bytes", _hex_to_bytes(hex_only), True))
+            i = end + 1
+            continue
+        if b == ord("["):
+            if array_stack is None:
+                array_stack = [[]]
+            else:
+                array_stack.append([])
+            i += 1
+            continue
+        if b == ord("]"):
+            if array_stack is not None:
+                done = array_stack.pop()
+                if not array_stack:
+                    array_stack = None
+                    tokens.append(("array", done))
+            i += 1
+            continue
+        if b == ord("/"):
+            j = i + 1
+            while j < n and data[j] not in _PDF_WHITESPACE and data[j] not in _PDF_DELIMITERS:
+                j += 1
+            _emit(("name", data[i + 1 : j].decode("latin-1")))
+            i = j
+            continue
+
+        j = i
+        while j < n and data[j] not in _PDF_WHITESPACE and data[j] not in _PDF_DELIMITERS:
+            j += 1
+        word = data[i:j].decode("latin-1")
+        i = j if j > i else i + 1
+        if _PDF_NUM_RE.fullmatch(word):
+            _emit(("num", float(word)))
+        else:
+            _emit(("op", word))
+    return tokens
+
+
+def _decode_pdf_bytes(
+    raw: bytes,
+    is_hex: bool,
+    cmap: dict[bytes, str] | None,
+    key_lens: tuple[int, ...],
+    fallback_cmap: dict[bytes, str] | None,
+    fallback_lens: tuple[int, ...],
+) -> str:
+    active_cmap = cmap
+    active_lens = key_lens
+    if not active_cmap and fallback_cmap and (is_hex or any(b < 0x20 and b not in (9, 10, 13) for b in raw)):
+        active_cmap = fallback_cmap
+        active_lens = fallback_lens
+
+    if active_cmap and active_lens:
+        parts: list[str] = []
+        matched = 0
+        pos = 0
+        while pos < len(raw):
+            hit = None
+            for klen in active_lens:
+                chunk = raw[pos : pos + klen]
+                if len(chunk) == klen and chunk in active_cmap:
+                    parts.append(active_cmap[chunk])
+                    pos += klen
+                    matched += 1
+                    hit = True
+                    break
+            if not hit:
+                b = raw[pos]
+                if 32 <= b <= 126 or b in (9, 10, 13):
+                    parts.append(chr(b))
+                pos += 1
+        if matched > 0:
+            return "".join(parts)
+
+    if raw.startswith(b"\xfe\xff"):
+        return raw[2:].decode("utf-16-be", errors="ignore")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            return raw.decode("cp1252")
+        except UnicodeDecodeError:
+            return raw.decode("latin-1")
+
+
+def _extract_text_from_content_stream(
+    stream_bytes: bytes,
+    font_cmaps: dict[str, dict[bytes, str]],
+    fallback_cmap: dict[bytes, str] | None,
+) -> str:
+    tokens = _tokenize_pdf_content(stream_bytes)
+    font_lens = {name: tuple(sorted({len(k) for k in cmap}, reverse=True)) for name, cmap in font_cmaps.items()}
+    fallback_lens = tuple(sorted({len(k) for k in fallback_cmap}, reverse=True)) if fallback_cmap else ()
+
+    out: list[str] = []
+    stack: list[tuple[str, Any]] = []
+    current_font = ""
+    prev_x: float | None = None
+    prev_y: float | None = None
+
+    def _ends_ws() -> bool:
+        return not out or out[-1].endswith((" ", "\n", "\t"))
+
+    def _append_newline() -> None:
+        if out and not out[-1].endswith("\n"):
+            out.append("\n")
+
+    def _decode(raw: bytes, is_hex: bool) -> str:
+        return _decode_pdf_bytes(
+            raw,
+            is_hex,
+            font_cmaps.get(current_font),
+            font_lens.get(current_font, ()),
+            fallback_cmap,
+            fallback_lens,
+        )
+
+    for tok in tokens:
+        kind = tok[0]
+        if kind != "op":
+            stack.append(tok)
+            if len(stack) > 64:
+                stack = stack[-32:]
+            continue
+
+        op = tok[1]
+        if op == "BT":
+            prev_x = None
+            prev_y = None
+            stack.clear()
+        elif op == "ET":
+            _append_newline()
+            prev_x = None
+            prev_y = None
+            stack.clear()
+        elif op == "Tf" and len(stack) >= 2 and stack[-2][0] == "name":
+            current_font = stack[-2][1]
+            stack.clear()
+        elif op == "Tj" and stack and stack[-1][0] == "bytes":
+            out.append(_decode(stack[-1][1], stack[-1][2]))
+            stack.clear()
+        elif op == "'" and stack and stack[-1][0] == "bytes":
+            _append_newline()
+            out.append(_decode(stack[-1][1], stack[-1][2]))
+            stack.clear()
+        elif op == '"' and len(stack) >= 3 and stack[-1][0] == "bytes":
+            _append_newline()
+            out.append(_decode(stack[-1][1], stack[-1][2]))
+            stack.clear()
+        elif op == "TJ" and stack and stack[-1][0] == "array":
+            for item in stack[-1][1]:
+                if item[0] == "bytes":
+                    out.append(_decode(item[1], item[2]))
+                elif item[0] == "num" and item[1] < -100 and not _ends_ws():
+                    out.append(" ")
+            stack.clear()
+        elif op in ("Td", "TD") and len(stack) >= 2 and stack[-1][0] == "num" and stack[-2][0] == "num":
+            tx, ty = stack[-2][1], stack[-1][1]
+            if abs(ty) > 1:
+                _append_newline()
+            elif tx > 0 and not _ends_ws():
+                out.append(" ")
+            stack.clear()
+        elif op == "Tm" and len(stack) >= 6 and stack[-1][0] == "num" and stack[-2][0] == "num":
+            x, y = stack[-2][1], stack[-1][1]
+            if prev_y is not None and abs(y - prev_y) > 2:
+                _append_newline()
+            elif prev_x is not None and x > prev_x and not _ends_ws():
+                out.append(" ")
+            prev_x, prev_y = x, y
+            stack.clear()
+        elif op == "T*":
+            _append_newline()
+            stack.clear()
+        else:
+            stack.clear()
+
+    return "".join(out)
+
+
+def extract_pdf_text(data: bytes) -> str:
+    """Extrai texto de PDF digital usando apenas a biblioteca padrão (sem OCR nem deps externas)."""
+    if not data or not data.startswith(b"%PDF-"):
+        return ""
+
+    pos = 0
+    streams_seen = 0
+    budget = MAX_PDF_TOTAL_BYTES
+    cmaps_by_obj: dict[int, dict[bytes, str]] = {}
+    content_streams: list[bytes] = []
+    extra_obj_blobs: list[bytes] = []
+
+    while streams_seen < MAX_PDF_STREAMS and budget > 0:
+        idx = data.find(b"stream", pos)
+        if idx == -1:
+            break
+        if idx > 0 and data[idx - 1] not in b" \t\r\n\f\x00>":
+            pos = idx + 6
+            continue
+        after = idx + 6
+        if data[after : after + 2] == b"\r\n":
+            stream_start = after + 2
+        elif data[after : after + 1] in (b"\n", b"\r"):
+            stream_start = after + 1
+        else:
+            pos = after
+            continue
+
+        header = data[max(0, idx - 4096) : idx]
+        dict_bytes, obj_num = _find_pdf_dict_and_obj(header)
+
+        end_idx = -1
+        len_m = _PDF_LENGTH_INT_RE.search(dict_bytes)
+        if len_m:
+            declared = int(len_m.group(1))
+            if 0 <= declared <= len(data) - stream_start:
+                probe_pos = stream_start + declared
+                near = data.find(b"endstream", probe_pos, min(len(data), probe_pos + 32))
+                if near != -1:
+                    end_idx = near
+                    raw_end = probe_pos
+        if end_idx == -1:
+            end_idx = data.find(b"endstream", stream_start)
+            if end_idx == -1:
+                break
+            raw_end = end_idx
+            if data[raw_end - 2 : raw_end] == b"\r\n":
+                raw_end -= 2
+            elif raw_end > stream_start and data[raw_end - 1 : raw_end] in (b"\n", b"\r"):
+                raw_end -= 1
+
+        streams_seen += 1
+        pos = end_idx + 9
+        raw_stream = data[stream_start:raw_end]
+        decompressed = _inflate_pdf_stream(dict_bytes, raw_stream, min(MAX_PDF_STREAM_BYTES, budget))
+        if not decompressed:
+            continue
+        budget -= len(decompressed)
+
+        if _PDF_OBJSTM_RE.search(dict_bytes):
+            extra_obj_blobs.extend(_read_objstm_blobs(dict_bytes, decompressed))
+            continue
+
+        if b"beginbfchar" in decompressed or b"beginbfrange" in decompressed:
+            parsed_cmap = _parse_cmap(decompressed)
+            if obj_num is not None and parsed_cmap:
+                cmaps_by_obj[obj_num] = parsed_cmap
+            continue
+
+        if b"Tj" in decompressed or b"TJ" in decompressed or b"BT" in decompressed:
+            content_streams.append(decompressed)
+
+    if not content_streams:
+        return ""
+
+    font_obj_to_cmap, font_name_to_obj = _extract_font_cmap_links([data, *extra_obj_blobs])
+    font_cmaps: dict[str, dict[bytes, str]] = {}
+    for fname, fobj in font_name_to_obj.items():
+        cmap_obj = font_obj_to_cmap.get(fobj)
+        if cmap_obj is not None and cmap_obj in cmaps_by_obj:
+            font_cmaps[fname] = cmaps_by_obj[cmap_obj]
+
+    fallback_cmap: dict[bytes, str] = {}
+    for cmap in cmaps_by_obj.values():
+        for k, v in cmap.items():
+            fallback_cmap.setdefault(k, v)
+
+    chunks = [
+        _extract_text_from_content_stream(stm, font_cmaps, fallback_cmap or None)
+        for stm in content_streams
+    ]
+    text = "\n".join(c for c in chunks if c)
+    text = _CONTROL_RE.sub("", text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text[:MAX_TEXT_CHARS]
+
+
+_VALID_UFS = frozenset(uf.upper() for uf in _UF_NAMES)
+_LOCAL_LANG_RE = re.compile(
+    r"\b(ingles|english|espanhol|spanish)\s*(?:[:-]|\s+nivel)?\s*"
+    r"(basico|basic|intermediario|intermediate|avancado|advanced|fluente|fluent|nativo|native|b2|c1|c2)\b"
+)
+_LANG_NAME_MAP = {
+    "ingles": "Inglês",
+    "english": "Inglês",
+    "espanhol": "Espanhol",
+    "spanish": "Espanhol",
+}
+_LANG_LEVEL_MAP = {
+    "basico": "Básico",
+    "basic": "Básico",
+    "intermediario": "Intermediário",
+    "intermediate": "Intermediário",
+    "avancado": "Avançado",
+    "advanced": "Avançado",
+    "fluente": "Fluente",
+    "fluent": "Fluente",
+    "nativo": "Nativo",
+    "native": "Nativo",
+    "b2": "B2",
+    "c1": "C1",
+    "c2": "C2",
+}
+_LOCAL_CITY_RE = re.compile(
+    r"([A-ZÀ-Ý][A-Za-zÀ-ÿ]+(?:[\s'-](?:da|de|do|das|dos|e|[A-ZÀ-Ý][A-Za-zÀ-ÿ]+)){0,4})\s*[-–,/]\s*([A-Z]{2})\b"
+)
+_NON_CITY_WORDS = frozenset(
+    {
+        "java",
+        "git",
+        "node",
+        "react",
+        "python",
+        "devops",
+        "backend",
+        "frontend",
+        "fullstack",
+        "mobile",
+        "dados",
+        "cloud",
+        "windows",
+        "linux",
+        "docker",
+        "api",
+        "rest",
+        "sql",
+        "design",
+        "ux",
+        "ui",
+        "qa",
+        "scrum",
+        "agile",
+        "senior",
+        "pleno",
+        "junior",
+        "estagio",
+        "desenvolvedor",
+        "desenvolvedora",
+        "engenheiro",
+        "engenheira",
+        "analista",
+        "sistemas",
+        "tecnologia",
+        "empresa",
+        "projeto",
+        "curso",
+        "faculdade",
+        "universidade",
+        "brasil",
+        "brazil",
+        "remoto",
+        "remote",
+    }
+)
+
+
+def _extract_local_languages(norm: str) -> dict[str, str]:
+    languages: dict[str, str] = {}
+    for lang_key, level_key in _LOCAL_LANG_RE.findall(norm):
+        lang = _LANG_NAME_MAP.get(lang_key)
+        level = _LANG_LEVEL_MAP.get(level_key)
+        if lang and level and lang not in languages:
+            languages[lang] = level
+    return languages
+
+
+_NON_NAME_WORDS = _NON_CITY_WORDS | frozenset(
+    {
+        "curriculo",
+        "curriculum",
+        "vitae",
+        "resume",
+        "cv",
+        "perfil",
+        "objetivo",
+        "resumo",
+        "competencias",
+        "habilidades",
+        "experiencia",
+        "formacao",
+        "certificacoes",
+        "idiomas",
+        "projetos",
+        "summary",
+        "objective",
+        "skills",
+        "experience",
+        "education",
+        "languages",
+        "trabalhei",
+        "atuo",
+        "busco",
+        "desenvolvimento",
+    }
+)
+
+_OBJECTIVE_HEADERS = frozenset(
+    {
+        "objetivo",
+        "objetivo profissional",
+        "cargo",
+        "cargo desejado",
+        "area de atuacao",
+        "professional objective",
+        "objective",
+        "target role",
+    }
+)
+_SUMMARY_HEADERS = frozenset(
+    {
+        "resumo",
+        "resumo profissional",
+        "sobre",
+        "sobre mim",
+        "perfil",
+        "perfil profissional",
+        "professional summary",
+        "summary",
+        "profile",
+    }
+)
+_OTHER_SECTION_HEADERS = frozenset(
+    {
+        "competencias",
+        "competencias tecnicas",
+        "habilidades",
+        "tecnologias",
+        "conhecimentos",
+        "technical skills",
+        "skills",
+        "experiencia",
+        "experiencia profissional",
+        "experiencias",
+        "professional experience",
+        "experience",
+        "formacao",
+        "formacao academica",
+        "educacao",
+        "education",
+        "certificacoes",
+        "certificacoes e cursos",
+        "cursos",
+        "certifications",
+        "certifications & courses",
+        "idiomas",
+        "languages",
+        "projetos",
+        "projects",
+        "applied ai project",
+        "diferenciais",
+    }
+)
+_NAME_CONNECTORS = frozenset({"da", "de", "do", "das", "dos", "e"})
+
+
+def _extract_local_location(text: str) -> str:
+    for raw_line in (text or "").splitlines():
+        for seg in re.split(r"[|•·]", raw_line):
+            line = " ".join(seg.split())
+            if not line or len(line) > 80:
+                continue
+            for m in _LOCAL_CITY_RE.finditer(line):
+                city = m.group(1).strip()
+                uf = m.group(2).strip()
+                if uf not in _VALID_UFS:
+                    continue
+                words = [normalize_text(w) for w in re.split(r"[\s'-]+", city) if w]
+                if not words or any(w in _NON_CITY_WORDS for w in words):
+                    continue
+                return f"{city} - {uf}"
+    return ""
+
+
+def _extract_local_name(text: str) -> str:
+    checked = 0
+    for raw_line in (text or "").splitlines():
+        line = " ".join(raw_line.split())
+        if not line:
+            continue
+        checked += 1
+        if checked > 6:
+            break
+        if len(line) < 5 or len(line) > 70:
+            continue
+        if any(ch in line for ch in "@|:/\\•*") or any(ch.isdigit() for ch in line):
+            continue
+        if "http" in line.lower() or "www." in line.lower():
+            continue
+        words = line.split()
+        if not (2 <= len(words) <= 6):
+            continue
+        norm_words = [normalize_text(w) for w in words]
+        if any(nw in _NON_NAME_WORDS for nw in norm_words):
+            continue
+        if not all(re.fullmatch(r"[A-Za-zÀ-ÿ'-]+", w) for w in words):
+            continue
+        cap_count = sum(1 for w, nw in zip(words, norm_words) if nw not in _NAME_CONNECTORS and w[0].isupper())
+        if cap_count >= 2:
+            return line
+    return ""
+
+
+def _extract_local_sections(text: str) -> tuple[str, str]:
+    """Extrai objetivo (target_role) e resumo (summary) por cabeçalhos comuns de currículo."""
+    section: str | None = None
+    obj_lines: list[str] = []
+    sum_lines: list[str] = []
+    for raw_line in (text or "").splitlines():
+        line = " ".join(raw_line.split())
+        if not line:
+            continue
+        norm_hdr = normalize_text(line).rstrip(":")
+        if norm_hdr in _OBJECTIVE_HEADERS:
+            section = "objetivo"
+            continue
+        if norm_hdr in _SUMMARY_HEADERS:
+            section = "resumo"
+            continue
+        if norm_hdr in _OTHER_SECTION_HEADERS:
+            section = None
+            continue
+        if section == "objetivo":
+            obj_lines.append(line)
+        elif section == "resumo":
+            sum_lines.append(line)
+
+    target_role = ""
+    if obj_lines:
+        first = re.split(r"[|•·]", obj_lines[0])[0].strip()
+        target_role = first[:120]
+    summary = " ".join(sum_lines).strip()
+    return target_role, summary
+
+
+def _extract_local_levels(target_role: str, summary: str) -> list[str]:
+    for source in (target_role, summary):
+        norm = normalize_text(source)
+        if not norm:
+            continue
+        levels: list[str] = []
+        if re.search(r"\b(?:junior|jr)\b", norm):
+            levels.append("junior")
+        if re.search(r"\bpleno\b", norm):
+            levels.append("pleno")
+        if re.search(r"\b(?:senior|sr)\b", norm):
+            levels.append("senior")
+        if re.search(r"\b(?:estagio|estagiario|estagiaria|intern)\b", norm):
+            levels.append("estagio")
+        if levels:
+            return levels
+    return []
+
+
 def local_proposal(text: str) -> dict[str, Any]:
-    """Proposta sem IA: tecnologias reconhecidas pelo catálogo das trilhas e trilhas sugeridas."""
-    norm = normalize_text(text or "")
+    """Proposta sem IA: tecnologias reconhecidas pelo catálogo das trilhas, dados básicos e trilhas sugeridas."""
+    raw_text = text or ""
+    norm = normalize_text(raw_text)
     skills: list[str] = []
     per_track: list[tuple[int, int, str]] = []  # (soma dos pesos, ordem, id)
     if norm:
@@ -191,8 +1039,18 @@ def local_proposal(text: str) -> dict[str, Any]:
             if hits >= MIN_SKILLS_PER_TRACK and has_core:
                 per_track.append((weight, -order, track_id))
     per_track.sort(reverse=True)
+    target_role, summary = _extract_local_sections(raw_text)
     return clean_proposal(
-        {"core_skills": _readable_skills(skills), "tracks": [tid for _h, _o, tid in per_track[:MAX_SUGGESTED_TRACKS]]}
+        {
+            "name": _extract_local_name(raw_text),
+            "target_role": target_role,
+            "location": _extract_local_location(raw_text),
+            "summary": summary,
+            "core_skills": _readable_skills(skills),
+            "languages": _extract_local_languages(norm),
+            "tracks": [tid for _h, _o, tid in per_track[:MAX_SUGGESTED_TRACKS]],
+            "target_levels": _extract_local_levels(target_role, summary),
+        }
     )
 
 
@@ -272,6 +1130,7 @@ LOCAL_ONLY_WARNING = (
 )
 IMPORT_GEMINI_BUDGET_SECONDS = 50.0
 GEMINI_FALLBACK_WARNING = "O Gemini não respondeu agora; usei a leitura local do Word."
+GEMINI_FALLBACK_PDF_WARNING = "O Gemini não respondeu agora; usei a leitura local do PDF."
 
 
 @dataclass
@@ -315,20 +1174,26 @@ def import_resume(
     track_ids = list(get_tracks())
 
     if kind == "pdf":
-        if not has_key:
-            raise ResumeImportError(
-                HTTPStatus.BAD_REQUEST,
-                "Para ler PDF, configure a chave do Gemini em Ajustes ou envie o currículo em Word (.docx).",
-            )
-        client = client_factory(settings.gemini_api_key, settings.gemini_model)
-        try:
-            raw = client.extract_profile(pdf_bytes=data, track_ids=track_ids, levels=list(LEVELS))
-        except (GeminiAPIError, OSError):
-            raise ResumeImportError(
-                HTTPStatus.BAD_GATEWAY,
-                "O Gemini não conseguiu ler este PDF agora. Tente de novo ou envie em Word (.docx).",
-            ) from None
-        return ImportResult(clean_proposal(raw), "gemini", [])
+        if use_ai and has_key:
+            client = client_factory(settings.gemini_api_key, settings.gemini_model)
+            try:
+                raw = client.extract_profile(pdf_bytes=data, track_ids=track_ids, levels=list(LEVELS))
+                return ImportResult(clean_proposal(raw), "gemini", [])
+            except (GeminiAPIError, OSError):
+                text = extract_pdf_text(data)
+                if sum(ch.isalpha() for ch in text) >= MIN_PDF_ALPHA_CHARS:
+                    return ImportResult(local_proposal(text), "local", [GEMINI_FALLBACK_PDF_WARNING, LOCAL_ONLY_WARNING])
+                raise ResumeImportError(
+                    HTTPStatus.BAD_GATEWAY,
+                    "O Gemini não conseguiu ler este PDF agora. Tente de novo ou envie em Word (.docx).",
+                ) from None
+        text = extract_pdf_text(data)
+        if sum(ch.isalpha() for ch in text) >= MIN_PDF_ALPHA_CHARS:
+            return ImportResult(local_proposal(text), "local", [LOCAL_ONLY_WARNING])
+        raise ResumeImportError(
+            HTTPStatus.BAD_REQUEST,
+            "Não consegui ler texto deste PDF sem IA (pode ser escaneado). Configure a chave do Gemini em Ajustes ou envie em Word (.docx).",
+        )
 
     text = extract_docx_text(data)
     if use_ai and has_key:

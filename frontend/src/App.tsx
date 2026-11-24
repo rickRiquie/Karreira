@@ -77,7 +77,10 @@ export function App() {
             profile={k.profile}
             tracks={k.tracks}
             onSave={k.handleSaveProfile}
+            onSaveAndSearch={k.handleSaveProfileAndSearch}
             geminiConfigured={Boolean(k.health?.gemini_configured)}
+            autoOpenImportSeq={k.importResumeSeq}
+            onAutoOpenImportHandled={k.clearResumeImport}
           />
         )}
 
@@ -113,6 +116,7 @@ export function App() {
         onToggleTheme={() => setThemeChoice(nextThemeChoice(themeChoice))}
         onOpenManual={() => k.setManualModalOpen(true)}
         onStartSearch={k.handleStartSearch}
+        onImportResume={k.openResumeImport}
       />
 
       {k.manualModalOpen && (

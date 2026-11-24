@@ -10,6 +10,8 @@ export const GEMINI_NOTICE =
   "O arquivo será enviado ao Google Gemini para ser lido. Ele não fica guardado no Karreira.";
 export const LOCAL_NOTICE =
   "Leitura local: vou reconhecer as tecnologias e sugerir trilhas. Nome, resumo e experiências você confere depois.";
+export const LOCAL_PDF_NOTICE =
+  "Leitura local do PDF (sem IA): vou reconhecer tecnologias, idiomas e cidade; se for PDF escaneado, configure o Gemini ou envie em Word (.docx).";
 
 /** Campos que se juntam ao que já existe (os outros substituem). */
 const MERGED = new Set<FieldKey>(["skills", "differentials", "tracks", "languages"]);
@@ -20,7 +22,7 @@ type Stage =
   | { kind: "idle" }
   | { kind: "confirm"; file: File; type: "pdf" | "docx" }
   | { kind: "reading" }
-  | { kind: "preview"; result: ResumeImportResponse; checked: Set<FieldKey> };
+  | { kind: "preview"; result: ResumeImportResponse; checked: Set<FieldKey>; replaceTracks: boolean };
 
 function readAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -47,10 +49,10 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="k-panel w-full h-full sm:h-auto sm:max-h-[86vh] sm:max-w-xl sm:rounded-2xl overflow-y-auto k-scroll p-5 sm:p-6 space-y-4"
+        className="k-panel w-full h-full sm:h-auto sm:max-h-[86vh] sm:max-w-xl sm:rounded-2xl overflow-y-auto k-scroll p-5 sm:p-6 flex flex-col gap-4"
       >
         <div className="flex items-start justify-between gap-3">
-          <h2 id={titleId} className="k-display text-base font-extrabold text-[var(--k-ink)] m-0">
+          <h2 id={titleId} className="k-display text-lg font-extrabold text-[var(--k-ink)] m-0">
             {title}
           </h2>
           <button
@@ -69,9 +71,9 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
 }
 
 const btnPrimary =
-  "px-4 py-2 rounded-full text-xs font-semibold cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)]";
+  "px-4 py-2 rounded-full text-sm font-semibold cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)]";
 const btnGhost =
-  "px-4 py-2 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink)]";
+  "px-4 py-2 rounded-full text-sm font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink)]";
 
 /** Botão "Importar currículo" + aviso antes de enviar + prévia campo a campo. */
 export function ResumeImportFlow({
@@ -80,22 +82,46 @@ export function ResumeImportFlow({
   current,
   onImport,
   onApply,
+  onApplyAndSearch,
+  autoOpenSeq = 0,
+  onAutoOpenHandled,
 }: {
   geminiConfigured: boolean;
   trackNames: Record<string, string>;
   current: MergeForm;
   onImport: (body: ImportRequest) => Promise<ResumeImportResponse>;
   onApply: (next: MergeForm) => void;
+  onApplyAndSearch?: (next: MergeForm) => Promise<void> | void;
+  autoOpenSeq?: number;
+  onAutoOpenHandled?: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const lastSeqRef = useRef(0);
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
   const [localOnly, setLocalOnly] = useState(false);
+  const [applyingSearch, setApplyingSearch] = useState(false);
   const [error, setError] = useState("");
   // O formulário pode mudar enquanto o currículo é lido: a prévia sempre compara com o valor atual.
   const currentRef = useRef(current);
   currentRef.current = current;
+
+  useEffect(() => {
+    if (autoOpenSeq === 0) {
+      lastSeqRef.current = 0;
+      return;
+    }
+    if (autoOpenSeq !== lastSeqRef.current) {
+      lastSeqRef.current = autoOpenSeq;
+      inputRef.current?.click();
+      onAutoOpenHandled?.();
+    }
+  }, [autoOpenSeq, onAutoOpenHandled]);
+
+  const replaceTracks = stage.kind === "preview" ? stage.replaceTracks : false;
   const rows: PreviewRow[] =
-    stage.kind === "preview" ? buildPreviewRows(current, stage.result.proposal, trackNames) : [];
+    stage.kind === "preview"
+      ? buildPreviewRows(current, stage.result.proposal, trackNames, { replaceTracks })
+      : [];
 
   const close = () => setStage({ kind: "idle" });
 
@@ -121,17 +147,37 @@ export function ResumeImportFlow({
     try {
       const content_base64 = await readAsBase64(file);
       const result = await onImport({ filename: file.name, content_base64, use_ai: useAi });
-      const initial = buildPreviewRows(currentRef.current, result.proposal, trackNames);
+      const cur = currentRef.current;
+      const proposalTracks = result.proposal.tracks;
+      const noIntersection = cur.tracks.every((t) => !proposalTracks.includes(t));
+      const initialReplace = proposalTracks.length > 0 && (!cur.skills.trim() || noIntersection);
+      const initial = buildPreviewRows(cur, result.proposal, trackNames, { replaceTracks: initialReplace });
       setStage({
         kind: "preview",
         result,
         checked: new Set(initial.filter((r) => r.defaultChecked).map((r) => r.key)),
+        replaceTracks: initialReplace,
       });
     } catch (err) {
       setStage({ kind: "idle" });
       setError(err instanceof Error ? err.message : String(err));
     }
   };
+
+  const hasTrackOutsideProposal =
+    stage.kind === "preview" &&
+    stage.result.proposal.tracks.length > 0 &&
+    current.tracks.some((t) => !stage.result.proposal.tracks.includes(t));
+
+  const visibleKeys =
+    stage.kind === "preview"
+      ? [...stage.checked].filter((k) => rows.some((r) => r.key === k))
+      : [];
+  const nextPreview =
+    stage.kind === "preview"
+      ? applyRows(current, stage.result.proposal, visibleKeys, { replaceTracks })
+      : null;
+  const canSaveAndSearch = Boolean(nextPreview?.name.trim() && nextPreview?.targetRole.trim());
 
   return (
     <>
@@ -168,43 +214,31 @@ export function ResumeImportFlow({
           <p className="text-xs text-[var(--k-ink-2)] m-0">
             Arquivo: <strong className="text-[var(--k-ink)]">{stage.file.name}</strong>
           </p>
-          {stage.type === "pdf" && !geminiConfigured ? (
-            <>
-              <p className="text-sm text-[var(--k-ink)] m-0">
-                Para ler PDF eu preciso da chave do Gemini. Configure em Ajustes ou envie o currículo em Word
-                (.docx).
-              </p>
-              <div className="flex justify-end">
-                <button type="button" className={btnGhost} onClick={close}>
-                  Cancelar
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="text-sm text-[var(--k-ink)] m-0">
-                {geminiConfigured && !(stage.type === "docx" && localOnly) ? GEMINI_NOTICE : LOCAL_NOTICE}
-              </p>
-              {stage.type === "docx" && geminiConfigured && (
-                <label className="flex items-center gap-2 text-xs text-[var(--k-ink-2)] cursor-pointer">
-                  <input type="checkbox" checked={localOnly} onChange={(e) => setLocalOnly(e.target.checked)} />
-                  Só leitura local
-                </label>
-              )}
-              <div className="flex justify-end gap-2">
-                <button type="button" className={btnGhost} onClick={close}>
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  className={btnPrimary}
-                  onClick={() => void send(stage.file, geminiConfigured && !localOnly)}
-                >
-                  Enviar
-                </button>
-              </div>
-            </>
+          <p className="text-sm text-[var(--k-ink)] m-0">
+            {geminiConfigured && !localOnly
+              ? GEMINI_NOTICE
+              : stage.type === "pdf"
+                ? LOCAL_PDF_NOTICE
+                : LOCAL_NOTICE}
+          </p>
+          {geminiConfigured && (
+            <label className="flex items-center gap-2 text-xs text-[var(--k-ink-2)] cursor-pointer">
+              <input type="checkbox" checked={localOnly} onChange={(e) => setLocalOnly(e.target.checked)} />
+              Só leitura local
+            </label>
           )}
+          <div className="flex justify-end gap-2">
+            <button type="button" className={btnGhost} onClick={close}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className={btnPrimary}
+              onClick={() => void send(stage.file, geminiConfigured && !localOnly)}
+            >
+              Enviar
+            </button>
+          </div>
         </Dialog>
       )}
 
@@ -223,23 +257,42 @@ export function ResumeImportFlow({
           {stage.result.warnings.map((w) => (
             <p
               key={w}
-              className="m-0 px-3 py-2 rounded-xl text-xs bg-[var(--k-warm-soft)] text-[var(--k-ink)]"
+              className="m-0 px-3.5 py-2.5 rounded-xl text-sm leading-relaxed bg-[var(--k-warm-soft)] text-[var(--k-ink)]"
             >
               {w}
             </p>
           ))}
+          {hasTrackOutsideProposal && (
+            <label className="flex items-center gap-2 text-sm text-[var(--k-ink-2)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={stage.replaceTracks}
+                onChange={(e) => {
+                  const nextReplace = e.target.checked;
+                  const nextRows = buildPreviewRows(current, stage.result.proposal, trackNames, {
+                    replaceTracks: nextReplace,
+                  });
+                  const nextChecked = new Set(stage.checked);
+                  if (nextRows.some((r) => r.key === "tracks")) nextChecked.add("tracks");
+                  setStage({ ...stage, replaceTracks: nextReplace, checked: nextChecked });
+                }}
+              />
+              Substituir áreas atuais pelas do currículo
+            </label>
+          )}
           {rows.length === 0 ? (
             <p className="text-sm text-[var(--k-ink-2)] m-0">
               Não achei nada novo em relação ao seu perfil atual.
             </p>
           ) : (
-            <ul className="list-none m-0 p-0 space-y-2">
+            <ul className="list-none m-0 p-0 flex flex-col gap-3">
               {rows.map((row) => {
                 const on = stage.checked.has(row.key);
+                const merged = MERGED.has(row.key) && !(row.key === "tracks" && stage.replaceTracks);
                 return (
                   <li key={row.key}>
                     <label
-                      className={`flex items-start gap-3 p-3 rounded-xl cursor-pointer border transition-colors ${
+                      className={`flex items-start gap-3 p-3.5 rounded-xl cursor-pointer border transition-colors ${
                         on
                           ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)]"
                           : "bg-[var(--k-surface-2)] border-[var(--k-border)]"
@@ -247,7 +300,7 @@ export function ResumeImportFlow({
                     >
                       <input
                         type="checkbox"
-                        className="mt-0.5"
+                        className="mt-1"
                         checked={on}
                         onChange={() => {
                           const next = new Set(stage.checked);
@@ -256,19 +309,19 @@ export function ResumeImportFlow({
                           setStage({ ...stage, checked: next });
                         }}
                       />
-                      <span className="min-w-0 text-xs space-y-1">
-                        <strong className="block text-[var(--k-ink)]">{row.label}</strong>
+                      <span className="min-w-0 text-sm leading-relaxed flex flex-col gap-1">
+                        <strong className="block text-[15px] text-[var(--k-ink)]">{row.label}</strong>
                         {row.current && (
                           <span
                             className={`block text-[var(--k-ink-muted)] break-words ${
-                              MERGED.has(row.key) ? "" : "line-through decoration-1"
+                              merged ? "" : "line-through decoration-1"
                             }`}
                           >
                             {row.current}
                           </span>
                         )}
                         <span className="block text-[var(--k-ink)] break-words">
-                          {MERGED.has(row.key) ? "+ " : ""}
+                          {merged ? "+ " : ""}
                           {row.proposed}
                         </span>
                       </span>
@@ -278,22 +331,47 @@ export function ResumeImportFlow({
               })}
             </ul>
           )}
-          <div className="flex justify-end gap-2 pt-1">
-            <button type="button" className={btnGhost} onClick={close}>
+          {onApplyAndSearch && rows.length > 0 && !canSaveAndSearch && (
+            <p className="text-xs text-[var(--k-ink-muted)] m-0">
+              Para salvar e buscar direto, preencha nome e cargo antes ou complete no perfil depois de aplicar.
+            </p>
+          )}
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <button type="button" className={btnGhost} disabled={applyingSearch} onClick={close}>
               Cancelar
             </button>
             <button
               type="button"
-              className={btnPrimary}
-              disabled={rows.length === 0}
+              className={onApplyAndSearch && canSaveAndSearch ? btnGhost : btnPrimary}
+              disabled={rows.length === 0 || applyingSearch}
               onClick={() => {
-                const visible = new Set(rows.map((r) => r.key));
-                onApply(applyRows(current, stage.result.proposal, [...stage.checked].filter((k) => visible.has(k))));
+                if (nextPreview) onApply(nextPreview);
                 close();
               }}
             >
               Aplicar ao perfil
             </button>
+            {onApplyAndSearch && canSaveAndSearch && nextPreview && (
+              <button
+                type="button"
+                className={btnPrimary}
+                disabled={rows.length === 0 || applyingSearch}
+                onClick={async () => {
+                  setApplyingSearch(true);
+                  try {
+                    await onApplyAndSearch(nextPreview);
+                    close();
+                  } catch (err) {
+                    setStage({ kind: "idle" });
+                    setError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setApplyingSearch(false);
+                  }
+                }}
+              >
+                {applyingSearch ? "Salvando e buscando..." : "Aplicar e buscar vagas"}
+              </button>
+            )}
           </div>
         </Dialog>
       )}

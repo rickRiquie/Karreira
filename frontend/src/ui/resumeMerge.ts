@@ -13,15 +13,22 @@ export type MergeForm = {
   skills: string;
   tracks: string[];
   levels: string[];
+  cities?: string;
+  states?: string;
   differentials: string[];
   languages: Record<string, string>;
   experience: ResumeProposal["experience"];
+};
+
+export type MergeOptions = {
+  replaceTracks?: boolean;
 };
 
 export type FieldKey =
   | "name"
   | "targetRole"
   | "location"
+  | "localRegion"
   | "summary"
   | "skills"
   | "differentials"
@@ -46,6 +53,99 @@ const norm = (s: string) =>
     .replace(/[̀-ͯ]/g, "")
     .trim()
     .toLocaleLowerCase("pt-BR");
+
+const STATE_NAME_TO_UF: Record<string, string> = {
+  ac: "AC",
+  acre: "AC",
+  al: "AL",
+  alagoas: "AL",
+  ap: "AP",
+  amapa: "AP",
+  am: "AM",
+  amazonas: "AM",
+  ba: "BA",
+  bahia: "BA",
+  ce: "CE",
+  ceara: "CE",
+  df: "DF",
+  "distrito federal": "DF",
+  es: "ES",
+  "espirito santo": "ES",
+  go: "GO",
+  goias: "GO",
+  ma: "MA",
+  maranhao: "MA",
+  mt: "MT",
+  "mato grosso": "MT",
+  ms: "MS",
+  "mato grosso do sul": "MS",
+  mg: "MG",
+  "minas gerais": "MG",
+  pa: "PA",
+  para: "PA",
+  pb: "PB",
+  paraiba: "PB",
+  pr: "PR",
+  parana: "PR",
+  pe: "PE",
+  pernambuco: "PE",
+  pi: "PI",
+  piaui: "PI",
+  rj: "RJ",
+  "rio de janeiro": "RJ",
+  rn: "RN",
+  "rio grande do norte": "RN",
+  rs: "RS",
+  "rio grande do sul": "RS",
+  ro: "RO",
+  rondonia: "RO",
+  rr: "RR",
+  roraima: "RR",
+  sc: "SC",
+  "santa catarina": "SC",
+  sp: "SP",
+  "sao paulo": "SP",
+  se: "SE",
+  sergipe: "SE",
+  to: "TO",
+  tocantins: "TO",
+};
+
+const GENERIC_LOCATIONS = new Set([
+  "remoto",
+  "remote",
+  "home office",
+  "home-office",
+  "brasil",
+  "brazil",
+  "anywhere",
+  "global",
+  "worldwide",
+  "hibrido",
+  "presencial",
+]);
+
+/** Extrai { city, state } de textos como 'Curitiba - PR, Brasil' ou 'Santos, São Paulo'. */
+export function parseBrazilianLocation(raw: string): { city: string; state: string } | null {
+  const cleaned = raw
+    .trim()
+    .replace(/(?:\s*[-–,/|]\s*|\s+)(?:brasil|brazil|br)\s*$/i, "")
+    .trim();
+  if (!cleaned || GENERIC_LOCATIONS.has(norm(cleaned))) return null;
+
+  const sepMatch = cleaned.match(/^(.+?)\s*(?:[-–,/|])\s*([^–,/|()]+)$/);
+  const parenMatch = cleaned.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
+  const match = sepMatch || parenMatch;
+  if (!match) return null;
+
+  const city = match[1].trim();
+  const stateRaw = match[2].trim();
+  if (!city || GENERIC_LOCATIONS.has(norm(city))) return null;
+
+  const uf = STATE_NAME_TO_UF[norm(stateRaw)];
+  if (!uf) return null;
+  return { city, state: uf };
+}
 
 export function splitSkills(value: string): string[] {
   return value
@@ -89,7 +189,8 @@ function mergedLanguages(current: Record<string, string>, proposed: Record<strin
 export function buildPreviewRows(
   form: MergeForm,
   p: ResumeProposal,
-  trackNames: Record<string, string>
+  trackNames: Record<string, string>,
+  opts?: MergeOptions
 ): PreviewRow[] {
   const rows: PreviewRow[] = [];
 
@@ -101,6 +202,33 @@ export function buildPreviewRows(
   text("name", "Nome", form.name, p.name);
   text("targetRole", "Cargo", form.targetRole, p.target_role);
   text("location", "Cidade", form.location, p.location);
+
+  if (form.cities !== undefined) {
+    const loc = parseBrazilianLocation(p.location);
+    if (loc) {
+      const currentCities = splitSkills(form.cities);
+      const currentStates = splitSkills(form.states || "");
+      const hasCity = currentCities.some((c) => norm(c) === norm(loc.city));
+      const hasState = currentStates.some((s) => (STATE_NAME_TO_UF[norm(s)] || norm(s).toUpperCase()) === loc.state);
+      if (!hasCity || !hasState) {
+        const curCitiesText = currentCities.join(", ");
+        const curStatesText = currentStates.join(", ");
+        const currentLabel = curCitiesText
+          ? curStatesText
+            ? `${curCitiesText} (${curStatesText})`
+            : curCitiesText
+          : curStatesText;
+        rows.push({
+          key: "localRegion",
+          label: "Filtro híbrido/presencial",
+          current: currentLabel,
+          proposed: `${loc.city} (${loc.state})`,
+          defaultChecked: !form.cities.trim(),
+        });
+      }
+    }
+  }
+
   text("summary", "Resumo", form.summary, p.summary);
 
   const currentSkills = splitSkills(form.skills);
@@ -126,18 +254,33 @@ export function buildPreviewRows(
     });
   }
 
-  const addTracks = p.tracks
-    .filter((t) => !form.tracks.includes(t))
-    .slice(0, Math.max(0, MAX_TRACKS - form.tracks.length));
-  if (addTracks.length) {
-    const name = (id: string) => trackNames[id] || id;
-    rows.push({
-      key: "tracks",
-      label: "Trilhas",
-      current: form.tracks.map(name).join(", "),
-      proposed: addTracks.map(name).join(", "),
-      defaultChecked: true,
-    });
+  const name = (id: string) => trackNames[id] || id;
+  if (opts?.replaceTracks && p.tracks.length > 0) {
+    const nextTracks = p.tracks.slice(0, MAX_TRACKS);
+    const sameTracks =
+      nextTracks.length === form.tracks.length && nextTracks.every((t) => form.tracks.includes(t));
+    if (!sameTracks) {
+      rows.push({
+        key: "tracks",
+        label: "Trilhas",
+        current: form.tracks.map(name).join(", "),
+        proposed: nextTracks.map(name).join(", "),
+        defaultChecked: true,
+      });
+    }
+  } else {
+    const addTracks = p.tracks
+      .filter((t) => !form.tracks.includes(t))
+      .slice(0, Math.max(0, MAX_TRACKS - form.tracks.length));
+    if (addTracks.length) {
+      rows.push({
+        key: "tracks",
+        label: "Trilhas",
+        current: form.tracks.map(name).join(", "),
+        proposed: addTracks.map(name).join(", "),
+        defaultChecked: true,
+      });
+    }
   }
 
   const sameLevels =
@@ -190,12 +333,24 @@ export function buildPreviewRows(
   return rows;
 }
 
-export function applyRows(form: MergeForm, p: ResumeProposal, keys: FieldKey[]): MergeForm {
+export function applyRows(
+  form: MergeForm,
+  p: ResumeProposal,
+  keys: FieldKey[],
+  opts?: MergeOptions
+): MergeForm {
   const next: MergeForm = { ...form };
   const on = new Set(keys);
   if (on.has("name") && p.name.trim()) next.name = p.name.trim();
   if (on.has("targetRole") && p.target_role.trim()) next.targetRole = p.target_role.trim();
   if (on.has("location") && p.location.trim()) next.location = p.location.trim();
+  if (on.has("localRegion") && form.cities !== undefined) {
+    const loc = parseBrazilianLocation(p.location);
+    if (loc) {
+      next.cities = loc.city;
+      next.states = loc.state;
+    }
+  }
   if (on.has("summary") && p.summary.trim()) next.summary = p.summary.trim();
   if (on.has("skills")) {
     const current = splitSkills(form.skills);
@@ -205,8 +360,12 @@ export function applyRows(form: MergeForm, p: ResumeProposal, keys: FieldKey[]):
     next.differentials = [...form.differentials, ...newItems(form.differentials, p.differentials)];
   }
   if (on.has("tracks")) {
-    const extra = p.tracks.filter((t) => !form.tracks.includes(t));
-    next.tracks = [...form.tracks, ...extra].slice(0, Math.max(MAX_TRACKS, form.tracks.length));
+    if (opts?.replaceTracks && p.tracks.length > 0) {
+      next.tracks = p.tracks.slice(0, MAX_TRACKS);
+    } else {
+      const extra = p.tracks.filter((t) => !form.tracks.includes(t));
+      next.tracks = [...form.tracks, ...extra].slice(0, Math.max(MAX_TRACKS, form.tracks.length));
+    }
   }
   if (on.has("levels") && p.target_levels.length) next.levels = [...p.target_levels];
   if (on.has("languages")) next.languages = mergedLanguages(form.languages, p.languages);

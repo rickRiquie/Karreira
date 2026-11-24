@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ResumeProposal } from "../../types";
-import { applyRows, buildPreviewRows, MAX_TRACKS, type MergeForm } from "../resumeMerge";
+import { applyRows, buildPreviewRows, MAX_TRACKS, parseBrazilianLocation, type MergeForm } from "../resumeMerge";
 
 const TRACK_NAMES: Record<string, string> = {
   "backend-python": "Back-end Python",
@@ -145,5 +145,40 @@ describe("prévia do currículo", () => {
     const rows = buildPreviewRows(form({ levels: [] }), proposal({ target_levels: ["pleno"] }), TRACK_NAMES);
     expect(row(rows, "levels")?.defaultChecked).toBe(true);
     expect(applyRows(form(), proposal({ target_levels: ["pleno"] }), ["levels"]).levels).toEqual(["pleno"]);
+  });
+
+  it("parseBrazilianLocation reconhece cidade e UF/estado e ignora termos genéricos", () => {
+    expect(parseBrazilianLocation("Curitiba - PR, Brasil")).toEqual({ city: "Curitiba", state: "PR" });
+    expect(parseBrazilianLocation("Santos, São Paulo")).toEqual({ city: "Santos", state: "SP" });
+    expect(parseBrazilianLocation("Florianópolis/SC")).toEqual({ city: "Florianópolis", state: "SC" });
+    expect(parseBrazilianLocation("Porto Alegre (RS)")).toEqual({ city: "Porto Alegre", state: "RS" });
+    expect(parseBrazilianLocation("Remoto - Brasil")).toBeNull();
+  });
+
+  it("localRegion sugere cidades/estados quando vazios e aplica", () => {
+    const f = form({ cities: "", states: "" });
+    const p = proposal({ location: "Curitiba - PR, Brasil" });
+    const rows = buildPreviewRows(f, p, TRACK_NAMES);
+    const r = row(rows, "localRegion");
+    expect(r).toMatchObject({ current: "", proposed: "Curitiba (PR)", defaultChecked: true });
+    const applied = applyRows(f, p, ["localRegion"]);
+    expect(applied.cities).toBe("Curitiba");
+    expect(applied.states).toBe("PR");
+
+    const filled = form({ cities: "Campinas", states: "SP" });
+    const rFilled = row(buildPreviewRows(filled, p, TRACK_NAMES), "localRegion");
+    expect(rFilled).toMatchObject({ current: "Campinas (SP)", proposed: "Curitiba (PR)", defaultChecked: false });
+
+    const already = form({ cities: "Curitiba", states: "PR" });
+    expect(row(buildPreviewRows(already, p, TRACK_NAMES), "localRegion")).toBeUndefined();
+  });
+
+  it("replaceTracks substitui as trilhas atuais pelas do currículo", () => {
+    const f = form({ tracks: ["backend-python"] });
+    const p = proposal({ tracks: ["dados", "qa"] });
+    const rows = buildPreviewRows(f, p, TRACK_NAMES, { replaceTracks: true });
+    expect(row(rows, "tracks")?.proposed).toBe("Dados, QA");
+    const next = applyRows(f, p, ["tracks"], { replaceTracks: true });
+    expect(next.tracks).toEqual(["dados", "qa"]);
   });
 });

@@ -247,13 +247,37 @@ describe("perfil", () => {
     expect(node).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("salva com as áreas e níveis novos", async () => {
-    const onSave = renderProfile();
+  it("salva com as áreas e níveis novos e remove search_queries legado", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const legacyProfile = {
+      ...profile,
+      search_queries: ["Node legado"],
+      preferences: { ...profile.preferences, search_queries: ["Node legado"] },
+    };
+    render(<ProfileScreen profile={legacyProfile} tracks={tracks} onSave={onSave} />);
     fireEvent.click(screen.getByRole("button", { name: /Front-end/ }));
     fireEvent.click(screen.getByRole("button", { name: "Salvar perfil" }));
     await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "Salvar perfil" })).not.toBeDisabled());
     expect(onSave.mock.calls[0][0].preferences.tracks).toEqual(["backend-node", "frontend"]);
+    expect(onSave.mock.calls[0][0].preferences.search_queries).toBeUndefined();
+    expect(onSave.mock.calls[0][0].search_queries).toBeUndefined();
+  });
+
+  it("barra de alterações permite salvar e buscar vagas", async () => {
+    const onSaveAndSearch = vi.fn().mockResolvedValue(undefined);
+    render(<ProfileScreen profile={profile} tracks={tracks} onSave={vi.fn()} onSaveAndSearch={onSaveAndSearch} />);
+    fireEvent.click(screen.getByRole("button", { name: /Front-end/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Salvar e buscar vagas" }));
+    await vi.waitFor(() => expect(onSaveAndSearch).toHaveBeenCalled());
+  });
+
+  it("estado vazio da lista de vagas oferece botão Importar currículo", () => {
+    const openResumeImport = vi.fn();
+    const kEmpty = makeKarreiraState({ jobs: [], openResumeImport });
+    render(<JobsScreen k={kEmpty} profile={profile} tracks={tracks} />);
+    fireEvent.click(screen.getByRole("button", { name: "Importar currículo" }));
+    expect(openResumeImport).toHaveBeenCalled();
   });
 });
 

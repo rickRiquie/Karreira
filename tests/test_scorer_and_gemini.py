@@ -148,6 +148,21 @@ class TestScorerAndGemini(unittest.TestCase):
         self.assertNotIn("Inglês", heuristic_analyze(job, fluent).gaps)
         self.assertLess(heuristic_analyze(job, basic).match_score, heuristic_analyze(job, fluent).match_score + 1)
 
+    def test_english_gap_accepts_qualified_variants_and_rejects_negations(self) -> None:
+        job = {
+            "title": "Junior Node.js Engineer",
+            "company": "Global",
+            "seniority": "junior",
+            "modality": "remoto_internacional",
+            "description": "You will build APIs with Node.js and TypeScript with our team. We value experience.",
+        }
+        for label in ("Avançado (C1)", "B2", "Upper-Intermediate", "Fluente em conversação", "Proficiente", "Bilíngue"):
+            prof = {**self.profile, "languages": {"Inglês": label}}
+            self.assertNotIn("Inglês", heuristic_analyze(job, prof).gaps, msg=label)
+        for bad in ("Básico", "A2", "Não fluente", "Sem inglês"):
+            prof = {**self.profile, "languages": {"Inglês": bad}}
+            self.assertIn("Inglês", heuristic_analyze(job, prof).gaps, msg=bad)
+
     def test_winning_track_must_accept_the_job(self) -> None:
         profile = {
             **self.profile,

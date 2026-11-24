@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { Compass, Columns2, Kanban, LayoutGrid, Plus, Search, SunMoon, X } from "lucide-react";
+import { Compass, Columns2, FileUp, Kanban, LayoutGrid, Plus, Search, SunMoon, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Job, TabKey } from "../types";
 import type { ViewMode } from "../useKarreira";
@@ -17,6 +17,7 @@ interface CommandPaletteProps {
   onToggleTheme: () => void;
   onOpenManual: () => void;
   onStartSearch: () => void;
+  onImportResume?: () => void;
 }
 
 export function CommandPalette({
@@ -32,6 +33,7 @@ export function CommandPalette({
   onToggleTheme,
   onOpenManual,
   onStartSearch,
+  onImportResume,
 }: CommandPaletteProps) {
   const [input, setInput] = useState(query);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -90,6 +92,16 @@ export function CommandPalette({
           Icon: Compass,
           run: () => onStartSearch(),
         },
+        ...(onImportResume
+          ? [
+              {
+                id: "import-resume",
+                label: "Importar currículo (PDF ou Word)",
+                Icon: FileUp,
+                run: () => onImportResume(),
+              },
+            ]
+          : []),
         {
           id: "manual",
           label: "Adicionar vaga manual",
@@ -103,7 +115,7 @@ export function CommandPalette({
           run: () => onToggleTheme(),
         },
       ].filter((a) => !term || a.label.toLowerCase().includes(term)),
-    [term, viewMode, onNavigate, onChangeViewMode, onStartSearch, onOpenManual, onToggleTheme]
+    [term, viewMode, onNavigate, onChangeViewMode, onStartSearch, onImportResume, onOpenManual, onToggleTheme]
   );
 
   const submitQuery = () => {

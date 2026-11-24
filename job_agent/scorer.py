@@ -14,8 +14,12 @@ from job_agent.tracks import Track, resolve_tracks
 DEFAULT_PROFILE_SKILL_WEIGHT = 5
 ENGLISH_GAP_PENALTY = 10
 _LEVEL_INDEX = {level: idx for idx, level in enumerate(LEVELS)}
-_ENGLISH_KEYS = ("ingles", "english")
-_GOOD_ENGLISH = ("intermediario", "avancado", "fluente", "nativo", "intermediate", "advanced", "fluent", "native")
+_ENGLISH_KEY_RE = re.compile(r"\b(?:ingles|english)\b")
+_GOOD_ENGLISH_RE = re.compile(
+    r"\b(?:intermediario|intermediate|avancado|advanced|fluente|fluent|nativo|native|"
+    r"bilingue|bilingual|proficiente|proficient|profissional|professional|b2|c1|c2)\b"
+)
+_NEGATED_ENGLISH_RE = re.compile(r"\b(?:nao|sem)\s+(?:intermediario|avancado|fluente|ingles)\b")
 
 
 @dataclass
@@ -43,8 +47,10 @@ def _has_good_english(profile: dict[str, Any]) -> bool:
     if not isinstance(languages, dict):
         return False
     for key, value in languages.items():
-        if normalize_text(str(key)) in _ENGLISH_KEYS:
-            return normalize_text(str(value)) in _GOOD_ENGLISH
+        if _ENGLISH_KEY_RE.search(normalize_text(str(key))):
+            val_norm = normalize_text(str(value))
+            if _GOOD_ENGLISH_RE.search(val_norm) and not _NEGATED_ENGLISH_RE.search(val_norm):
+                return True
     return False
 
 

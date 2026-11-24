@@ -73,6 +73,7 @@ export function useKarreira() {
     type: "success" | "error";
   } | null>(null);
   const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [importResumeSeq, setImportResumeSeq] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const pollTimerRef = useRef<number | null>(null);
@@ -438,6 +439,35 @@ export function useKarreira() {
     }
   };
 
+  const handleSaveProfileAndSearch = async (nextProfile: Profile) => {
+    try {
+      const res = await api.saveProfile(nextProfile);
+      setProfile(res.profile);
+      pushToast("Perfil salvo. Iniciando busca...", "success");
+      try {
+        const pruned = await api.pruneJobs();
+        setStats(pruned.stats);
+        await loadJobs();
+      } catch {
+        // Limpeza opcional antes da nova busca
+      }
+      await handleStartSearch();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      pushToast(msg, "error");
+      throw err;
+    }
+  };
+
+  const openResumeImport = useCallback(() => {
+    setActiveTab("profile");
+    setImportResumeSeq((n) => n + 1);
+  }, []);
+
+  const clearResumeImport = useCallback(() => {
+    setImportResumeSeq(0);
+  }, []);
+
   const handleSaveSettings = async (payload: {
     gemini_api_key?: string;
     gemini_model?: string;
@@ -511,6 +541,9 @@ export function useKarreira() {
     detailFeedback,
     manualModalOpen,
     setManualModalOpen,
+    importResumeSeq,
+    openResumeImport,
+    clearResumeImport,
     toasts,
     searchInputRef,
     trackNames,
@@ -525,6 +558,7 @@ export function useKarreira() {
     handlePruneJobs,
     handleManualSubmit,
     handleSaveProfile,
+    handleSaveProfileAndSearch,
     handleSaveSettings,
     handleClearGemini,
     pushToast,
