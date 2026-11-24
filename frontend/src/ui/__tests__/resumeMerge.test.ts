@@ -108,6 +108,14 @@ describe("prévia do currículo", () => {
     expect(next.tracks.slice(0, 5)).toEqual(current);
   });
 
+  it("prévia de trilhas só lista as que cabem no limite", () => {
+    const current = ["backend-python", "frontend", "dados", "qa", "mobile"];
+    const rows = buildPreviewRows(form({ tracks: current }), proposal({ tracks: ["ux", "devops", "seguranca"] }), TRACK_NAMES);
+    expect(row(rows, "tracks")?.proposed).toBe("UX/UI");
+    const full = buildPreviewRows(form({ tracks: [...current, "ux"] }), proposal({ tracks: ["devops"] }), TRACK_NAMES);
+    expect(row(full, "tracks")).toBeUndefined();
+  });
+
   it("idiomas: o do currículo vence no mesmo idioma", () => {
     const next = applyRows(
       form({ languages: { Inglês: "básico" } }),

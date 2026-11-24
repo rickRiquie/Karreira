@@ -20,7 +20,7 @@ type Stage =
   | { kind: "idle" }
   | { kind: "confirm"; file: File; type: "pdf" | "docx" }
   | { kind: "reading" }
-  | { kind: "preview"; result: ResumeImportResponse; rows: PreviewRow[]; checked: Set<FieldKey> };
+  | { kind: "preview"; result: ResumeImportResponse; checked: Set<FieldKey> };
 
 function readAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -91,6 +91,11 @@ export function ResumeImportFlow({
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
   const [localOnly, setLocalOnly] = useState(false);
   const [error, setError] = useState("");
+  // O formulário pode mudar enquanto o currículo é lido: a prévia sempre compara com o valor atual.
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const rows: PreviewRow[] =
+    stage.kind === "preview" ? buildPreviewRows(current, stage.result.proposal, trackNames) : [];
 
   const close = () => setStage({ kind: "idle" });
 
@@ -116,12 +121,11 @@ export function ResumeImportFlow({
     try {
       const content_base64 = await readAsBase64(file);
       const result = await onImport({ filename: file.name, content_base64, use_ai: useAi });
-      const rows = buildPreviewRows(current, result.proposal, trackNames);
+      const initial = buildPreviewRows(currentRef.current, result.proposal, trackNames);
       setStage({
         kind: "preview",
         result,
-        rows,
-        checked: new Set(rows.filter((r) => r.defaultChecked).map((r) => r.key)),
+        checked: new Set(initial.filter((r) => r.defaultChecked).map((r) => r.key)),
       });
     } catch (err) {
       setStage({ kind: "idle" });
@@ -224,13 +228,13 @@ export function ResumeImportFlow({
               {w}
             </p>
           ))}
-          {stage.rows.length === 0 ? (
+          {rows.length === 0 ? (
             <p className="text-sm text-[var(--k-ink-2)] m-0">
               Não achei nada novo em relação ao seu perfil atual.
             </p>
           ) : (
             <ul className="list-none m-0 p-0 space-y-2">
-              {stage.rows.map((row) => {
+              {rows.map((row) => {
                 const on = stage.checked.has(row.key);
                 return (
                   <li key={row.key}>
@@ -281,9 +285,10 @@ export function ResumeImportFlow({
             <button
               type="button"
               className={btnPrimary}
-              disabled={stage.rows.length === 0}
+              disabled={rows.length === 0}
               onClick={() => {
-                onApply(applyRows(current, stage.result.proposal, [...stage.checked]));
+                const visible = new Set(rows.map((r) => r.key));
+                onApply(applyRows(current, stage.result.proposal, [...stage.checked].filter((k) => visible.has(k))));
                 close();
               }}
             >

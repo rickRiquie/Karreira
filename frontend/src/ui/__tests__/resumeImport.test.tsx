@@ -128,6 +128,22 @@ describe("importar currículo", () => {
     expect(screen.getByLabelText(/Máximo de anos/)).toHaveValue(0);
   });
 
+  it("prévia usa o perfil como está quando a leitura termina", async () => {
+    let resolve!: (r: ResumeImportResponse) => void;
+    const onImport = vi.fn(() => new Promise<ResumeImportResponse>((r) => (resolve = r)));
+    render(
+      <ProfileScreen profile={profile} tracks={tracks} onSave={vi.fn()} geminiConfigured onImport={onImport} />
+    );
+    pick("cv.pdf");
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    await waitFor(() => expect(onImport).toHaveBeenCalled());
+    fireEvent.change(screen.getByDisplayValue("Santos - SP"), { target: { value: "Recife - PE" } });
+    resolve({ proposal: proposal({ location: "Olinda - PE" }), source: "gemini", warnings: [] });
+    const preview = await screen.findByRole("dialog", { name: "O que encontrei no seu currículo" });
+    expect(within(preview).getByText("Recife - PE")).toBeInTheDocument();
+    expect(within(preview).queryByText("Santos - SP")).toBeNull();
+  });
+
   it("mostra erro do servidor", async () => {
     setup({ gemini: true, error: new Error("Gemini fora do ar") });
     pick("cv.pdf");

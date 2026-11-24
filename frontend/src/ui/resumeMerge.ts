@@ -126,7 +126,9 @@ export function buildPreviewRows(
     });
   }
 
-  const addTracks = p.tracks.filter((t) => !form.tracks.includes(t));
+  const addTracks = p.tracks
+    .filter((t) => !form.tracks.includes(t))
+    .slice(0, Math.max(0, MAX_TRACKS - form.tracks.length));
   if (addTracks.length) {
     const name = (id: string) => trackNames[id] || id;
     rows.push({
