@@ -12,6 +12,7 @@ import io
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from http import HTTPStatus
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
@@ -113,7 +114,7 @@ def extract_docx_text(data: bytes) -> str:
                 raise _invalid_docx()
             with zf.open(info) as fh:
                 raw = fh.read(MAX_DOCX_XML_BYTES + 1)
-    except zipfile.BadZipFile:
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, ValueError):
         raise _invalid_docx() from None
     if len(raw) > MAX_DOCX_XML_BYTES or _DANGEROUS_XML.search(raw):
         raise _invalid_docx()
@@ -227,6 +228,7 @@ LOCAL_ONLY_WARNING = (
     "Leitura local: vou reconhecer as tecnologias e sugerir trilhas. "
     "Nome, resumo e experiências você confere depois."
 )
+IMPORT_GEMINI_BUDGET_SECONDS = 50.0
 GEMINI_FALLBACK_WARNING = "O Gemini não respondeu agora; usei a leitura local do Word."
 
 
@@ -240,7 +242,11 @@ class ImportResult:
 def _default_client_factory(api_key: str, model: str) -> Any:
     from job_agent.gemini_client import GeminiClient
 
-    return GeminiClient(api_key=api_key, model=model, timeout=60, max_retries=1)
+    # O navegador desiste em 90 s: o import inteiro (com modelos alternativos) cabe em 50 s,
+    # para que o fallback local do Word chegue a tempo.
+    client = GeminiClient(api_key=api_key, model=model, timeout=35, max_retries=0)
+    client.max_total_seconds = IMPORT_GEMINI_BUDGET_SECONDS
+    return client
 
 
 def import_resume(

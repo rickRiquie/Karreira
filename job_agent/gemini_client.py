@@ -42,7 +42,7 @@ def _strip_www(host: str) -> str:
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _UNTRUSTED_TAG_RE = re.compile(
-    r"</?\s*(?:untrusted_job_data|system_instruction)\b[^>]*>", re.IGNORECASE
+    r"</?\s*(?:untrusted_job_data|untrusted_resume|system_instruction)\b[^>]*>", re.IGNORECASE
 )
 
 
@@ -253,6 +253,9 @@ class GeminiClient:
         self.model = (model or "gemini-3.5-flash-lite").strip()
         self.timeout = timeout
         self.max_retries = max_retries
+        # Orçamento total (s) para generateContent com modelos alternativos; None = sem limite.
+        self.max_total_seconds: float | None = None
+        self._deadline: float | None = None
 
     def _generate_content_with_fallback(self, body: dict[str, Any]) -> dict[str, Any]:
         """Executa generateContent tentando modelos alternativos em 404/429/503/timeout."""
@@ -265,8 +268,21 @@ class GeminiClient:
                 candidates.append(fb)
 
         has_tools = bool(body.get("tools"))
+        self._deadline = (
+            time.monotonic() + self.max_total_seconds if self.max_total_seconds is not None else None
+        )
+        try:
+            return self._try_candidates(candidates, body, has_tools)
+        finally:
+            self._deadline = None
+
+    def _try_candidates(
+        self, candidates: list[str], body: dict[str, Any], has_tools: bool
+    ) -> dict[str, Any]:
         last_err: GeminiAPIError | None = None
         for candidate_model in candidates:
+            if self._deadline is not None and time.monotonic() >= self._deadline:
+                break
             model_slug = quote(candidate_model, safe="-_.")
             try:
                 return self._request_json(
@@ -280,7 +296,8 @@ class GeminiClient:
                     continue
                 raise
 
-        assert last_err is not None
+        if last_err is None:
+            raise GeminiAPIError("Tempo esgotado ao aguardar a Gemini API.")
         raise last_err
 
     def _request_json(
@@ -305,7 +322,13 @@ class GeminiClient:
             # Chave como header "unredirected": nunca é reenviada se houver redirect
             add_headers_safely(req, {"x-goog-api-key": self.api_key})
             try:
-                with _open_gemini_request(req, timeout=self.timeout) as resp:
+                timeout: float = self.timeout
+                if self._deadline is not None:
+                    remaining = self._deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise GeminiAPIError("Tempo esgotado ao aguardar a Gemini API.")
+                    timeout = min(timeout, max(1.0, remaining))
+                with _open_gemini_request(req, timeout=timeout) as resp:
                     raw = _read_gemini_response_limited(resp).decode("utf-8", errors="replace")
                 try:
                     parsed_payload = json.loads(raw) if raw else {}
