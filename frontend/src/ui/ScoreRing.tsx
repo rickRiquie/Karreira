@@ -32,7 +32,8 @@ export function ScoreRing({ score, size = 56 }: { score: number; size?: number }
           strokeDasharray={full.toFixed(1)}
           strokeDashoffset={offset.toFixed(1)}
           transform="rotate(-90 28 28)"
-          className="transition-[stroke-dashoffset] duration-500 ease-out"
+          className="k-ring-fill transition-[stroke-dashoffset] duration-500 ease-out"
+          style={{ ["--k-ring-full" as string]: full.toFixed(1) }}
         />
       </svg>
       <span

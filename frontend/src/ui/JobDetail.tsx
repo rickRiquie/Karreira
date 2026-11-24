@@ -1,5 +1,5 @@
-import { AnimatePresence, motion } from "framer-motion";
-import { Bookmark, Check, Copy, ExternalLink, Sparkles, Trash2, X } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { Bookmark, Copy, ExternalLink, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Job, JobStatus } from "../types";
 import {
@@ -10,14 +10,8 @@ import {
   SOURCE_LABELS,
 } from "../utils";
 import { avatarFor, FIT_TEXT, scoreTone } from "./brand";
+import { CandidacyTrail } from "./CandidacyTrail";
 import { ScoreRing } from "./ScoreRing";
-
-const STEPS: Array<{ key: JobStatus; label: string }> = [
-  { key: "nova", label: "Nova" },
-  { key: "salva", label: "Salva" },
-  { key: "aplicada", label: "Aplicada" },
-  { key: "entrevista", label: "Entrevista" },
-];
 
 type CopilotTab = "summary" | "gaps" | "cv" | "pitch";
 
@@ -76,7 +70,6 @@ export function JobDetail({
   const place = modalityLabel(job.modality, job.location);
   const sourceLabel = SOURCE_LABELS[job.source] || job.source;
   const postedLabel = formatRelativeDate(job.published_at || job.created_at);
-  const stepIdx = STEPS.findIndex((s) => s.key === job.status);
 
   const copyPitch = async () => {
     if (!job.ai_pitch) return;
@@ -90,7 +83,7 @@ export function JobDetail({
   };
 
   return (
-    <section aria-label="Detalhe da vaga" className="space-y-5">
+    <section key={job.id} aria-label="Detalhe da vaga" className="k-cascade space-y-5">
       {/* Cabeçalho Editorial */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3.5 min-w-0 flex-1">
@@ -176,69 +169,7 @@ export function JobDetail({
         </div>
       </div>
 
-      {/* Stepper Visual Conectado */}
-      <div className="p-3.5 rounded-2xl bg-[var(--k-surface-2)] border border-[var(--k-border)]">
-        <div className="flex items-center justify-between mb-2.5">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--k-ink-muted)]">
-            Etapa da candidatura
-          </span>
-          <button
-            type="button"
-            onClick={() => onChangeStatus(job.id, job.status === "ignorada" ? "nova" : "ignorada")}
-            className="text-[11px] font-medium cursor-pointer bg-transparent border-0 p-0 text-[var(--k-ink-muted)] hover:text-[var(--k-ink)]"
-          >
-            {job.status === "ignorada" ? "Reativar vaga" : "Ignorar vaga"}
-          </button>
-        </div>
-
-        <ol aria-label="Etapa da candidatura" className="flex items-center list-none m-0 p-0">
-          {STEPS.map((s, idx) => {
-            const reached = stepIdx >= idx;
-            const current = job.status === s.key;
-            const lineDone = stepIdx > idx;
-            return (
-              <li
-                key={s.key}
-                className={`flex items-center ${idx < STEPS.length - 1 ? "flex-1 min-w-0" : "shrink-0"}`}
-              >
-                <button
-                  type="button"
-                  aria-pressed={current}
-                  onClick={() => onChangeStatus(job.id, s.key)}
-                  className="flex items-center gap-2 cursor-pointer bg-transparent border-0 p-0 shrink-0"
-                >
-                  <span
-                    className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold transition-all ${
-                      current
-                        ? "bg-[var(--k-primary)] text-[var(--k-on-primary)] ring-4 ring-[var(--k-primary-soft)]"
-                        : reached
-                          ? "bg-[var(--k-primary-bright)] text-[var(--k-on-primary)]"
-                          : "bg-[var(--k-surface)] border border-[var(--k-border)] text-[var(--k-ink-muted)]"
-                    }`}
-                  >
-                    {reached && !current ? <Check size={12} aria-hidden="true" /> : idx + 1}
-                  </span>
-                  <span
-                    className={`text-xs font-semibold hidden sm:inline ${
-                      current ? "text-[var(--k-ink)]" : "text-[var(--k-ink-muted)]"
-                    }`}
-                  >
-                    {s.label}
-                  </span>
-                </button>
-                {idx < STEPS.length - 1 && (
-                  <div
-                    className={`flex-1 h-[2px] mx-2 rounded-full transition-colors ${
-                      lineDone ? "bg-[var(--k-primary-bright)]" : "bg-[var(--k-border)]"
-                    }`}
-                    aria-hidden="true"
-                  />
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      </div>
+      <CandidacyTrail job={job} onChangeStatus={onChangeStatus} />
 
       {/* AI Copilot Bento */}
       <div className="rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-12 gap-4 items-center bg-[var(--k-primary-soft)] border border-[var(--k-border-strong)]">
@@ -503,15 +434,43 @@ export function JobDetail({
   );
 }
 
+/** Retângulo do card clicado, para o detalhe "crescer" a partir dele. */
+export type CardOrigin = { left: number; top: number; width: number; height: number };
+
+const DRAWER_MAX_REM = 42; // max-w-2xl
+
+function growFrom(origin: CardOrigin | null | undefined) {
+  if (!origin || typeof window === "undefined") return null;
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const vh = window.innerHeight;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const width = Math.min(vw, DRAWER_MAX_REM * rem);
+  const left = vw - width;
+  return {
+    x: origin.left - left,
+    y: origin.top,
+    scaleX: Math.max(0.05, origin.width / width),
+    scaleY: Math.max(0.05, origin.height / vh),
+    borderRadius: 18,
+    opacity: 1,
+  };
+}
+
 export function JobDetailDrawer({
   open,
   onClose,
+  origin,
   children,
 }: {
   open: boolean;
   onClose: () => void;
+  origin?: CardOrigin | null;
   children: React.ReactNode;
 }) {
+  const reduce = useReducedMotion();
+  const from = reduce ? null : growFrom(origin);
+  const settled = { x: 0, y: 0, scaleX: 1, scaleY: 1, borderRadius: 0, opacity: 1 };
+
   return (
     <AnimatePresence>
       {open && (
@@ -525,13 +484,28 @@ export function JobDetailDrawer({
             className="fixed inset-0 z-40 bg-black/55 backdrop-blur-xs"
           />
           <motion.aside
-            initial={{ opacity: 0, x: 42 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 42 }}
-            transition={{ type: "spring", stiffness: 360, damping: 34 }}
+            data-grow={from ? "card" : "slide"}
+            initial={from ?? (reduce ? { opacity: 0 } : { opacity: 0, x: 42 })}
+            animate={settled}
+            exit={from ?? (reduce ? { opacity: 0 } : { opacity: 0, x: 42 })}
+            transition={
+              from
+                ? { duration: 0.45, ease: [0.22, 1, 0.36, 1] }
+                : reduce
+                  ? { duration: 0.15 }
+                  : { type: "spring", stiffness: 360, damping: 34 }
+            }
+            style={{ transformOrigin: "0 0" }}
             className="fixed top-0 right-0 bottom-0 z-50 w-full max-w-2xl overflow-y-auto k-scroll p-5 sm:p-6 k-glass-drawer"
           >
-            {children}
+            <motion.div
+              initial={from ? { opacity: 0 } : false}
+              animate={{ opacity: 1 }}
+              exit={from ? { opacity: 0, transition: { duration: 0.1 } } : undefined}
+              transition={{ duration: 0.2, delay: from ? 0.22 : 0 }}
+            >
+              {children}
+            </motion.div>
           </motion.aside>
         </>
       )}

@@ -6,6 +6,8 @@ export const BRAND = {
   logoHorizontal: `${base}brand/logo-horizontal.png`,
   capyWaving: `${base}brand/mascot-front.png`,
   capyRunning: `${base}brand/mascot-running.png`,
+  capySleeping: `${base}brand/mascot-sleeping.png`,
+  capyCelebrating: `${base}brand/mascot-celebrating.png`,
 };
 
 const AVATARS = [
