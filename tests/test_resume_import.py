@@ -154,6 +154,12 @@ class TestProposal(unittest.TestCase):
         redundant = [s for s in skills if " / " in s and any(part.strip().lower() in picked for part in s.split(" / "))]
         self.assertEqual(redundant, [])
 
+    def test_local_tracks_need_a_core_skill(self) -> None:
+        p = local_proposal("Experiência com Python, React, TypeScript, Docker e FastAPI.")
+        self.assertEqual(p["tracks"][0], "backend-python")
+        self.assertIn("frontend", p["tracks"])
+        self.assertNotIn("ia-aplicada", p["tracks"])  # só tecnologias de apoio (Python, Docker...)
+
     def test_local_empty_text(self) -> None:
         p = local_proposal("")
         self.assertEqual(set(p), set(PROPOSAL_KEYS))

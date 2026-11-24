@@ -48,6 +48,9 @@ PROPOSAL_KEYS = (
 )
 MAX_SUGGESTED_TRACKS = 3
 MIN_SKILLS_PER_TRACK = 2
+# Uma trilha só é sugerida se o currículo tiver ao menos uma tecnologia central dela
+# (peso alto no catálogo), não só tecnologias de apoio como Python ou Docker.
+CORE_SKILL_WEIGHT = 12
 MAX_SUMMARY_CHARS = 600
 
 
@@ -140,17 +143,21 @@ def local_proposal(text: str) -> dict[str, Any]:
     """Proposta sem IA: tecnologias reconhecidas pelo catálogo das trilhas e trilhas sugeridas."""
     norm = normalize_text(text or "")
     skills: list[str] = []
-    per_track: list[tuple[int, int, str]] = []  # (acertos, ordem, id)
+    per_track: list[tuple[int, int, str]] = []  # (soma dos pesos, ordem, id)
     if norm:
         for order, (track_id, track) in enumerate(get_tracks().items()):
             hits = 0
+            weight = 0
+            has_core = False
             for skill in track.skills:
                 if skill.pattern.search(norm):
                     hits += 1
+                    weight += skill.weight
+                    has_core = has_core or skill.weight >= CORE_SKILL_WEIGHT
                     if skill.label not in skills:
                         skills.append(skill.label)
-            if hits >= MIN_SKILLS_PER_TRACK:
-                per_track.append((hits, -order, track_id))
+            if hits >= MIN_SKILLS_PER_TRACK and has_core:
+                per_track.append((weight, -order, track_id))
     per_track.sort(reverse=True)
     return clean_proposal(
         {"core_skills": _readable_skills(skills), "tracks": [tid for _h, _o, tid in per_track[:MAX_SUGGESTED_TRACKS]]}
