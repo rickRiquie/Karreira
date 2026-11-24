@@ -117,6 +117,22 @@ describe("prévia do currículo", () => {
     expect(next.languages).toEqual({ Inglês: "intermediário", Espanhol: "básico" });
   });
 
+  it("idioma que mudaria de nível não vem marcado e mostra a troca", () => {
+    const rows = buildPreviewRows(
+      form({ languages: { Inglês: "fluente" } }),
+      proposal({ languages: { Inglês: "intermediário" } }),
+      TRACK_NAMES
+    );
+    const r = row(rows, "languages");
+    expect(r?.defaultChecked).toBe(false);
+    expect(r?.proposed).toContain("fluente → intermediário");
+  });
+
+  it("idioma novo vem marcado", () => {
+    const rows = buildPreviewRows(form(), proposal({ languages: { Espanhol: "básico" } }), TRACK_NAMES);
+    expect(row(rows, "languages")?.defaultChecked).toBe(true);
+  });
+
   it("níveis substituem quando marcados", () => {
     const rows = buildPreviewRows(form({ levels: [] }), proposal({ target_levels: ["pleno"] }), TRACK_NAMES);
     expect(row(rows, "levels")?.defaultChecked).toBe(true);

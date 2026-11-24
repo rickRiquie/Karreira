@@ -117,6 +117,17 @@ describe("importar currículo", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  it("aplicar níveis recalcula o limite de anos", async () => {
+    setup({ gemini: true, result: { target_levels: ["senior"] } });
+    pick("cv.pdf");
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    const preview = await screen.findByRole("dialog", { name: "O que encontrei no seu currículo" });
+    const levels = within(preview).getByRole("checkbox", { name: /Níveis/ });
+    if (!(levels as HTMLInputElement).checked) fireEvent.click(levels);
+    fireEvent.click(within(preview).getByRole("button", { name: "Aplicar ao perfil" }));
+    expect(screen.getByLabelText(/Máximo de anos/)).toHaveValue(0);
+  });
+
   it("mostra erro do servidor", async () => {
     setup({ gemini: true, error: new Error("Gemini fora do ar") });
     pick("cv.pdf");

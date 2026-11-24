@@ -153,12 +153,25 @@ export function buildPreviewRows(
 
   const merged = mergedLanguages(form.languages, p.languages);
   if (Object.keys(p.languages).length && JSON.stringify(merged) !== JSON.stringify(form.languages)) {
+    // Idioma que já existe com outro nível é uma troca, não um acréscimo: mostra e não marca sozinho.
+    let overwrites = false;
+    const proposedText = Object.entries(p.languages)
+      .map(([k, v]) => {
+        const key = Object.keys(form.languages).find((ck) => norm(ck) === norm(k));
+        const before = key ? form.languages[key] : undefined;
+        if (before !== undefined && norm(before) !== norm(v)) {
+          overwrites = true;
+          return `${k}: ${before} → ${v}`;
+        }
+        return `${k}: ${v}`;
+      })
+      .join(" · ");
     rows.push({
       key: "languages",
       label: "Idiomas",
       current: fmtLanguages(form.languages),
-      proposed: fmtLanguages(p.languages),
-      defaultChecked: true,
+      proposed: proposedText,
+      defaultChecked: !overwrites,
     });
   }
 

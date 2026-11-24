@@ -247,7 +247,15 @@ export function ProfileScreen({
               trackNames={Object.fromEntries(tracks.map((t) => [t.id, t.name]))}
               current={form}
               onImport={onImport}
-              onApply={(next) => setForm({ ...form, ...next })}
+              onApply={(next) =>
+                setForm({
+                  ...form,
+                  ...next,
+                  // Mesma regra do clique nos níveis: o limite de anos acompanha o nível escolhido.
+                  maxYears:
+                    next.levels.join() === form.levels.join() ? form.maxYears : defaultMaxYears(next.levels),
+                })
+              }
             />
           </div>
         </div>
