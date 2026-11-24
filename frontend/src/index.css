@@ -3,22 +3,22 @@
 /* ===== Tokens semânticos: Dark-first (Imagem 2) e Light (Imagem 1 - August) ===== */
 :root,
 [data-theme="dark"] {
-  --k-bg: #1b191b;
-  --k-cover-bg: #272b00;
+  --k-bg: #161b15;
+  --k-cover-bg: #242c1b;
   --k-cover-line: rgba(217, 221, 181, 0.22);
   --k-cover-ink: #dde2b8;
-  --k-nav: rgba(34, 31, 34, 0.94);
-  --k-surface: #343034;
-  --k-surface-2: #272427;
-  --k-surface-3: #2e2a2e;
-  --k-surface-hover: #3d383d;
-  --k-border: rgba(113, 109, 113, 0.36);
+  --k-nav: rgba(24, 29, 23, 0.94);
+  --k-surface: #222a20;
+  --k-surface-2: #1c231a;
+  --k-surface-3: #262f23;
+  --k-surface-hover: #2d3829;
+  --k-border: rgba(140, 156, 120, 0.36);
   --k-border-strong: rgba(134, 137, 93, 0.52);
   --k-ink: #f4f1eb;
-  --k-ink-2: #ccc7cb;
-  --k-ink-muted: #969196;
-  --k-primary: #54582f;
-  --k-primary-hover: #646938;
+  --k-ink-2: #ccd2c0;
+  --k-ink-muted: #8d9980;
+  --k-primary: #66743c;
+  --k-primary-hover: #788849;
   --k-primary-bright: #86895d;
   --k-primary-soft: rgba(84, 88, 47, 0.34);
   --k-primary-ink: #dde2b8;
@@ -26,13 +26,13 @@
   --k-warm: #c9967a;
   --k-warm-soft: rgba(201, 150, 122, 0.16);
   --k-sand-soft: rgba(134, 137, 93, 0.16);
-  --k-ring-track: rgba(113, 109, 113, 0.32);
-  --k-glass: rgba(40, 36, 40, 0.92);
+  --k-ring-track: rgba(140, 156, 120, 0.32);
+  --k-glass: rgba(28, 35, 26, 0.92);
   --k-danger: #d9786c;
   --k-stamp-salva: #a4a579;
   --k-stamp-aplicada: #d4a373;
   --k-stamp-entrevista: #e1a95f;
-  --k-stamp-ignorada: #969196;
+  --k-stamp-ignorada: #8d9980;
   --k-capy-disc: #efe9dd;
   --k-danger-soft: rgba(217, 120, 108, 0.16);
   --k-shadow: 0 12px 28px -18px rgba(0, 0, 0, 0.72);
