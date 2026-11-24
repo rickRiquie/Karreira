@@ -1,9 +1,11 @@
 import { motion } from "framer-motion";
 import { Check, RotateCcw, Save } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type { Profile, TrackInfo } from "../types";
+import { api } from "../api";
+import type { Profile, ResumeImportResponse, TrackInfo } from "../types";
 import { defaultMaxYears, LEVEL_OPTIONS } from "../utils";
 import { BRAND } from "./brand";
+import { ResumeImportFlow, type ImportRequest } from "./ResumeImport";
 
 function splitComma(v: string): string[] {
   return v
@@ -27,6 +29,9 @@ interface Form {
   international: boolean;
   hybrid: boolean;
   onsite: boolean;
+  differentials: string[];
+  languages: Record<string, string>;
+  experience: NonNullable<Profile["experience"]>;
 }
 
 function fromProfile(p: Profile): Form {
@@ -46,6 +51,9 @@ function fromProfile(p: Profile): Form {
     international: Boolean(prefs.allow_remote_international ?? false),
     hybrid: Boolean(prefs.accept_hybrid_in_allowed_cities ?? true),
     onsite: Boolean(prefs.accept_onsite_in_allowed_cities ?? true),
+    differentials: p.differentials || [],
+    languages: p.languages || {},
+    experience: p.experience || [],
   };
 }
 
@@ -91,10 +99,14 @@ export function ProfileScreen({
   profile,
   tracks,
   onSave,
+  geminiConfigured = false,
+  onImport = api.importResume,
 }: {
   profile: Profile | null;
   tracks: TrackInfo[];
   onSave: (p: Profile) => Promise<void>;
+  geminiConfigured?: boolean;
+  onImport?: (body: ImportRequest) => Promise<ResumeImportResponse>;
 }) {
   const loaded = useMemo(() => (profile ? fromProfile(profile) : null), [profile]);
   const [form, setForm] = useState<Form | null>(loaded);
@@ -138,6 +150,9 @@ export function ProfileScreen({
         target_role: form.targetRole.trim(),
         summary: form.summary.trim(),
         core_skills: splitComma(form.skills),
+        differentials: form.differentials,
+        languages: form.languages,
+        experience: form.experience,
         preferences: {
           ...prev,
           tracks: form.tracks,
@@ -226,14 +241,15 @@ export function ProfileScreen({
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled
-            title="Em breve"
-            className="px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink-muted)] opacity-65 cursor-not-allowed"
-          >
-            Importar currículo (em breve)
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <ResumeImportFlow
+              geminiConfigured={geminiConfigured}
+              trackNames={Object.fromEntries(tracks.map((t) => [t.id, t.name]))}
+              current={form}
+              onImport={onImport}
+              onApply={(next) => setForm({ ...form, ...next })}
+            />
+          </div>
         </div>
       </header>
 
@@ -286,6 +302,23 @@ export function ProfileScreen({
             onChange={(e) => set("summary", e.target.value)}
           />
         </label>
+        {(form.experience.length > 0 ||
+          Object.keys(form.languages).length > 0 ||
+          form.differentials.length > 0) && (
+          <p className="md:col-span-2 m-0 text-xs text-[var(--k-ink-2)]">
+            {[
+              form.experience.length
+                ? `${form.experience.length} ${form.experience.length === 1 ? "experiência" : "experiências"}`
+                : "",
+              ...Object.entries(form.languages).map(([k, v]) => `${k}: ${v}`),
+              form.differentials.length
+                ? `${form.differentials.length} ${form.differentials.length === 1 ? "diferencial" : "diferenciais"}`
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        )}
       </section>
 
       {/* Áreas / Trilhas */}
