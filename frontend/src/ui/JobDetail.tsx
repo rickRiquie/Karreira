@@ -435,9 +435,21 @@ export function JobDetail({
 }
 
 /** Retângulo do card clicado, para o detalhe "crescer" a partir dele. */
-export type CardOrigin = { left: number; top: number; width: number; height: number };
+export type CardOrigin = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  /** Cor de fundo do card (para o painel "virar" ele ao fechar). */
+  background?: string;
+};
 
 const DRAWER_MAX_REM = 42; // max-w-2xl
+export const DRAWER_OPEN_SECONDS = 0.5;
+export const DRAWER_CLOSE_SECONDS = 0.45;
+// Curvas que começam suaves (y1 = 0): sem salto no primeiro quadro, o olho acompanha o caminho.
+export const DRAWER_OPEN_EASE = [0.2, 0, 0, 1] as const;
+export const DRAWER_CLOSE_EASE = [0.4, 0, 0.2, 1] as const;
 
 /** Posição atual do card da vaga na tela (null se ele não estiver na página). */
 export function measureCard(jobId: number | null | undefined): CardOrigin | null {
@@ -446,50 +458,58 @@ export function measureCard(jobId: number | null | undefined): CardOrigin | null
   if (!el) return null;
   const r = el.getBoundingClientRect();
   if (r.width <= 0 || r.height <= 0) return null;
-  return { left: r.left, top: r.top, width: r.width, height: r.height };
+  const origin: CardOrigin = { left: r.left, top: r.top, width: r.width, height: r.height };
+  const bg = getComputedStyle(el).backgroundColor;
+  if (bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") origin.background = bg;
+  return origin;
 }
 
-function cardTransform(origin: CardOrigin) {
-  const vw = document.documentElement.clientWidth || window.innerWidth;
-  const vh = window.innerHeight;
+function viewportWidth(): number {
+  return document.documentElement.clientWidth || window.innerWidth;
+}
+
+/** Retângulo final do painel: colado à direita, altura toda, até 42rem de largura. */
+function drawerRect() {
+  const vw = viewportWidth();
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const width = Math.min(vw, DRAWER_MAX_REM * rem);
-  const left = vw - width;
-  return {
-    x: origin.left - left,
-    y: origin.top,
-    scaleX: Math.max(0.05, origin.width / width),
-    scaleY: Math.max(0.05, origin.height / vh),
-    borderRadius: 18,
-  };
+  return { left: vw - width, top: 0, width, height: window.innerHeight, borderRadius: 0 };
 }
 
 function isOnScreen(origin: CardOrigin): boolean {
   const vh = window.innerHeight;
-  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const vw = viewportWidth();
   return origin.top < vh && origin.top + origin.height > 0 && origin.left < vw && origin.left + origin.width > 0;
 }
 
-function growFrom(origin: CardOrigin | null | undefined) {
-  if (!origin || typeof window === "undefined") return null;
-  return { ...cardTransform(origin), opacity: 1 };
+/** Tamanho e posição reais do card (sem escala: o painel não achata nem distorce). */
+function cardRect(origin: CardOrigin) {
+  return { left: origin.left, top: origin.top, width: origin.width, height: origin.height, borderRadius: 16 };
 }
 
-/** Caminho de volta: encolhe até o card e some no fim (nunca fica um quadro opaco parado). */
+/** Caminho de volta: o painel vira o card de novo e só dissolve no finalzinho, por cima dele. */
 export function shrinkTo(origin: CardOrigin | null | undefined): TargetAndTransition | null {
   if (!origin || typeof window === "undefined" || !isOnScreen(origin)) return null;
   return {
-    ...cardTransform(origin),
+    ...cardRect(origin),
+    // Vira o "card vazio": mesma cor, sem vidro, sombra nem barra; aí só dissolve revelando o card.
+    ...(origin.background ? { backgroundColor: origin.background } : {}),
+    backdropFilter: "blur(0px)",
+    boxShadow: "0px 0px 0px rgba(0, 0, 0, 0)",
+    overflowY: "hidden",
     opacity: [1, 1, 0],
     transition: {
-      duration: 0.34,
-      ease: [0.4, 0, 0.2, 1] as const,
-      opacity: { duration: 0.34, times: [0, 0.55, 1] },
+      duration: DRAWER_CLOSE_SECONDS,
+      ease: DRAWER_CLOSE_EASE,
+      opacity: { duration: DRAWER_CLOSE_SECONDS, times: [0, 0.75, 1], ease: "easeOut" },
     },
   };
 }
 
 type DrawerExit = ReturnType<typeof shrinkTo>;
+
+/** Mesma sombra do .k-glass-drawer, para o painel chegar igual ao do CSS. */
+const DRAWER_SHADOW = "-20px 0px 50px rgba(0, 0, 0, 0.38)";
 
 export function JobDetailDrawer({
   open,
@@ -506,48 +526,90 @@ export function JobDetailDrawer({
   children: React.ReactNode;
 }) {
   const reduce = useReducedMotion();
-  const from = reduce ? null : growFrom(origin);
-  const settled = { x: 0, y: 0, scaleX: 1, scaleY: 1, borderRadius: 0, opacity: 1 };
+  const [, setViewportTick] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const onResize = () => setViewportTick((n) => n + 1);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [open]);
+
+  const grow = !reduce && origin && typeof window !== "undefined" && isOnScreen(origin);
+  // Abrir é o caminho inverso de fechar: começa com a cara do card e vira o painel de vidro.
+  const cardBg = grow && open ? measureCard(jobId)?.background : undefined;
+  const glass =
+    typeof window !== "undefined"
+      ? getComputedStyle(document.documentElement).getPropertyValue("--k-glass").trim()
+      : "";
+  const morphIn = Boolean(cardBg && glass);
+  const target = typeof window !== "undefined" ? drawerRect() : null;
   // Medido no render em que o detalhe fecha: o card pode ter rolado ou mudado de coluna.
   const back: DrawerExit = !open && !reduce ? shrinkTo(measureCard(jobId)) : null;
   const slideOut: TargetAndTransition = reduce
     ? { opacity: 0, transition: { duration: 0.15 } }
-    : { opacity: 0, x: 42, transition: { duration: 0.2 } };
+    : { opacity: 0, x: 48, transition: { duration: 0.3, ease: DRAWER_CLOSE_EASE } };
+  const fadeSeconds = back ? DRAWER_CLOSE_SECONDS : 0.3;
 
   return (
     <AnimatePresence custom={back}>
-      {open && (
+      {open && target && (
         <>
           <motion.div
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
+            animate={{ opacity: 1, transition: { duration: grow ? DRAWER_OPEN_SECONDS : 0.25 } }}
+            exit={{ opacity: 0, transition: { duration: fadeSeconds, ease: "easeOut" } }}
             onClick={onClose}
             className="fixed inset-0 z-40 bg-black/55 backdrop-blur-xs"
           />
           <motion.aside
-            data-grow={from ? "card" : "slide"}
+            data-grow={grow ? "card" : "slide"}
             custom={back}
-            variants={{ leave: (target: DrawerExit) => target ?? slideOut }}
-            initial={from ?? (reduce ? { opacity: 0 } : { opacity: 0, x: 42 })}
-            animate={settled}
+            variants={{ leave: (b: DrawerExit) => b ?? slideOut }}
+            initial={
+              grow
+                ? {
+                    ...cardRect(origin!),
+                    opacity: 1,
+                    ...(morphIn
+                      ? {
+                          backgroundColor: cardBg,
+                          backdropFilter: "blur(0px)",
+                          boxShadow: "0px 0px 0px rgba(0, 0, 0, 0)",
+                        }
+                      : {}),
+                  }
+                : reduce
+                  ? { ...target, opacity: 0 }
+                  : { ...target, opacity: 0, x: 48 }
+            }
+            animate={{
+              ...target,
+              x: 0,
+              opacity: 1,
+              ...(morphIn
+                ? { backgroundColor: glass, backdropFilter: "blur(20px)", boxShadow: DRAWER_SHADOW }
+                : {}),
+              transitionEnd: { overflowY: "auto" },
+            }}
             exit="leave"
             transition={
-              from
-                ? { duration: 0.45, ease: [0.22, 1, 0.36, 1] }
+              grow
+                ? { duration: DRAWER_OPEN_SECONDS, ease: DRAWER_OPEN_EASE }
                 : reduce
                   ? { duration: 0.15 }
-                  : { type: "spring", stiffness: 360, damping: 34 }
+                  : { duration: 0.32, ease: DRAWER_OPEN_EASE }
             }
-            style={{ transformOrigin: "0 0" }}
-            className="fixed top-0 right-0 bottom-0 z-50 w-full max-w-2xl overflow-y-auto k-scroll p-5 sm:p-6 k-glass-drawer"
+            // Sem barra de rolagem enquanto cresce; ela volta quando o painel assenta.
+            style={{ position: "fixed", overflowY: "hidden" }}
+            className="z-50 overflow-x-hidden k-scroll k-glass-drawer"
           >
+            {/* Largura fixa do painel aberto: o texto não se reorganiza enquanto ele cresce ou encolhe. */}
             <motion.div
-              initial={from ? { opacity: 0 } : false}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0, transition: { duration: 0.1 } }}
-              transition={{ duration: 0.2, delay: from ? 0.22 : 0 }}
+              style={{ width: target.width }}
+              className="p-5 sm:p-6"
+              initial={grow ? { opacity: 0 } : false}
+              animate={{ opacity: 1, transition: { duration: 0.25, delay: grow ? DRAWER_OPEN_SECONDS * 0.55 : 0 } }}
+              exit={{ opacity: 0, transition: { duration: back ? DRAWER_CLOSE_SECONDS * 0.4 : 0.15 } }}
             >
               {children}
             </motion.div>
