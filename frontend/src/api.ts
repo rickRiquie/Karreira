@@ -5,6 +5,7 @@ import type {
   JobStatus,
   Profile,
   PublicSettings,
+  ResumeImportResponse,
   SearchRun,
   SearchStatusResponse,
   Stats,
@@ -141,6 +142,13 @@ export const api = {
     apiFetch<{ profile: Profile }>("/api/profile", {
       method: "PUT",
       body: JSON.stringify(profile),
+    }),
+
+  importResume: (body: { filename: string; content_base64: string; use_ai: boolean }) =>
+    apiFetch<ResumeImportResponse>("/api/profile/import", {
+      method: "POST",
+      timeoutMs: 90000,
+      body: JSON.stringify(body),
     }),
 
   getSettings: () => apiFetch<{ settings: PublicSettings }>("/api/settings"),
