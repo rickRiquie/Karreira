@@ -12,6 +12,7 @@ import unittest
 import zipfile
 from unittest.mock import patch
 
+from job_agent.config import AppSettings
 from job_agent.gemini_client import GeminiAPIError, GeminiClient
 
 from job_agent.resume_import import (
@@ -22,6 +23,7 @@ from job_agent.resume_import import (
     clean_proposal,
     detect_kind,
     extract_docx_text,
+    import_resume,
     local_proposal,
 )
 
@@ -253,6 +255,96 @@ class TestGeminiExtract(unittest.TestCase):
             client.extract_profile(track_ids=TRACK_IDS, levels=LEVELS_)
         with self.assertRaises(ValueError):
             client.extract_profile(pdf_bytes=b"%PDF-", text="x", track_ids=TRACK_IDS, levels=LEVELS_)
+
+
+
+class _FakeClient:
+    def __init__(self, result: object = None, error: Exception | None = None) -> None:
+        self.result = result if result is not None else {}
+        self.error = error
+        self.calls: list[dict] = []
+
+    def extract_profile(self, **kwargs: object) -> dict:
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        return dict(self.result)  # type: ignore[arg-type]
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+DOCX_PY = make_docx(para(t("Ana Fictícia")) + para(t("Python, Django, FastAPI e PostgreSQL")))
+NO_KEY = AppSettings(gemini_api_key="")
+WITH_KEY = AppSettings(gemini_api_key="chave-de-teste-123", gemini_model="gemini-3.5-flash-lite")
+
+
+class TestImportResume(unittest.TestCase):
+    def _factory(self, client: _FakeClient):
+        created: list[tuple[str, str]] = []
+
+        def factory(api_key: str, model: str) -> _FakeClient:
+            created.append((api_key, model))
+            return client
+
+        return factory, created
+
+    def test_docx_without_key_is_local(self) -> None:
+        r = import_resume("cv.docx", _b64(DOCX_PY), True, NO_KEY)
+        self.assertEqual(r.source, "local")
+        self.assertIn("Python", r.proposal["core_skills"])
+        self.assertTrue(any("Nome, resumo e experiências" in w for w in r.warnings))
+
+    def test_docx_with_key_uses_gemini(self) -> None:
+        fake = _FakeClient({"name": "Ana Fictícia", "tracks": ["backend-python", "xx"]})
+        factory, created = self._factory(fake)
+        r = import_resume("cv.docx", _b64(DOCX_PY), True, WITH_KEY, client_factory=factory)
+        self.assertEqual(r.source, "gemini")
+        self.assertEqual(r.proposal["tracks"], ["backend-python"])
+        self.assertEqual(r.proposal["name"], "Ana Fictícia")
+        self.assertIn("text", fake.calls[0])
+        self.assertEqual(created, [("chave-de-teste-123", "gemini-3.5-flash-lite")])
+
+    def test_docx_use_ai_false_stays_local(self) -> None:
+        factory, created = self._factory(_FakeClient())
+        r = import_resume("cv.docx", _b64(DOCX_PY), False, WITH_KEY, client_factory=factory)
+        self.assertEqual(r.source, "local")
+        self.assertEqual(created, [])
+
+    def test_docx_gemini_error_falls_back_local(self) -> None:
+        factory, _ = self._factory(_FakeClient(error=GeminiAPIError("timeout chave-de-teste-123")))
+        r = import_resume("cv.docx", _b64(DOCX_PY), True, WITH_KEY, client_factory=factory)
+        self.assertEqual(r.source, "local")
+        self.assertTrue(any("Gemini" in w for w in r.warnings))
+        self.assertFalse(any("chave-de-teste-123" in w for w in r.warnings))
+
+    def test_pdf_with_key_sends_bytes(self) -> None:
+        fake = _FakeClient({"name": "Ana"})
+        factory, _ = self._factory(fake)
+        r = import_resume("cv.pdf", _b64(b"%PDF-1.7 x"), True, WITH_KEY, client_factory=factory)
+        self.assertEqual(r.source, "gemini")
+        self.assertEqual(fake.calls[0]["pdf_bytes"], b"%PDF-1.7 x")
+
+    def test_pdf_without_key_is_400(self) -> None:
+        with self.assertRaises(ResumeImportError) as ctx:
+            import_resume("cv.pdf", _b64(b"%PDF-1.7 x"), True, NO_KEY)
+        self.assertEqual(ctx.exception.status, 400)
+        self.assertTrue("Ajustes" in ctx.exception.message or "Word" in ctx.exception.message)
+
+    def test_pdf_gemini_error_is_502_without_echo(self) -> None:
+        pdf = b"%PDF-1.7 SEGREDO-PDF"
+        factory, _ = self._factory(_FakeClient(error=GeminiAPIError("falhou chave-de-teste-123 SEGREDO-PDF")))
+        with self.assertRaises(ResumeImportError) as ctx:
+            import_resume("cv.pdf", _b64(pdf), True, WITH_KEY, client_factory=factory)
+        self.assertEqual(ctx.exception.status, 502)
+        self.assertNotIn("chave-de-teste-123", ctx.exception.message)
+        self.assertNotIn("SEGREDO-PDF", ctx.exception.message)
+
+    def test_bad_base64_is_400(self) -> None:
+        with self.assertRaises(ResumeImportError) as ctx:
+            import_resume("cv.pdf", "isto não é base64!!", True, WITH_KEY)
+        self.assertEqual(ctx.exception.status, 400)
 
 
 if __name__ == "__main__":

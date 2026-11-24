@@ -34,12 +34,14 @@ from job_agent.gemini_client import GeminiAPIError, GeminiClient
 from job_agent.models import VALID_SOURCES
 from job_agent.pipeline import JobSearchPipeline
 from job_agent.profile_prefs import apply_preference_defaults
+from job_agent.resume_import import ResumeImportError, import_resume
 from job_agent.sources import SOURCE_REGISTRY
 from job_agent.sources.base import JobSource
 from job_agent.tracks import get_tracks
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_BODY_BYTES = 1 * 1024 * 1024  # 1 MB
+MAX_IMPORT_BODY_BYTES = 7 * 1024 * 1024  # só a rota de import de currículo (arquivo de até 5 MB em base64)
 SOCKET_TIMEOUT_SECONDS = 30  # mitiga Slowloris / conexões penduradas
 MAX_CONCURRENT_CONNECTIONS = 32
 MIN_ACCESS_TOKEN_LENGTH = 32
@@ -65,6 +67,10 @@ CONTENT_SECURITY_POLICY = (
 
 class _UnsupportedMediaTypeError(ValueError):
     """Content-Type não corresponde a application/json."""
+
+
+class _PayloadTooLargeError(ValueError):
+    """Corpo da requisição acima do limite da rota."""
 
 
 def _extract_valid_host_and_port(host_header: str) -> tuple[str, int | None]:
@@ -494,7 +500,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 return False
             return True
 
-        def _read_json_body(self) -> dict[str, Any]:
+        def _read_json_body(self, max_bytes: int = MAX_BODY_BYTES) -> dict[str, Any]:
             if self.headers.get("Transfer-Encoding"):
                 raise ValueError("Header Transfer-Encoding não suportado.")
             raw_len = self.headers.get("Content-Length", "0")
@@ -502,8 +508,13 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 content_len = int(raw_len)
             except ValueError as exc:
                 raise ValueError("Header Content-Length inválido") from exc
-            if content_len < 0 or content_len > MAX_BODY_BYTES:
-                raise ValueError("Corpo da requisição excede o limite permitido (1 MB)")
+            if content_len < 0:
+                raise ValueError("Header Content-Length inválido")
+            if content_len > max_bytes:
+                self.close_connection = True
+                raise _PayloadTooLargeError(
+                    f"Corpo da requisição excede o limite permitido ({max_bytes // (1024 * 1024)} MB)"
+                )
             if content_len == 0:
                 return {}
             ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
@@ -753,14 +764,43 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 return
             parsed = urlparse(self.path)
             path = parsed.path
+            limit = MAX_IMPORT_BODY_BYTES if path == "/api/profile/import" else MAX_BODY_BYTES
 
             try:
-                body = self._read_json_body()
+                body = self._read_json_body(limit)
             except _UnsupportedMediaTypeError as exc:
                 self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
                 return
+            except _PayloadTooLargeError as exc:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+                return
             except ValueError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+
+            if path == "/api/profile/import":
+                filename = body.get("filename")
+                content = body.get("content_base64")
+                if not isinstance(filename, str) or not isinstance(content, str):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "Envie 'filename' e 'content_base64' como texto."},
+                    )
+                    return
+                try:
+                    result = import_resume(
+                        filename,
+                        content,
+                        bool(body.get("use_ai", True)),
+                        load_settings(ctx.env_path),
+                    )
+                except ResumeImportError as exc:
+                    self._send_json(exc.status, {"error": exc.message})
+                    return
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"proposal": result.proposal, "source": result.source, "warnings": result.warnings},
+                )
                 return
 
             if path == "/api/search":

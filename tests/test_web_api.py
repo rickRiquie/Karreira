@@ -217,5 +217,63 @@ class TestWebAPI(unittest.TestCase):
         self.assertIs(returned["allow_remote_international"], False)
 
 
+    def _raw_post(self, path: str, raw: bytes, with_header: bool = True) -> int:
+        headers = {"Content-Type": "application/json"}
+        if with_header:
+            headers["X-Karreira-Request"] = "1"
+        req = urllib.request.Request(f"{self.base_url}{path}", data=raw, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.status
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            return exc.code
+        except (ConnectionResetError, BrokenPipeError, urllib.error.URLError):
+            return -1
+
+    def test_profile_import_local_docx(self) -> None:
+        import base64
+
+        from tests.test_resume_import import DOCX_PY
+
+        before = load_profile(self.profile_path)
+        code, raw, _ = self._request(
+            "POST",
+            "/api/profile/import",
+            {"filename": "cv.docx", "content_base64": base64.b64encode(DOCX_PY).decode(), "use_ai": True},
+        )
+        self.assertEqual(code, 200, raw)
+        data = json.loads(raw)
+        self.assertEqual(data["source"], "local")
+        self.assertIn("Python", data["proposal"]["core_skills"])
+        self.assertIsInstance(data["warnings"], list)
+        self.assertEqual(load_profile(self.profile_path), before)
+
+    def test_profile_import_requires_header(self) -> None:
+        body = json.dumps({"filename": "cv.pdf", "content_base64": ""}).encode()
+        self.assertEqual(self._raw_post("/api/profile/import", body, with_header=False), 403)
+
+    def test_profile_import_413(self) -> None:
+        import base64
+
+        big = base64.b64encode(b"%PDF-" + b"0" * (5 * 1024 * 1024 - 4)).decode()
+        code, _, _ = self._request("POST", "/api/profile/import", {"filename": "cv.pdf", "content_base64": big})
+        self.assertEqual(code, 413)
+        too_big_body = b'{"filename":"cv.pdf","content_base64":"' + b"A" * (7 * 1024 * 1024) + b'"}'
+        self.assertIn(self._raw_post("/api/profile/import", too_big_body), (413, -1))
+        other = b'{"name":"' + b"a" * (2 * 1024 * 1024) + b'"}'
+        self.assertIn(self._raw_post("/api/manual-job", other), (413, -1))
+
+    def test_profile_import_415(self) -> None:
+        import base64
+
+        code, raw, _ = self._request(
+            "POST",
+            "/api/profile/import",
+            {"filename": "cv.docx", "content_base64": base64.b64encode(b"%PDF-1.7 x").decode()},
+        )
+        self.assertEqual(code, 415, raw)
+
+
 if __name__ == "__main__":
     unittest.main()

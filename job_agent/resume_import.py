@@ -6,14 +6,17 @@ da requisição, e as mensagens de erro nunca repetem o conteúdo recebido.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import io
 import re
 import xml.etree.ElementTree as ET
 import zipfile
 from http import HTTPStatus
-from typing import Any, Literal
+from dataclasses import dataclass, field
+from typing import Any, Callable, Literal
 
-from job_agent.config import _clean_str_list, _clean_text
+from job_agent.config import AppSettings, _clean_str_list, _clean_text
 from job_agent.filters import normalize_text
 from job_agent.models import LEVELS
 from job_agent.tracks import get_tracks
@@ -197,3 +200,73 @@ def clean_proposal(raw: dict[str, Any]) -> dict[str, Any]:
         "tracks": tracks[:MAX_SUGGESTED_TRACKS],
         "target_levels": [lvl for lvl in LEVELS if lvl in chosen_levels],
     }
+
+
+LOCAL_ONLY_WARNING = (
+    "Leitura local: vou reconhecer as tecnologias e sugerir trilhas. "
+    "Nome, resumo e experiências você confere depois."
+)
+GEMINI_FALLBACK_WARNING = "O Gemini não respondeu agora; usei a leitura local do Word."
+
+
+@dataclass
+class ImportResult:
+    proposal: dict[str, Any]
+    source: Literal["gemini", "local"]
+    warnings: list[str] = field(default_factory=list)
+
+
+def _default_client_factory(api_key: str, model: str) -> Any:
+    from job_agent.gemini_client import GeminiClient
+
+    return GeminiClient(api_key=api_key, model=model, timeout=60, max_retries=1)
+
+
+def import_resume(
+    filename: str,
+    content_base64: str,
+    use_ai: bool,
+    settings: AppSettings,
+    client_factory: Callable[[str, str], Any] = _default_client_factory,
+) -> ImportResult:
+    """Valida o arquivo e devolve uma proposta de perfil (nunca grava nada)."""
+    from job_agent.gemini_client import GeminiAPIError
+
+    if len(content_base64 or "") > (MAX_FILE_BYTES * 4) // 3 + 8:
+        raise ResumeImportError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "O arquivo passa de 5 MB.")
+    try:
+        data = base64.b64decode(content_base64 or "", validate=True)
+    except (binascii.Error, ValueError):
+        raise ResumeImportError(HTTPStatus.BAD_REQUEST, "Arquivo corrompido no envio (base64 inválido).") from None
+    if not data:
+        raise ResumeImportError(HTTPStatus.BAD_REQUEST, "O arquivo está vazio.")
+
+    kind = detect_kind(filename, data)
+    has_key = bool(settings.gemini_api_key)
+    track_ids = list(get_tracks())
+
+    if kind == "pdf":
+        if not has_key:
+            raise ResumeImportError(
+                HTTPStatus.BAD_REQUEST,
+                "Para ler PDF, configure a chave do Gemini em Ajustes ou envie o currículo em Word (.docx).",
+            )
+        client = client_factory(settings.gemini_api_key, settings.gemini_model)
+        try:
+            raw = client.extract_profile(pdf_bytes=data, track_ids=track_ids, levels=list(LEVELS))
+        except (GeminiAPIError, OSError):
+            raise ResumeImportError(
+                HTTPStatus.BAD_GATEWAY,
+                "O Gemini não conseguiu ler este PDF agora. Tente de novo ou envie em Word (.docx).",
+            ) from None
+        return ImportResult(clean_proposal(raw), "gemini", [])
+
+    text = extract_docx_text(data)
+    if use_ai and has_key:
+        client = client_factory(settings.gemini_api_key, settings.gemini_model)
+        try:
+            raw = client.extract_profile(text=text, track_ids=track_ids, levels=list(LEVELS))
+            return ImportResult(clean_proposal(raw), "gemini", [])
+        except (GeminiAPIError, OSError):
+            return ImportResult(local_proposal(text), "local", [GEMINI_FALLBACK_WARNING, LOCAL_ONLY_WARNING])
+    return ImportResult(local_proposal(text), "local", [LOCAL_ONLY_WARNING])
