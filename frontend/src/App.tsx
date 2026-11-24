@@ -77,6 +77,7 @@ export function App() {
             profile={k.profile}
             tracks={k.tracks}
             onSave={k.handleSaveProfile}
+            geminiConfigured={Boolean(k.health?.gemini_configured)}
           />
         )}
 

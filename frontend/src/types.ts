@@ -119,6 +119,25 @@ export interface Profile {
   preferences: ProfilePreferences;
 }
 
+export interface ResumeProposal {
+  name: string;
+  target_role: string;
+  location: string;
+  summary: string;
+  core_skills: string[];
+  differentials: string[];
+  languages: Record<string, string>;
+  experience: NonNullable<Profile["experience"]>;
+  tracks: string[];
+  target_levels: string[];
+}
+
+export interface ResumeImportResponse {
+  proposal: ResumeProposal;
+  source: "gemini" | "local";
+  warnings: string[];
+}
+
 export interface PublicSettings {
   gemini_configured: boolean;
   gemini_api_key_masked: string;

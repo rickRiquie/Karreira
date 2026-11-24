@@ -1,4 +1,4 @@
-import { motion } from "framer-motion";
+import { LayoutGroup, motion, useReducedMotion } from "framer-motion";
 import {
   Bookmark,
   Columns2,
@@ -11,7 +11,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useState, type DragEvent } from "react";
+import { useState, type DragEvent, type MouseEvent } from "react";
 import type { Job, JobStatus, Profile, Stats, TrackInfo } from "../types";
 import type { KarreiraState, ViewMode } from "../useKarreira";
 import {
@@ -21,8 +21,10 @@ import {
   SOURCE_LABELS,
 } from "../utils";
 import { avatarFor, BRAND } from "./brand";
-import { JobDetail, JobDetailDrawer } from "./JobDetail";
+import { CapyGuide } from "./CapyGuide";
+import { JobDetail, JobDetailDrawer, type CardOrigin } from "./JobDetail";
 import { ScoreRing } from "./ScoreRing";
+import { Stamp } from "./Stamp";
 
 const KANBAN_COLUMNS: Array<{ key: JobStatus; label: string; dot: string }> = [
   { key: "nova", label: "Nova", dot: "#86895d" },
@@ -74,9 +76,13 @@ export function JobRow({
     sourceLabel,
   ].filter(Boolean);
   const pct = Math.max(0, Math.min(100, Math.round(job.match_score || 0)));
+  const reduce = useReducedMotion();
 
   return (
-    <div
+    <motion.div
+      layout={reduce ? false : "position"}
+      transition={{ type: "spring", stiffness: 420, damping: 38 }}
+      data-job-card={job.id}
       data-selected={selected ? "true" : "false"}
       style={{ animationDelay: `${Math.min(index, 10) * 30}ms` }}
       className={`group relative border-b border-[var(--k-border)] transition-colors ${
@@ -111,10 +117,12 @@ export function JobRow({
             <span className="k-display text-[14px] font-bold text-[var(--k-ink)] leading-snug line-clamp-2">
               {job.title}
             </span>
-            {job.status === "nova" && (
+            {job.status === "nova" ? (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 bg-[var(--k-primary)] text-[var(--k-on-primary)]">
                 nova
               </span>
+            ) : (
+              <Stamp status={job.status} size="sm" />
             )}
           </span>
 
@@ -196,7 +204,7 @@ export function JobRow({
           )}
         </div>
       )}
-    </div>
+    </motion.div>
   );
 }
 
@@ -210,6 +218,16 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [draggedJobId, setDraggedJobId] = useState<number | null>(null);
   const [dragOverCol, setDragOverCol] = useState<JobStatus | null>(null);
+  const [cardOrigin, setCardOrigin] = useState<CardOrigin | null>(null);
+  const reduce = useReducedMotion();
+
+  // Guarda onde está o card clicado: o detalhe "cresce" a partir dele.
+  const rememberCard = (e: MouseEvent<HTMLElement>) => {
+    const card = (e.target as Element | null)?.closest<HTMLElement>("[data-job-card]");
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    setCardOrigin({ left: r.left, top: r.top, width: r.width, height: r.height });
+  };
 
   const stats: Stats | null = k.stats;
   const totalJobs = stats?.total ?? 0;
@@ -546,7 +564,9 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
         )}
 
         {/* PALCO PRINCIPAL */}
-        <div className="flex-1 min-w-0 w-full space-y-3.5">
+        <div className="flex-1 min-w-0 w-full space-y-3.5" onClickCapture={rememberCard}>
+          {k.jobs.length > 0 && <CapyGuide k={k} />}
+
           {/* Toolbar responsiva */}
           <div className="k-panel rounded-2xl px-3.5 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 flex-wrap">
@@ -672,9 +692,9 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
               className="k-panel rounded-2xl p-10 flex flex-col items-center text-center gap-3.5"
             >
               <img
-                src={BRAND.capyWaving}
-                alt="Capivara de terno acenando"
-                className="w-24 h-24 object-contain select-none"
+                src={k.searchRunning ? BRAND.capyRunning : BRAND.capySleeping}
+                alt={k.searchRunning ? "Capivara correndo atrás de vagas" : "Capivara cochilando"}
+                className={`w-28 h-28 object-contain select-none ${k.searchRunning ? "k-stride" : "k-capy-breathe"}`}
               />
               <h2 className="k-display text-lg font-extrabold text-[var(--k-ink)] m-0">
                 Nenhuma vaga por aqui ainda
@@ -751,6 +771,8 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                 return (
                   <motion.article
                     key={job.id}
+                    layout={reduce ? false : true}
+                    data-job-card={job.id}
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.2, delay: Math.min(idx, 8) * 0.03 }}
@@ -827,13 +849,17 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                       </div>
 
                       <div className="flex items-center justify-between pt-3 border-t border-[var(--k-border)]">
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--k-ink-2)]">
-                          <span
-                            className="w-1.5 h-1.5 rounded-full"
-                            style={{ backgroundColor: stObj.dot }}
-                          />
-                          {stObj.label}
-                        </span>
+                        {job.status === "nova" ? (
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--k-ink-2)]">
+                            <span
+                              className="w-1.5 h-1.5 rounded-full"
+                              style={{ backgroundColor: stObj.dot }}
+                            />
+                            {stObj.label}
+                          </span>
+                        ) : (
+                          <Stamp status={job.status} size="sm" />
+                        )}
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
@@ -862,6 +888,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                 Arraste qualquer card entre as colunas para atualizar o funil ou clique para abrir o briefing.
               </p>
               <div className="overflow-x-auto k-scroll pb-2 snap-x">
+                <LayoutGroup id="kanban">
                 <div className="grid grid-cols-5 gap-3 min-w-[1040px]">
                   {KANBAN_COLUMNS.map((col, colIdx) => {
                     const colJobs = k.jobs.filter((j) => j.status === col.key);
@@ -922,8 +949,13 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                               const pct = Math.max(0, Math.min(100, Math.round(job.match_score || 0)));
                               const place = modalityLabel(job.modality, job.location);
                               return (
-                                <div
+                                <motion.div
                                   key={job.id}
+                                  layoutId={reduce ? undefined : `kanban-card-${job.id}`}
+                                  transition={{ type: "spring", stiffness: 380, damping: 34 }}
+                                >
+                                <div
+                                  data-job-card={job.id}
                                   draggable
                                   onDragStart={(e) => {
                                     setDraggedJobId(job.id);
@@ -969,6 +1001,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                                     </div>
                                   )}
                                 </div>
+                                </motion.div>
                               );
                             })
                           )}
@@ -977,6 +1010,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                     );
                   })}
                 </div>
+                </LayoutGroup>
               </div>
             </div>
           )}
@@ -984,7 +1018,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
       </div>
 
       {/* Glass Slide-over Drawer (usado em Grid, Kanban e Split-view mobile/tablet) */}
-      <JobDetailDrawer open={drawerShouldOpen} onClose={() => k.setDetailOpen(false)}>
+      <JobDetailDrawer open={drawerShouldOpen} onClose={() => k.setDetailOpen(false)} origin={cardOrigin}>
         {k.selectedJob && (
           <JobDetail
             job={k.selectedJob}

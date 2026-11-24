@@ -3,66 +3,76 @@
 /* ===== Tokens semânticos: Dark-first (Imagem 2) e Light (Imagem 1 - August) ===== */
 :root,
 [data-theme="dark"] {
-  --k-bg: #1b191b;
-  --k-cover-bg: #272b00;
-  --k-cover-line: rgba(217, 221, 181, 0.22);
-  --k-cover-ink: #dde2b8;
-  --k-nav: rgba(34, 31, 34, 0.94);
-  --k-surface: #343034;
-  --k-surface-2: #272427;
-  --k-surface-3: #2e2a2e;
-  --k-surface-hover: #3d383d;
-  --k-border: rgba(113, 109, 113, 0.36);
-  --k-border-strong: rgba(134, 137, 93, 0.52);
-  --k-ink: #f4f1eb;
-  --k-ink-2: #ccc7cb;
-  --k-ink-muted: #969196;
-  --k-primary: #54582f;
-  --k-primary-hover: #646938;
-  --k-primary-bright: #86895d;
-  --k-primary-soft: rgba(84, 88, 47, 0.34);
-  --k-primary-ink: #dde2b8;
-  --k-on-primary: #f6f4ee;
-  --k-warm: #c9967a;
-  --k-warm-soft: rgba(201, 150, 122, 0.16);
-  --k-sand-soft: rgba(134, 137, 93, 0.16);
-  --k-ring-track: rgba(113, 109, 113, 0.32);
-  --k-glass: rgba(40, 36, 40, 0.92);
+  --k-bg: #000000;
+  --k-cover-bg: #1b1f23;
+  --k-cover-line: rgba(163, 178, 122, 0.24);
+  --k-cover-ink: #d6dfb4;
+  --k-nav: rgba(29, 34, 38, 0.96);
+  --k-surface: #1b1f23;
+  --k-surface-2: #101214;
+  --k-surface-3: #22272b;
+  --k-surface-hover: #2c3238;
+  --k-border: rgba(255, 255, 255, 0.14);
+  --k-border-strong: rgba(163, 178, 122, 0.5);
+  --k-ink: rgba(255, 255, 255, 0.9);
+  --k-ink-2: rgba(255, 255, 255, 0.7);
+  --k-ink-muted: rgba(255, 255, 255, 0.55);
+  --k-primary: #63704a;
+  --k-primary-hover: #74835a;
+  --k-primary-bright: #a3b27a;
+  --k-primary-soft: rgba(99, 112, 74, 0.38);
+  --k-primary-ink: #d6dfb4;
+  --k-on-primary: #f7f4ee;
+  --k-warm: #d09a68;
+  --k-warm-soft: rgba(208, 154, 104, 0.16);
+  --k-sand-soft: rgba(163, 178, 122, 0.12);
+  --k-ring-track: rgba(255, 255, 255, 0.16);
+  --k-glass: rgba(27, 31, 35, 0.94);
   --k-danger: #d9786c;
+  --k-stamp-salva: #a3b27a;
+  --k-stamp-aplicada: #d0a173;
+  --k-stamp-entrevista: #e1a95f;
+  --k-stamp-ignorada: rgba(255, 255, 255, 0.55);
+  --k-capy-disc: #efe9dd;
   --k-danger-soft: rgba(217, 120, 108, 0.16);
-  --k-shadow: 0 12px 28px -18px rgba(0, 0, 0, 0.72);
+  --k-shadow: 0 0 0 1px rgba(255,255,255,0.06);
   color-scheme: dark;
 }
 
 [data-theme="light"] {
-  --k-bg: #f5efe6;
-  --k-cover-bg: #eddbc5;
-  --k-cover-line: rgba(64, 87, 77, 0.22);
-  --k-cover-ink: #2b3f36;
-  --k-nav: rgba(255, 252, 247, 0.94);
+  --k-bg: #f4f2ee;
+  --k-cover-bg: #e9eddc;
+  --k-cover-line: rgba(99, 112, 74, 0.22);
+  --k-cover-ink: #3f4a2d;
+  --k-nav: rgba(255, 255, 255, 0.96);
   --k-surface: #ffffff;
-  --k-surface-2: #faf4ec;
-  --k-surface-3: #f3e9db;
-  --k-surface-hover: #f5ecdf;
-  --k-border: rgba(64, 87, 77, 0.15);
-  --k-border-strong: rgba(64, 87, 77, 0.36);
-  --k-ink: #1f2e28;
-  --k-ink-2: #4b5c54;
-  --k-ink-muted: #76827b;
-  --k-primary: #40574d;
-  --k-primary-hover: #32453d;
-  --k-primary-bright: #40574d;
-  --k-primary-soft: rgba(164, 165, 121, 0.28);
-  --k-primary-ink: #2b3f36;
-  --k-on-primary: #faf7f2;
-  --k-warm: #ac7b70;
-  --k-warm-soft: rgba(172, 123, 112, 0.16);
-  --k-sand-soft: rgba(237, 219, 197, 0.78);
-  --k-ring-track: rgba(64, 87, 77, 0.12);
-  --k-glass: rgba(255, 253, 249, 0.94);
+  --k-surface-2: #faf9f7;
+  --k-surface-3: #eeece7;
+  --k-surface-hover: #f3f2ef;
+  --k-border: rgba(0, 0, 0, 0.15);
+  --k-border-strong: rgba(99, 112, 74, 0.5);
+  --k-ink: rgba(0, 0, 0, 0.9);
+  --k-ink-2: rgba(0, 0, 0, 0.6);
+  --k-ink-muted: rgba(0, 0, 0, 0.55);
+  --k-primary: #63704a;
+  --k-primary-hover: #4a5535;
+  --k-primary-bright: #4a5535;
+  --k-primary-soft: rgba(99, 112, 74, 0.16);
+  --k-primary-ink: #3f4a2d;
+  --k-on-primary: #ffffff;
+  --k-warm: #a8774a;
+  --k-warm-soft: rgba(168, 119, 74, 0.15);
+  --k-sand-soft: rgba(225, 169, 95, 0.18);
+  --k-ring-track: rgba(0, 0, 0, 0.1);
+  --k-glass: rgba(255, 255, 255, 0.96);
   --k-danger: #b45348;
+  --k-stamp-salva: #4a5535;
+  --k-stamp-aplicada: #8a5e35;
+  --k-stamp-entrevista: #a8774a;
+  --k-stamp-ignorada: rgba(0, 0, 0, 0.55);
+  --k-capy-disc: #f3eee4;
   --k-danger-soft: rgba(180, 83, 72, 0.14);
-  --k-shadow: 0 12px 28px -18px rgba(64, 87, 77, 0.22);
+  --k-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08);
   color-scheme: light;
 }
 
@@ -230,12 +240,238 @@
   animation: shimmer 1.2s infinite;
 }
 
+/* ===== Carimbos de andamento ===== */
+.k-stamp {
+  --k-stamp-color: var(--k-ink-muted);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  font-family: Montserrat, ui-sans-serif, sans-serif;
+  font-weight: 800;
+  text-transform: uppercase;
+  line-height: 1.05;
+  color: var(--k-stamp-color);
+  border: 3px double var(--k-stamp-color);
+  border-radius: 8px;
+  transform: rotate(var(--k-stamp-tilt, -4deg));
+  white-space: nowrap;
+  user-select: none;
+}
+.k-stamp[data-status="salva"] { --k-stamp-color: var(--k-stamp-salva); }
+.k-stamp[data-status="aplicada"] { --k-stamp-color: var(--k-stamp-aplicada); }
+.k-stamp[data-status="entrevista"] { --k-stamp-color: var(--k-stamp-entrevista); }
+.k-stamp[data-status="ignorada"] { --k-stamp-color: var(--k-stamp-ignorada); }
+.k-stamp-md {
+  padding: 3px 9px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+.k-stamp-sm {
+  padding: 1px 5px;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  border-width: 3px;
+  border-radius: 6px;
+}
+.k-stamp-date {
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
+  margin-top: 1px;
+}
+@keyframes stampIn {
+  0% { transform: scale(1.9) rotate(calc(var(--k-stamp-tilt, -4deg) - 12deg)); opacity: 0; }
+  60% { transform: scale(0.92) rotate(var(--k-stamp-tilt, -4deg)); opacity: 1; }
+  78% { transform: scale(1.04) rotate(var(--k-stamp-tilt, -4deg)); }
+  100% { transform: scale(1) rotate(var(--k-stamp-tilt, -4deg)); opacity: 1; }
+}
+.k-stamp-in {
+  animation: stampIn 480ms cubic-bezier(0.2, 0.8, 0.2, 1) 260ms both;
+}
+
+/* ===== Trilha da candidatura (pegadas) ===== */
+.k-print {
+  width: 6px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--k-border-strong);
+  opacity: 0.55;
+  transform: translateY(2px) rotate(-12deg);
+  transition: background-color 0.3s, opacity 0.3s;
+}
+.k-print-up { transform: translateY(-3px) rotate(12deg); }
+.k-trail-seg.is-done .k-print {
+  background: var(--k-primary-bright);
+  opacity: 1;
+}
+@keyframes printWalk {
+  0% { opacity: 0.2; background: var(--k-border-strong); }
+  100% { opacity: 1; background: var(--k-primary-bright); }
+}
+.k-print-walk {
+  animation: printWalk 240ms ease-out both;
+}
+
+/* ===== Capivara guia ===== */
+.k-capy-img {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  height: 100%;
+  width: auto;
+  max-width: none;
+  margin-left: 0;
+  translate: -50% 0;
+  object-fit: contain;
+  transform-origin: 50% 100%;
+}
+@keyframes capyBreathe {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(-1.5px) scaleY(1.015); }
+}
+.k-capy-breathe,
+.k-capy-idle,
+.k-capy-announcing {
+  transform-origin: 50% 100%;
+  animation: capyBreathe 3.6s ease-in-out infinite;
+}
+@keyframes capyHop {
+  0%, 100% { transform: translateY(0); }
+  30% { transform: translateY(-9px) rotate(-3deg); }
+  55% { transform: translateY(0); }
+  70% { transform: translateY(-3px); }
+}
+.k-capy-celebrating {
+  animation: capyHop 1.6s cubic-bezier(0.3, 0.7, 0.3, 1) infinite;
+}
+@keyframes capyTrot {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  50% { transform: translateY(-3px) rotate(-1deg); }
+}
+.k-capy-running {
+  animation: capyTrot 0.5s ease-in-out infinite;
+}
+.k-capy-sleeping {
+  filter: saturate(0.85);
+  transform-origin: 50% 100%;
+  animation: capyBreathe 5s ease-in-out infinite;
+}
+@keyframes capyGround {
+  to { background-position: -24px 0; }
+}
+.k-capy-ground {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  height: 2px;
+  background-image: repeating-linear-gradient(90deg, var(--k-border-strong) 0 12px, transparent 12px 24px);
+  animation: capyGround 0.5s linear infinite;
+}
+@keyframes capyLeaf {
+  0% { transform: translate(0, -8px) rotate(0); opacity: 0; }
+  15% { opacity: 1; }
+  100% { transform: translate(var(--dx, 0), 70px) rotate(220deg); opacity: 0; }
+}
+.k-capy-leaf {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  width: 10px;
+  height: 6px;
+  border-radius: 10px 0;
+  background: var(--k-primary-bright);
+  animation: capyLeaf 2.4s ease-in infinite;
+}
+.k-capy-leaf-warm { background: var(--k-warm); }
+@keyframes capyZ {
+  0% { transform: translate(0, 0) scale(0.6); opacity: 0; }
+  30% { opacity: 1; }
+  100% { transform: translate(12px, -26px) scale(1.1); opacity: 0; }
+}
+.k-capy-zzz {
+  position: absolute;
+  right: 2px;
+  top: 8px;
+  z-index: 1;
+  font-family: Montserrat, ui-sans-serif, sans-serif;
+  font-weight: 800;
+  color: var(--k-primary-bright);
+}
+.k-capy-zzz span {
+  position: absolute;
+  opacity: 0;
+  animation: capyZ 2.8s ease-out infinite;
+}
+.k-capy-zzz span:nth-child(1) { font-size: 10px; }
+.k-capy-zzz span:nth-child(2) { font-size: 13px; animation-delay: 0.9s; }
+.k-capy-zzz span:nth-child(3) { font-size: 16px; animation-delay: 1.8s; }
+@keyframes capySign {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(3deg); }
+}
+.k-capy-sign {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 8px;
+  background: var(--k-surface);
+  border: 2px solid var(--k-ink);
+  box-shadow: 0 3px 0 var(--k-ink);
+  color: var(--k-ink);
+  font-weight: 800;
+  font-size: 13px;
+  transform-origin: 50% 100%;
+  animation: capySign 2.2s ease-in-out infinite;
+}
+
+/* ===== Detalhe: seções entram em cascata ===== */
+@keyframes cascadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.k-cascade > * {
+  animation: cascadeIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.k-cascade > *:nth-child(2) { animation-delay: 50ms; }
+.k-cascade > *:nth-child(3) { animation-delay: 100ms; }
+.k-cascade > *:nth-child(4) { animation-delay: 150ms; }
+.k-cascade > *:nth-child(n + 5) { animation-delay: 200ms; }
+
+@keyframes ringFill {
+  from { stroke-dashoffset: var(--k-ring-full); }
+}
+.k-ring-fill {
+  animation: ringFill 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .k-pulse,
   .k-stride,
   .k-shadow-stride,
   .k-wind-dash,
-  .k-shimmer {
+  .k-shimmer,
+  .k-stamp-in,
+  .k-print-walk,
+  .k-capy-breathe,
+  .k-capy-idle,
+  .k-capy-announcing,
+  .k-capy-celebrating,
+  .k-capy-running,
+  .k-capy-sleeping,
+  .k-capy-ground,
+  .k-capy-leaf,
+  .k-capy-zzz span,
+  .k-capy-sign,
+  .k-cascade > *,
+  .k-ring-fill {
     animation: none !important;
+  }
+  .k-capy-leaf,
+  .k-capy-zzz span:not(:last-child) {
+    display: none;
+  }
+  .k-capy-zzz span:last-child {
+    opacity: 1;
   }
 }
