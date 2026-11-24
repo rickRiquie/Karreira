@@ -1,4 +1,4 @@
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition } from "framer-motion";
 import { Bookmark, Copy, ExternalLink, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Job, JobStatus } from "../types";
@@ -439,8 +439,17 @@ export type CardOrigin = { left: number; top: number; width: number; height: num
 
 const DRAWER_MAX_REM = 42; // max-w-2xl
 
-function growFrom(origin: CardOrigin | null | undefined) {
-  if (!origin || typeof window === "undefined") return null;
+/** Posição atual do card da vaga na tela (null se ele não estiver na página). */
+export function measureCard(jobId: number | null | undefined): CardOrigin | null {
+  if (jobId == null || typeof document === "undefined") return null;
+  const el = document.querySelector<HTMLElement>(`[data-job-card="${jobId}"]`);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) return null;
+  return { left: r.left, top: r.top, width: r.width, height: r.height };
+}
+
+function cardTransform(origin: CardOrigin) {
   const vw = document.documentElement.clientWidth || window.innerWidth;
   const vh = window.innerHeight;
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -452,27 +461,61 @@ function growFrom(origin: CardOrigin | null | undefined) {
     scaleX: Math.max(0.05, origin.width / width),
     scaleY: Math.max(0.05, origin.height / vh),
     borderRadius: 18,
-    opacity: 1,
   };
 }
+
+function isOnScreen(origin: CardOrigin): boolean {
+  const vh = window.innerHeight;
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  return origin.top < vh && origin.top + origin.height > 0 && origin.left < vw && origin.left + origin.width > 0;
+}
+
+function growFrom(origin: CardOrigin | null | undefined) {
+  if (!origin || typeof window === "undefined") return null;
+  return { ...cardTransform(origin), opacity: 1 };
+}
+
+/** Caminho de volta: encolhe até o card e some no fim (nunca fica um quadro opaco parado). */
+export function shrinkTo(origin: CardOrigin | null | undefined): TargetAndTransition | null {
+  if (!origin || typeof window === "undefined" || !isOnScreen(origin)) return null;
+  return {
+    ...cardTransform(origin),
+    opacity: [1, 1, 0],
+    transition: {
+      duration: 0.34,
+      ease: [0.4, 0, 0.2, 1] as const,
+      opacity: { duration: 0.34, times: [0, 0.55, 1] },
+    },
+  };
+}
+
+type DrawerExit = ReturnType<typeof shrinkTo>;
 
 export function JobDetailDrawer({
   open,
   onClose,
   origin,
+  jobId,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   origin?: CardOrigin | null;
+  /** Vaga aberta: ao fechar, o detalhe volta para onde o card dela está agora. */
+  jobId?: number | null;
   children: React.ReactNode;
 }) {
   const reduce = useReducedMotion();
   const from = reduce ? null : growFrom(origin);
   const settled = { x: 0, y: 0, scaleX: 1, scaleY: 1, borderRadius: 0, opacity: 1 };
+  // Medido no render em que o detalhe fecha: o card pode ter rolado ou mudado de coluna.
+  const back: DrawerExit = !open && !reduce ? shrinkTo(measureCard(jobId)) : null;
+  const slideOut: TargetAndTransition = reduce
+    ? { opacity: 0, transition: { duration: 0.15 } }
+    : { opacity: 0, x: 42, transition: { duration: 0.2 } };
 
   return (
-    <AnimatePresence>
+    <AnimatePresence custom={back}>
       {open && (
         <>
           <motion.div
@@ -485,9 +528,11 @@ export function JobDetailDrawer({
           />
           <motion.aside
             data-grow={from ? "card" : "slide"}
+            custom={back}
+            variants={{ leave: (target: DrawerExit) => target ?? slideOut }}
             initial={from ?? (reduce ? { opacity: 0 } : { opacity: 0, x: 42 })}
             animate={settled}
-            exit={from ?? (reduce ? { opacity: 0 } : { opacity: 0, x: 42 })}
+            exit="leave"
             transition={
               from
                 ? { duration: 0.45, ease: [0.22, 1, 0.36, 1] }
@@ -501,7 +546,7 @@ export function JobDetailDrawer({
             <motion.div
               initial={from ? { opacity: 0 } : false}
               animate={{ opacity: 1 }}
-              exit={from ? { opacity: 0, transition: { duration: 0.1 } } : undefined}
+              exit={{ opacity: 0, transition: { duration: 0.1 } }}
               transition={{ duration: 0.2, delay: from ? 0.22 : 0 }}
             >
               {children}

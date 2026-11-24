@@ -1018,7 +1018,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
       </div>
 
       {/* Glass Slide-over Drawer (usado em Grid, Kanban e Split-view mobile/tablet) */}
-      <JobDetailDrawer open={drawerShouldOpen} onClose={() => k.setDetailOpen(false)} origin={cardOrigin}>
+      <JobDetailDrawer open={drawerShouldOpen} onClose={() => k.setDetailOpen(false)} origin={cardOrigin} jobId={k.selectedJobId}>
         {k.selectedJob && (
           <JobDetail
             job={k.selectedJob}
