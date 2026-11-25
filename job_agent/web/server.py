@@ -554,6 +554,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 ".svg": "image/svg+xml",
                 ".json": "application/json; charset=utf-8",
                 ".png": "image/png",
+                ".webp": "image/webp",
                 ".ico": "image/x-icon",
             }
             ctype = explicit_types.get(ext)

@@ -1,10 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#FAF6EC"/>
-  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke="#3B4A55" stroke-opacity="0.14" stroke-width="1.5"/>
-  <!-- Pillar in Charcoal Slate -->
-  <rect x="16" y="14" width="9.5" height="36" rx="2" fill="#3B4A55"/>
-  <!-- Upper ascending arm in Olive Moss -->
-  <path d="M27.5 29L40.5 14H50.5L32.5 34.5L27.5 29Z" fill="#687354"/>
-  <!-- Lower diagonal leg in Saddle Leather -->
-  <path d="M32.5 34.5L50.5 50H39.5L27.5 39.5L32.5 34.5Z" fill="#A47A52"/>
+  <style>
+    .bg { fill: #F7F7F5; }
+    .ring { stroke: #1F2221; stroke-opacity: 0.14; }
+    .pillar { fill: #1F2221; }
+    .arm { fill: #4A6F5F; }
+    .leg { fill: #4A4F4C; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #181A19; }
+      .ring { stroke: #E6E7E5; stroke-opacity: 0.16; }
+      .pillar { fill: #E6E7E5; }
+      .arm { fill: #A3C4B4; }
+      .leg { fill: #959A97; }
+    }
+  </style>
+  <rect class="bg" width="64" height="64" rx="15" />
+  <rect class="ring" x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" stroke-width="1.5" />
+  <rect class="pillar" x="16" y="14" width="9.5" height="36" rx="2" />
+  <path class="arm" d="M27.5 29L40.5 14H50.5L32.5 34.5L27.5 29Z" />
+  <path class="leg" d="M32.5 34.5L50.5 50H39.5L27.5 39.5L32.5 34.5Z" />
 </svg>

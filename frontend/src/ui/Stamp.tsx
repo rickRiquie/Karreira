@@ -6,7 +6,7 @@ export const STAMP_LABELS: Record<JobStatus, string> = {
   salva: "Salva",
   aplicada: "Aplicada",
   entrevista: "Entrevista",
-  ignorada: "Sem interesse",
+  ignorada: "Ignorada",
 };
 
 const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
@@ -19,7 +19,7 @@ export function stampDate(value: string | undefined): string {
 }
 
 /** Leve inclinação fixa por status, para parecer carimbado à mão (sempre a mesma). */
-const TILT: Record<JobStatus, number> = { nova: 0, salva: -4, aplicada: -7, entrevista: -3, ignorada: 4 };
+const TILT: Record<JobStatus, number> = { nova: 0, salva: -3, aplicada: -5, entrevista: -2, ignorada: 3 };
 
 export function Stamp({
   status,

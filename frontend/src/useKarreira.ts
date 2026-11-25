@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { DIRECT_SEARCH_SOURCES } from "./utils";
+import { DIRECT_SEARCH_SOURCES, STATUS_LABELS } from "./utils";
 import type {
   HealthResponse,
   Job,
@@ -14,14 +14,14 @@ import type {
   TrackInfo,
 } from "./types";
 
-export type ViewMode = "split" | "grid" | "kanban";
+export type ViewMode = "split" | "kanban";
 
 const VIEW_STORAGE_KEY = "karreira_view_mode";
 
 function readViewMode(): ViewMode {
   try {
     const val = localStorage.getItem(VIEW_STORAGE_KEY);
-    return val === "split" || val === "grid" || val === "kanban" ? val : "split";
+    return val === "kanban" ? "kanban" : "split";
   } catch {
     return "split";
   }
@@ -66,6 +66,7 @@ export function useKarreira() {
   const [useAiOnSearch, setUseAiOnSearch] = useState(false);
   const [searchRunning, setSearchRunning] = useState(false);
   const [searchStartedAt, setSearchStartedAt] = useState<number | null>(null);
+  const [lastSearchError, setLastSearchError] = useState("");
 
   const [analyzingJobId, setAnalyzingJobId] = useState<number | null>(null);
   const [detailFeedback, setDetailFeedback] = useState<{
@@ -88,16 +89,37 @@ export function useKarreira() {
     }
   }, []);
 
-  const pushToast = useCallback((text: string, type: ToastMessage["type"] = "info") => {
-    const id = Date.now() + Math.floor(Math.random() * 1000);
-    setToasts((prev) => [...prev, { id, text, type }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4200);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (
+      text: string,
+      type: ToastMessage["type"] = "info",
+      action?: ToastMessage["action"]
+    ) => {
+      const id = Date.now() + Math.floor(Math.random() * 1000);
+      setToasts((prev) => [...prev, { id, text, type, action }]);
+      const timeout = action || type === "error" ? 6500 : 4200;
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, timeout);
+    },
+    []
+  );
+
+  const clearFilters = useCallback(() => {
+    setActiveStatus("");
+    setMinScore(0);
+    setModality("");
+    setSource("");
+    setTrack("");
+    setQuery("");
   }, []);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(query), 240);
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 220);
     return () => window.clearTimeout(timer);
   }, [query]);
 
@@ -112,8 +134,9 @@ export function useKarreira() {
   }, []);
 
   const loadJobs = useCallback(async () => {
+    const effectiveStatus = viewMode === "kanban" ? undefined : activeStatus || undefined;
     const data = await api.listJobs({
-      status: activeStatus || undefined,
+      status: effectiveStatus,
       modality: modality || undefined,
       source: source || undefined,
       minScore,
@@ -123,7 +146,7 @@ export function useKarreira() {
     });
     setJobs(data.jobs);
     setStats(data.stats);
-  }, [activeStatus, modality, source, track, minScore, debouncedQuery, sort]);
+  }, [viewMode, activeStatus, modality, source, track, minScore, debouncedQuery, sort]);
 
   const loadRuns = useCallback(async () => {
     const data = await api.listRuns();
@@ -175,22 +198,24 @@ export function useKarreira() {
     }
     const isDesktop =
       typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1024px)").matches;
-    if (isDesktop) {
+    if (isDesktop && viewMode === "split") {
       setSelectedJobId(jobs[0].id);
       setSelectedJob(jobs[0]);
     } else {
       setSelectedJobId(null);
       setSelectedJob(null);
     }
-  }, [jobs, selectedJobId]);
+  }, [jobs, selectedJobId, viewMode]);
 
   const handleSelectJob = useCallback(
-    async (jobId: number) => {
+    async (jobId: number, opts?: { openDrawer?: boolean }) => {
       setSelectedJobId(jobId);
       setDetailFeedback(null);
       const localMatch = jobs.find((j) => j.id === jobId) || null;
       if (localMatch) setSelectedJob(localMatch);
-      setDetailOpen(true);
+      if (opts?.openDrawer ?? true) {
+        setDetailOpen(true);
+      }
       try {
         const res = await api.getJob(jobId);
         setSelectedJob(res.job);
@@ -201,12 +226,19 @@ export function useKarreira() {
     [jobs, pushToast]
   );
 
-  // Navegação por teclado (⌘K / / para Command Palette, Escape para fechar, ↑/↓ na lista)
+  // Navegação por teclado (⌘K / Ctrl+K / / para Command Palette, ↑/↓ na lista em Split)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName || "";
-      const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      const inField =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean(target?.isContentEditable);
+      const inCompositeWidget = Boolean(
+        target?.closest('[role="dialog"], [role="tablist"], [role="menu"], [role="listbox"]')
+      );
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -214,29 +246,27 @@ export function useKarreira() {
         return;
       }
 
-      if (e.key === "/" && !inInput) {
+      if (e.key === "/" && !inField && !inCompositeWidget) {
         e.preventDefault();
         setCmdOpen(true);
         return;
       }
 
-      if (e.key === "Escape") {
-        setCmdOpen(false);
-        setManualModalOpen(false);
-        setDetailOpen(false);
+      if (
+        inField ||
+        inCompositeWidget ||
+        cmdOpen ||
+        manualModalOpen ||
+        activeTab !== "jobs" ||
+        viewMode !== "split" ||
+        jobs.length === 0
+      ) {
         return;
       }
 
-      if (inInput || cmdOpen || manualModalOpen || activeTab !== "jobs" || jobs.length === 0) return;
-
-      if (
-        e.key === "ArrowDown" ||
-        e.key === "ArrowUp" ||
-        e.key === "ArrowRight" ||
-        e.key === "ArrowLeft"
-      ) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        const forward = e.key === "ArrowDown" || e.key === "ArrowRight";
+        const forward = e.key === "ArrowDown";
         const curIdx = jobs.findIndex((j) => j.id === selectedJobId);
         const nextIdx =
           curIdx === -1
@@ -244,12 +274,15 @@ export function useKarreira() {
             : forward
               ? Math.min(jobs.length - 1, curIdx + 1)
               : Math.max(0, curIdx - 1);
-        handleSelectJob(jobs[nextIdx].id);
+        const isDesktop =
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(min-width: 1024px)").matches;
+        void handleSelectJob(jobs[nextIdx].id, { openDrawer: !isDesktop });
       }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [activeTab, jobs, selectedJobId, cmdOpen, manualModalOpen, handleSelectJob]);
+  }, [activeTab, viewMode, jobs, selectedJobId, cmdOpen, manualModalOpen, handleSelectJob]);
 
   useEffect(() => {
     return () => {
@@ -274,15 +307,18 @@ export function useKarreira() {
         setSearchRunning(false);
         setSearchStartedAt(null);
         if (res.search.last_error) {
+          setLastSearchError(res.search.last_error);
           pushToast(`Erro na busca: ${res.search.last_error}`, "error");
         } else if (res.search.last_result) {
+          setLastSearchError("");
           const r = res.search.last_result;
           pushToast(
-            `Busca concluída: ${r.new_jobs} novas, ${r.updated_jobs} atualizadas, ${r.ai_analyzed} analisadas.`,
+            `Busca concluída: ${r.new_jobs} novas, ${r.updated_jobs} atualizadas, ${r.ai_analyzed} lidas pela IA.`,
             "success"
           );
           if (r.errors.length > 0) {
-            pushToast(`Aviso: ${r.errors[0]}`, "error");
+            const extra = r.errors.length > 1 ? ` (+${r.errors.length - 1} avisos no Radar)` : "";
+            pushToast(`Aviso na coleta: ${r.errors[0]}${extra}`, "error");
           }
         }
         await Promise.all([loadJobs(), loadRuns()]);
@@ -319,6 +355,7 @@ export function useKarreira() {
       return;
     }
     setActiveTab("runs");
+    setLastSearchError("");
     setSearchStartedAt(Date.now());
     setSearchRunning(true);
     try {
@@ -327,31 +364,55 @@ export function useKarreira() {
     } catch (err) {
       setSearchRunning(false);
       setSearchStartedAt(null);
-      pushToast(err instanceof Error ? err.message : String(err), "error");
+      const msg = err instanceof Error ? err.message : String(err);
+      setLastSearchError(msg);
+      pushToast(msg, "error");
     }
   };
 
   const handleChangeJobStatus = async (jobId: number, status: JobStatus) => {
+    const previous = jobs.find((j) => j.id === jobId)?.status ?? selectedJob?.status;
     try {
       const res = await api.patchJob(jobId, { status });
       setStats(res.stats);
-      setSelectedJob(res.job);
+      setSelectedJob((cur) => (cur?.id === jobId ? res.job : cur));
       await loadJobs();
-      pushToast("Status atualizado.", "success");
+
+      if (status === "ignorada" && previous && previous !== "ignorada") {
+        pushToast("Vaga marcada como ignorada.", "info", {
+          label: "Desfazer",
+          onClick: () => {
+            void api.patchJob(jobId, { status: previous }).then(async (restored) => {
+              setStats(restored.stats);
+              setSelectedJob((cur) => (cur?.id === jobId ? restored.job : cur));
+              await loadJobs();
+            });
+          },
+        });
+      } else {
+        pushToast(`Etapa alterada para ${STATUS_LABELS[status]}.`, "success");
+      }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : String(err), "error");
     }
   };
 
-  const handleSaveNotes = async (jobId: number, notes: string) => {
+  const handleSaveNotes = async (
+    jobId: number,
+    notes: string,
+    opts?: { silent?: boolean }
+  ) => {
     try {
       const res = await api.patchJob(jobId, { notes });
       setStats(res.stats);
-      setSelectedJob(res.job);
+      setSelectedJob((cur) => (cur?.id === jobId ? res.job : cur));
       await loadJobs();
-      pushToast("Anotações salvas.", "success");
+      if (!opts?.silent) {
+        pushToast("Anotações salvas.", "success");
+      }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : String(err), "error");
+      throw err;
     }
   };
 
@@ -367,21 +428,55 @@ export function useKarreira() {
       pushToast("Análise Gemini concluída.", "success");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setDetailFeedback({ text: `Erro ao analisar com Gemini: ${msg}`, type: "error" });
-      pushToast(msg, "error");
+      setDetailFeedback({ text: `Não foi possível analisar com o Gemini: ${msg}`, type: "error" });
     } finally {
       setAnalyzingJobId(null);
     }
   };
 
   const handleDeleteJob = async (jobId: number) => {
+    const snapshot = jobs.find((j) => j.id === jobId) || (selectedJob?.id === jobId ? selectedJob : null);
     try {
       const res = await api.deleteJob(jobId);
       setStats(res.stats);
       setDetailOpen(false);
       setSelectedJobId(null);
       await loadJobs();
-      pushToast("Vaga removida.", "success");
+      pushToast(
+        "Vaga excluída do painel.",
+        "info",
+        snapshot
+          ? {
+              label: "Desfazer",
+              onClick: () => {
+                void api
+                  .addManualJob({
+                    title: snapshot.title,
+                    company: snapshot.company,
+                    url: snapshot.url,
+                    location: snapshot.location,
+                    modality: snapshot.modality || "nao_informado",
+                    seniority: snapshot.seniority || "nao_informado",
+                    description: snapshot.description || snapshot.title,
+                    run_ai: false,
+                  })
+                  .then(async (recreated) => {
+                    if (snapshot.status !== "nova" || snapshot.notes) {
+                      await api.patchJob(recreated.job.id, {
+                        status: snapshot.status,
+                        notes: snapshot.notes,
+                      });
+                    }
+                    await loadJobs();
+                    pushToast("Vaga restaurada.", "success");
+                  })
+                  .catch((err) => {
+                    pushToast(err instanceof Error ? err.message : String(err), "error");
+                  });
+              },
+            }
+          : undefined
+      );
     } catch (err) {
       pushToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -420,9 +515,9 @@ export function useKarreira() {
       setSelectedJob(res.job);
       setDetailOpen(true);
       if (res.ai_error) {
-        pushToast(`Vaga salva (heurística). Aviso Gemini: ${res.ai_error}`, "error");
+        pushToast(`Vaga salva com nota local. Aviso da IA: ${res.ai_error}`, "error");
       } else {
-        pushToast("Vaga adicionada e analisada!", "success");
+        pushToast("Vaga adicionada ao painel.", "success");
       }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : String(err), "error");
@@ -444,13 +539,6 @@ export function useKarreira() {
       const res = await api.saveProfile(nextProfile);
       setProfile(res.profile);
       pushToast("Perfil salvo. Iniciando busca...", "success");
-      try {
-        const pruned = await api.pruneJobs();
-        setStats(pruned.stats);
-        await loadJobs();
-      } catch {
-        // Limpeza opcional antes da nova busca
-      }
       await handleStartSearch();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -477,7 +565,7 @@ export function useKarreira() {
     try {
       await api.saveSettings(payload);
       await Promise.all([loadSettings(), loadHealth()]);
-      pushToast("Configurações salvas em .env.", "success");
+      pushToast("Configurações salvas localmente.", "success");
     } catch (err) {
       pushToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -487,7 +575,7 @@ export function useKarreira() {
     try {
       await api.saveSettings({ clear_gemini_key: true });
       await Promise.all([loadSettings(), loadHealth()]);
-      pushToast("Chave Gemini removida.", "success");
+      pushToast("Chave Gemini removida.", "info");
     } catch (err) {
       pushToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -531,12 +619,14 @@ export function useKarreira() {
     setMinScore,
     sort,
     setSort,
+    clearFilters,
     enabledSources,
     toggleSource,
     useAiOnSearch,
     setUseAiOnSearch,
     searchRunning,
     searchStartedAt,
+    lastSearchError,
     analyzingJobId,
     detailFeedback,
     manualModalOpen,
@@ -545,6 +635,7 @@ export function useKarreira() {
     openResumeImport,
     clearResumeImport,
     toasts,
+    dismissToast,
     searchInputRef,
     trackNames,
     trackOptions,

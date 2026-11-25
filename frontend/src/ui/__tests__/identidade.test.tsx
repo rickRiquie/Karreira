@@ -50,6 +50,11 @@ describe("capivara guia: escolha do estado", () => {
   it("fica parada quando está tudo em dia", () => {
     expect(pickCapyMood(base).mood).toBe("idle");
   });
+
+  it("assume postura calma em estados vazio e de erro", () => {
+    expect(pickCapyMood({ ...base, totalJobs: 0 }).mood).toBe("empty");
+    expect(pickCapyMood({ ...base, hasError: true }).mood).toBe("error");
+  });
 });
 
 describe("capivara guia: tela", () => {
@@ -89,6 +94,15 @@ describe("capivara guia: tela", () => {
     render(<JobsScreen k={makeKarreiraState({ searchRunning: true })} profile={profile} tracks={tracks} />);
     expect(screen.getByRole("img", { name: /correndo/i })).toBeInTheDocument();
   });
+
+  it("estado de erro orienta abrir o Radar", () => {
+    const k = makeKarreiraState({ lastSearchError: "Timeout no LinkedIn" });
+    render(<CapyGuide k={k} />);
+    expect(screen.getByText("Houve um contratempo na coleta")).toBeInTheDocument();
+    expect(screen.getByText("Timeout no LinkedIn")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Abrir Radar" }));
+    expect(k.setActiveTab).toHaveBeenCalledWith("runs");
+  });
 });
 
 describe("carimbos", () => {
@@ -96,7 +110,7 @@ describe("carimbos", () => {
     const { container, rerender } = render(<Stamp status="nova" />);
     expect(container).toBeEmptyDOMElement();
     rerender(<Stamp status="ignorada" />);
-    expect(screen.getByText("Sem interesse")).toBeInTheDocument();
+    expect(screen.getByText("Ignorada")).toBeInTheDocument();
     rerender(<Stamp status="aplicada" date="2026-11-22T10:00:00Z" />);
     expect(screen.getByText("Aplicada")).toBeInTheDocument();
     expect(screen.getByText("22 nov 2026")).toBeInTheDocument();
@@ -151,11 +165,11 @@ describe("trilha da candidatura", () => {
   });
 });
 
-describe("transição do card para o detalhe", () => {
-  it("cards marcam a origem para o detalhe crescer a partir deles", () => {
-    const k = makeKarreiraState({ viewMode: "grid", detailOpen: false });
+describe("seleção de card no funil", () => {
+  it("cards do Kanban abrem o detalhe da vaga ao clicar", () => {
+    const k = makeKarreiraState({ viewMode: "kanban", detailOpen: false });
     render(<JobsScreen k={k} profile={profile} tracks={tracks} />);
-    const card = document.querySelector(`[data-job-card="${job.id}"]`);
+    const card = document.querySelector(`[data-job-card="${job.id}"] button`);
     expect(card).not.toBeNull();
     fireEvent.click(card!);
     expect(k.handleSelectJob).toHaveBeenCalledWith(job.id);

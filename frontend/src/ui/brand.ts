@@ -1,23 +1,7 @@
-/** Caminhos das imagens da marca e paleta de avatares das empresas. */
-const base = import.meta.env.BASE_URL;
+/** Paleta de avatares das empresas e tons de nota. As capivaras ficam em `capyPoses.ts`. */
 
-export const BRAND = {
-  logo: `${base}brand/logo-full.png`,
-  logoHorizontal: `${base}brand/logo-horizontal.png`,
-  capyWaving: `${base}brand/mascot-front.png`,
-  capyRunning: `${base}brand/mascot-running.png`,
-  capySleeping: `${base}brand/mascot-sleeping.png`,
-  capyCelebrating: `${base}brand/mascot-celebrating.png`,
-};
-
-const AVATARS = [
-  { bg: "#54582f", fg: "#f6f4ee" },
-  { bg: "#40574D", fg: "#f6f4ee" },
-  { bg: "#AC7B70", fg: "#f6f4ee" },
-  { bg: "#716d71", fg: "#f6f4ee" },
-  { bg: "#646938", fg: "#f6f4ee" },
-  { bg: "#8a6552", fg: "#f6f4ee" },
-];
+/** Avatares neutros: a cor fica reservada para o acento sálvia. */
+const AVATARS = [{ bg: "var(--k-surface-2)", fg: "var(--k-ink-2)" }];
 
 export function avatarFor(company: string): { initials: string; bg: string; fg: string } {
   const clean = (company || "?").trim();

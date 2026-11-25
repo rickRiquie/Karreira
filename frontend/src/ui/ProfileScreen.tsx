@@ -1,10 +1,9 @@
-import { motion } from "framer-motion";
-import { Check, RotateCcw, Save, Search } from "lucide-react";
+import { Check, RotateCcw, Save, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type { Profile, ResumeImportResponse, TrackInfo } from "../types";
 import { defaultMaxYears, LEVEL_OPTIONS } from "../utils";
-import { BRAND } from "./brand";
+import { CapyMascot } from "./CapyMascot";
 import { ResumeImportFlow, type ImportRequest } from "./ResumeImport";
 import type { MergeForm } from "./resumeMerge";
 
@@ -75,7 +74,11 @@ function Switch({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="w-full flex items-center justify-between gap-3 p-3 rounded-xl text-left cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border)] hover:border-[var(--k-border-strong)] transition-colors"
+      className={`k-press w-full flex items-center justify-between gap-3 p-3 rounded-xl text-left cursor-pointer border ${
+        checked
+          ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)]"
+          : "bg-[var(--k-surface-2)] border-[var(--k-border-control)] hover:border-[var(--k-border-strong)]"
+      }`}
     >
       <span className="min-w-0">
         <strong className="block text-xs font-bold text-[var(--k-ink)]">{label}</strong>
@@ -83,18 +86,19 @@ function Switch({
       </span>
       <span
         aria-hidden="true"
-        className={`w-10 h-6 rounded-full p-0.5 shrink-0 transition-colors flex items-center ${
-          checked ? "bg-[var(--k-primary-bright)] justify-end" : "bg-[var(--k-ring-track)] justify-start"
+        className={`w-11 h-6 rounded-full p-0.5 shrink-0 transition-colors border flex items-center ${
+          checked
+            ? "bg-[var(--k-primary)] border-transparent justify-end"
+            : "bg-[var(--k-surface)] border-[var(--k-border-control)] justify-start"
         }`}
       >
-        <span className="w-5 h-5 rounded-full bg-[var(--k-on-primary)] shadow-xs" />
+        <span className="w-5 h-5 rounded-full bg-[var(--k-on-primary)] border border-[var(--k-border-subtle)] flex items-center justify-center text-[var(--k-primary)]">
+          {checked && <Check size={11} strokeWidth={2.5} />}
+        </span>
       </span>
     </button>
   );
 }
-
-const inputCls =
-  "w-full rounded-xl px-3.5 py-2.5 text-sm bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink)] placeholder:text-[var(--k-ink-muted)] focus:border-[var(--k-primary-bright)] outline-none transition-colors";
 
 function toProfilePayload(profile: Profile, form: Form): Profile {
   const {
@@ -137,8 +141,8 @@ function appliedForm(form: Form, next: MergeForm): Form {
     ...next,
     cities: next.cities ?? form.cities,
     states: next.states ?? form.states,
-    // Mesma regra do clique nos níveis: o limite de anos acompanha o nível escolhido.
-    maxYears: next.levels.join() === form.levels.join() ? form.maxYears : defaultMaxYears(next.levels),
+    maxYears:
+      next.levels.join() === form.levels.join() ? form.maxYears : defaultMaxYears(next.levels),
   };
 }
 
@@ -169,7 +173,7 @@ export function ProfileScreen({
 
   if (!form || !profile || !loaded) {
     return (
-      <div className="k-panel rounded-2xl p-8 text-center text-sm text-[var(--k-ink-muted)]">
+      <div className="k-panel p-8 text-center text-sm text-[var(--k-ink-muted)]">
         Carregando perfil...
       </div>
     );
@@ -180,7 +184,7 @@ export function ProfileScreen({
 
   const toggleTrack = (id: string) => {
     const has = form.tracks.includes(id);
-    if (has && form.tracks.length === 1) return; // pelo menos uma área
+    if (has && form.tracks.length === 1) return;
     set("tracks", has ? form.tracks.filter((t) => t !== id) : [...form.tracks, id]);
   };
 
@@ -209,100 +213,64 @@ export function ProfileScreen({
       .map((w) => w[0].toUpperCase())
       .join("") || "?";
 
+  const hasImportedExtras =
+    form.experience.length > 0 ||
+    Object.keys(form.languages).length > 0 ||
+    form.differentials.length > 0;
+
   return (
-    <motion.form
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22 }}
-      onSubmit={submit}
-      className="space-y-5 max-w-5xl mx-auto"
-    >
-      {/* Cabeçalho com capa sólida topográfica (sem degradê) */}
-      <header className="k-panel rounded-2xl overflow-hidden">
-        <div className="h-24 sm:h-28 relative overflow-hidden border-b border-[var(--k-border)] bg-[var(--k-cover-bg)]">
-          <svg
-            viewBox="0 0 900 120"
-            preserveAspectRatio="none"
-            className="w-full h-full block"
+    <form onSubmit={submit} className="space-y-5 max-w-5xl mx-auto">
+      {/* Cabeçalho Operacional Limpo (sem eyebrow decorativo) */}
+      <header className="k-panel p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
+          <span
             aria-hidden="true"
+            className="w-14 h-14 rounded-2xl flex items-center justify-center text-lg font-extrabold bg-[var(--k-surface-2)] border border-[var(--k-border-strong)] text-[var(--k-primary-text)] shrink-0"
           >
-            <path
-              d="M-20,95 C140,35 280,115 440,52 C600,-10 740,75 920,25"
-              fill="none"
-              stroke="var(--k-cover-line)"
-              strokeWidth="1.3"
-            />
-            <path
-              d="M-20,70 C160,15 300,90 470,34 C620,-15 760,55 920,10"
-              fill="none"
-              stroke="var(--k-cover-line)"
-              strokeWidth="1"
-            />
-            <path
-              d="M-20,115 C180,62 340,128 510,75 C670,25 790,92 920,54"
-              fill="none"
-              stroke="var(--k-cover-line)"
-              strokeWidth="1"
-            />
-            <circle cx="810" cy="48" r="32" fill="none" stroke="var(--k-cover-line)" strokeWidth="1" />
-            <circle cx="810" cy="48" r="18" fill="none" stroke="var(--k-cover-line)" strokeWidth="1" />
-          </svg>
-          <span className="absolute top-3.5 right-4 sm:right-5 text-[10px] font-bold tracking-[0.16em] uppercase text-[var(--k-cover-ink)] opacity-75">
-            PERFIL DE BUSCA · KARREIRA
+            {initials}
           </span>
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-[22px] font-bold text-[var(--k-ink)] m-0 truncate">
+              {form.name || "Seu perfil de busca"}
+            </h1>
+            <p className="text-xs text-[var(--k-ink-2)] m-0 mt-0.5 truncate">
+              {[form.targetRole, form.location].filter(Boolean).join(" · ") ||
+                "Defina seu cargo, habilidades e região para calibrar o filtro de vagas"}
+            </p>
+          </div>
         </div>
 
-        <div className="px-5 sm:px-6 pb-5 -mt-10 relative flex flex-wrap items-end justify-between gap-4">
-          <div className="flex items-end gap-4 min-w-0">
-            <span
-              aria-hidden="true"
-              className="w-18 h-18 sm:w-20 sm:h-20 rounded-2xl flex items-center justify-center k-display text-2xl font-extrabold bg-[var(--k-surface)] border-2 border-[var(--k-border-strong)] text-[var(--k-primary-bright)] shrink-0"
-            >
-              {initials}
-            </span>
-            <div className="pb-1 min-w-0">
-              <h1 className="k-display text-xl font-extrabold text-[var(--k-ink)] truncate">
-                {form.name || "Seu perfil"}
-              </h1>
-              <p className="text-xs text-[var(--k-ink-2)] truncate">
-                {[form.targetRole, form.location].filter(Boolean).join(" · ") ||
-                  "Defina seu cargo e região de busca"}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <ResumeImportFlow
-              geminiConfigured={geminiConfigured}
-              trackNames={Object.fromEntries(tracks.map((t) => [t.id, t.name]))}
-              current={form}
-              onImport={onImport}
-              autoOpenSeq={autoOpenImportSeq}
-              onAutoOpenHandled={onAutoOpenImportHandled}
-              onApply={(next) => setForm(appliedForm(form, next))}
-              onApplyAndSearch={
-                onSaveAndSearch
-                  ? async (next) => {
-                      const updated = appliedForm(form, next);
-                      setForm(updated);
-                      await onSaveAndSearch(toProfilePayload(profile, updated));
-                    }
-                  : undefined
-              }
-            />
-          </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <ResumeImportFlow
+            geminiConfigured={geminiConfigured}
+            trackNames={Object.fromEntries(tracks.map((t) => [t.id, t.name]))}
+            current={form}
+            onImport={onImport}
+            autoOpenSeq={autoOpenImportSeq}
+            onAutoOpenHandled={onAutoOpenImportHandled}
+            onApply={(next) => setForm(appliedForm(form, next))}
+            onApplyAndSearch={
+              onSaveAndSearch
+                ? async (next) => {
+                    const updated = appliedForm(form, next);
+                    setForm(updated);
+                    await onSaveAndSearch(toProfilePayload(profile, updated));
+                  }
+                : undefined
+            }
+          />
         </div>
       </header>
 
       {/* Dados básicos */}
       <section
         aria-label="Quem é você"
-        className="k-panel rounded-2xl p-5 sm:p-6 grid grid-cols-1 md:grid-cols-2 gap-4"
+        className="k-panel p-5 sm:p-6 grid grid-cols-1 md:grid-cols-2 gap-4"
       >
         <label className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)]">
           Nome
           <input
-            className={inputCls}
+            className="k-input"
             value={form.name}
             onChange={(e) => set("name", e.target.value)}
           />
@@ -310,7 +278,7 @@ export function ProfileScreen({
         <label className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)]">
           Cargo que você busca
           <input
-            className={inputCls}
+            className="k-input"
             value={form.targetRole}
             onChange={(e) => set("targetRole", e.target.value)}
           />
@@ -318,7 +286,7 @@ export function ProfileScreen({
         <label className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)]">
           Cidade
           <input
-            className={inputCls}
+            className="k-input"
             value={form.location}
             onChange={(e) => set("location", e.target.value)}
           />
@@ -329,7 +297,7 @@ export function ProfileScreen({
             <small className="font-normal text-[var(--k-ink-muted)]">(separe por vírgula)</small>
           </span>
           <input
-            className={inputCls}
+            className="k-input"
             value={form.skills}
             onChange={(e) => set("skills", e.target.value)}
           />
@@ -338,37 +306,110 @@ export function ProfileScreen({
           Resumo
           <textarea
             rows={3}
-            className={`${inputCls} resize-y`}
+            className="k-input resize-y"
             value={form.summary}
             onChange={(e) => set("summary", e.target.value)}
           />
         </label>
-        {(form.experience.length > 0 ||
-          Object.keys(form.languages).length > 0 ||
-          form.differentials.length > 0) && (
-          <p className="md:col-span-2 m-0 text-xs text-[var(--k-ink-2)]">
-            {[
-              form.experience.length
-                ? `${form.experience.length} ${form.experience.length === 1 ? "experiência" : "experiências"}`
-                : "",
-              ...Object.entries(form.languages).map(([k, v]) => `${k}: ${v}`),
-              form.differentials.length
-                ? `${form.differentials.length} ${form.differentials.length === 1 ? "diferencial" : "diferenciais"}`
-                : "",
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
+
+        {/* Dados complementares do currículo visíveis e editáveis/removíveis */}
+        {hasImportedExtras && (
+          <div className="md:col-span-2 pt-3 border-t border-[var(--k-border-subtle)] space-y-3">
+            <p className="m-0 text-xs font-semibold text-[var(--k-ink-2)]">
+              {[
+                form.experience.length
+                  ? `${form.experience.length} ${form.experience.length === 1 ? "experiência" : "experiências"}`
+                  : "",
+                ...Object.entries(form.languages).map(([k, v]) => `${k}: ${v}`),
+                form.differentials.length
+                  ? `${form.differentials.length} ${form.differentials.length === 1 ? "diferencial" : "diferenciais"}`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+
+            <div className="flex flex-wrap gap-1.5">
+              {form.experience.map((exp, idx) => (
+                <span
+                  key={`${exp.role}-${exp.company}-${idx}`}
+                  className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full text-xs bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink)]"
+                >
+                  <span>
+                    {[exp.role, exp.company].filter(Boolean).join(" — ")}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remover experiência ${exp.role}`}
+                    onClick={() =>
+                      set(
+                        "experience",
+                        form.experience.filter((_, i) => i !== idx)
+                      )
+                    }
+                    className="k-press min-w-6 min-h-6 rounded-full inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--k-ink-muted)] hover:text-[var(--k-danger-text)]"
+                  >
+                    <X size={12} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+
+              {Object.entries(form.languages).map(([lang, level]) => (
+                <span
+                  key={lang}
+                  className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full text-xs bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink)]"
+                >
+                  <span>
+                    {lang}: {level}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remover idioma ${lang}`}
+                    onClick={() => {
+                      const nextLangs = { ...form.languages };
+                      delete nextLangs[lang];
+                      set("languages", nextLangs);
+                    }}
+                    className="k-press min-w-6 min-h-6 rounded-full inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--k-ink-muted)] hover:text-[var(--k-danger-text)]"
+                  >
+                    <X size={12} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+
+              {form.differentials.map((diff, idx) => (
+                <span
+                  key={`${diff}-${idx}`}
+                  className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full text-xs bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]"
+                >
+                  <span>{diff}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remover diferencial ${diff}`}
+                    onClick={() =>
+                      set(
+                        "differentials",
+                        form.differentials.filter((_, i) => i !== idx)
+                      )
+                    }
+                    className="k-press min-w-6 min-h-6 rounded-full inline-flex items-center justify-center bg-transparent border-0 cursor-pointer text-[var(--k-ink-muted)] hover:text-[var(--k-danger-text)]"
+                  >
+                    <X size={12} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
         )}
       </section>
 
       {/* Áreas / Trilhas */}
-      <section aria-labelledby="t-areas" className="k-panel rounded-2xl p-5 sm:p-6 space-y-3.5">
+      <section aria-labelledby="t-areas" className="k-panel p-5 sm:p-6 space-y-3.5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="t-areas" className="k-display text-base font-extrabold text-[var(--k-ink)] m-0">
+          <h2 id="t-areas" className="text-base font-bold text-[var(--k-ink)] m-0">
             Quais áreas você busca?
           </h2>
-          <span className="text-xs text-[var(--k-ink-muted)]">
+          <span className="k-mono text-xs text-[var(--k-ink-muted)]">
             {form.tracks.length} de {tracks.length} escolhidas
           </span>
         </div>
@@ -376,21 +417,25 @@ export function ProfileScreen({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {tracks.map((t) => {
             const active = form.tracks.includes(t.id);
+            const isOnlyActive = active && form.tracks.length === 1;
             return (
               <button
                 key={t.id}
                 type="button"
                 aria-pressed={active}
+                title={isOnlyActive ? "Mantenha ao menos uma área selecionada" : undefined}
                 onClick={() => toggleTrack(t.id)}
-                className={`p-3.5 rounded-xl text-left cursor-pointer border transition-colors flex flex-col gap-1 ${
+                className={`k-press p-3.5 rounded-xl text-left cursor-pointer border flex flex-col gap-1 ${
                   active
                     ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-ink)]"
-                    : "bg-[var(--k-surface-2)] border-[var(--k-border)] text-[var(--k-ink-2)] hover:bg-[var(--k-surface-hover)]"
+                    : "bg-[var(--k-surface-2)] border-[var(--k-border-subtle)] text-[var(--k-ink-2)] hover:bg-[var(--k-surface-hover)] hover:border-[var(--k-border-control)]"
                 }`}
               >
                 <span className="flex items-center justify-between gap-2 text-xs font-bold">
                   <span>{t.name}</span>
-                  {active && <Check size={14} className="text-[var(--k-primary-bright)] shrink-0" />}
+                  {active && (
+                    <Check size={14} strokeWidth={2.2} className="text-[var(--k-primary-text)] shrink-0" />
+                  )}
                 </span>
                 <span className="text-[11px] text-[var(--k-ink-muted)] leading-snug">
                   {t.description}
@@ -403,11 +448,8 @@ export function ProfileScreen({
 
       {/* Níveis e Modalidade */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section
-          aria-labelledby="t-niveis"
-          className="k-panel rounded-2xl p-5 sm:p-6 space-y-4"
-        >
-          <h2 id="t-niveis" className="k-display text-base font-extrabold text-[var(--k-ink)] m-0">
+        <section aria-labelledby="t-niveis" className="k-panel p-5 sm:p-6 space-y-4">
+          <h2 id="t-niveis" className="text-base font-bold text-[var(--k-ink)] m-0">
             Em que nível?
           </h2>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Níveis">
@@ -419,10 +461,10 @@ export function ProfileScreen({
                   type="button"
                   aria-pressed={active}
                   onClick={() => toggleLevel(l.value)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer border transition-colors ${
+                  className={`k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer border ${
                     active
                       ? "bg-[var(--k-primary)] border-transparent text-[var(--k-on-primary)]"
-                      : "bg-[var(--k-surface-2)] border-[var(--k-border)] text-[var(--k-ink-2)] hover:border-[var(--k-border-strong)]"
+                      : "bg-[var(--k-surface-2)] border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
                   }`}
                 >
                   {l.label}
@@ -442,16 +484,13 @@ export function ProfileScreen({
               max={20}
               value={form.maxYears}
               onChange={(e) => set("maxYears", Number(e.target.value))}
-              className={`${inputCls} w-28 mt-1`}
+              className="k-input k-mono w-28 mt-1"
             />
           </label>
         </section>
 
-        <section
-          aria-labelledby="t-onde"
-          className="k-panel rounded-2xl p-5 sm:p-6 space-y-3"
-        >
-          <h2 id="t-onde" className="k-display text-base font-extrabold text-[var(--k-ink)] m-0">
+        <section aria-labelledby="t-onde" className="k-panel p-5 sm:p-6 space-y-3">
+          <h2 id="t-onde" className="text-base font-bold text-[var(--k-ink)] m-0">
             Onde você quer trabalhar?
           </h2>
           <div className="space-y-2">
@@ -485,7 +524,7 @@ export function ProfileScreen({
             <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--k-ink-2)]">
               Suas cidades
               <input
-                className={inputCls}
+                className="k-input"
                 value={form.cities}
                 onChange={(e) => set("cities", e.target.value)}
                 placeholder="Ex.: Santos, São Vicente"
@@ -494,7 +533,7 @@ export function ProfileScreen({
             <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--k-ink-2)]">
               Estados dessas cidades
               <input
-                className={inputCls}
+                className="k-input"
                 value={form.states}
                 onChange={(e) => set("states", e.target.value)}
                 placeholder="Ex.: SP"
@@ -504,30 +543,31 @@ export function ProfileScreen({
         </section>
       </div>
 
-      {/* Barra de alterações ou status salvo */}
+      {/* Barra flutuante de alterações ou confirmação salva */}
       {dirty ? (
-        <div className="sticky bottom-20 md:bottom-4 z-20 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-[var(--k-cover-bg)] border border-[var(--k-border-strong)] shadow-lg">
+        <div className="sticky bottom-20 md:bottom-4 z-20 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-[var(--k-cover-bg)] border border-[var(--k-border-strong)] shadow-[var(--k-shadow-dialog)]">
           <span className="text-xs font-semibold text-[var(--k-cover-ink)]">
-            Você mudou o perfil · vale para a próxima busca
+            Você mudou o perfil · salve para aplicar na próxima busca
           </span>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setForm(loaded)}
-              className="px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border)] text-[var(--k-ink)]"
+              className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)]"
             >
-              <RotateCcw size={13} aria-hidden="true" /> Desfazer
+              <RotateCcw size={13} strokeWidth={1.9} aria-hidden="true" /> Desfazer
             </button>
             <button
               type="submit"
               disabled={saving}
-              className={`px-4 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+              className={`k-press min-h-9 px-4 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 ${
                 onSaveAndSearch
-                  ? "bg-[var(--k-surface)] border border-[var(--k-border)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
+                  ? "bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
                   : "border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)]"
               }`}
             >
-              <Save size={13} aria-hidden="true" /> {saving ? "Salvando..." : "Salvar perfil"}
+              <Save size={13} strokeWidth={1.9} aria-hidden="true" />{" "}
+              {saving ? "Salvando..." : "Salvar perfil"}
             </button>
             {onSaveAndSearch && (
               <button
@@ -541,25 +581,22 @@ export function ProfileScreen({
                     setSaving(false);
                   }
                 }}
-                className="px-4 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-60"
+                className="k-press min-h-9 px-4 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-60"
               >
-                <Search size={13} aria-hidden="true" /> {saving ? "Salvando..." : "Salvar e buscar vagas"}
+                <Search size={13} strokeWidth={1.9} aria-hidden="true" />{" "}
+                {saving ? "Salvando..." : "Salvar e buscar vagas"}
               </button>
             )}
           </div>
         </div>
       ) : (
-        <div className="k-panel rounded-2xl p-4 flex items-center gap-4">
-          <img
-            src={BRAND.capyWaving}
-            alt=""
-            className="w-14 h-14 object-contain shrink-0 select-none"
-          />
+        <div className="k-panel p-4 flex items-center gap-3.5">
+          <CapyMascot pose="approving" size={56} />
           <span className="text-xs sm:text-sm text-[var(--k-ink-2)]">
-            Tudo salvo. É com isso que a capivara escolhe as vagas para você.
+            Tudo salvo. É com este perfil que a capivara filtra e pontua cada vaga.
           </span>
         </div>
       )}
-    </motion.form>
+    </form>
   );
 }

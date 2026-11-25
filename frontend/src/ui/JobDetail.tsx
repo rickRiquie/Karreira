@@ -1,6 +1,16 @@
-import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition } from "framer-motion";
-import { Bookmark, Copy, ExternalLink, Sparkles, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  ArrowRight,
+  Bookmark,
+  Check,
+  Copy,
+  ExternalLink,
+  Plus,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { Job, JobStatus } from "../types";
 import {
   formatRelativeDate,
@@ -11,20 +21,29 @@ import {
 } from "../utils";
 import { avatarFor, FIT_TEXT, scoreTone } from "./brand";
 import { CandidacyTrail } from "./CandidacyTrail";
-import { ScoreRing } from "./ScoreRing";
+import { AnalysisOriginBadge, ScoreRing } from "./ScoreRing";
 
 type CopilotTab = "summary" | "gaps" | "cv" | "pitch";
+
+const COPILOT_TABS: ReadonlyArray<{ id: CopilotTab; label: string }> = [
+  { id: "summary", label: "Resumo" },
+  { id: "gaps", label: "Pontos & Lacunas" },
+  { id: "cv", label: "Dicas CV" },
+  { id: "pitch", label: "Pitch" },
+];
 
 interface JobDetailProps {
   job: Job;
   trackName?: string;
   candidateSkills?: string[];
+  geminiConfigured?: boolean;
   analyzing: boolean;
   feedback: { text: string; type: "success" | "error" } | null;
   onChangeStatus: (jobId: number, status: JobStatus) => void;
-  onSaveNotes: (jobId: number, notes: string) => void;
+  onSaveNotes: (jobId: number, notes: string, opts?: { silent?: boolean }) => void | Promise<void>;
   onAnalyze: (jobId: number) => void;
   onDelete: (jobId: number) => void;
+  onOpenSettings?: () => void;
   open: boolean;
   onClose: () => void;
   inDrawer?: boolean;
@@ -40,25 +59,93 @@ export function JobDetail({
   job,
   trackName,
   candidateSkills = [],
+  geminiConfigured = true,
   analyzing,
   feedback,
   onChangeStatus,
   onSaveNotes,
   onAnalyze,
   onDelete,
+  onOpenSettings,
   onClose,
   inDrawer = false,
 }: JobDetailProps) {
   const [notes, setNotes] = useState(job.notes || "");
+  const [noteState, setNoteState] = useState<"idle" | "dirty" | "saving" | "saved">("idle");
   const [copied, setCopied] = useState(false);
   const [copilotTab, setCopilotTab] = useState<CopilotTab>("summary");
   const [descExpanded, setDescExpanded] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
+  const tabsBaseId = useId();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onSaveNotesRef = useRef(onSaveNotes);
+  onSaveNotesRef.current = onSaveNotes;
+
+  const pendingNoteRef = useRef<{ jobId: number; value: string; serverValue: string }>({
+    jobId: job.id,
+    value: job.notes || "",
+    serverValue: job.notes || "",
+  });
+
+  // Se o usuário trocar de vaga ou fechar a ficha com rascunho pendente, salva antes de descartar
   useEffect(() => {
-    setNotes(job.notes || "");
+    const prev = pendingNoteRef.current;
+    if (prev.jobId !== job.id && prev.value !== prev.serverValue) {
+      void onSaveNotesRef.current(prev.jobId, prev.value, { silent: true });
+    }
+    const initial = job.notes || "";
+    pendingNoteRef.current = { jobId: job.id, value: initial, serverValue: initial };
+    setNotes(initial);
+    setNoteState("idle");
     setCopied(false);
     setDescExpanded(false);
-  }, [job.id, job.notes]);
+    setConfirmDelete(false);
+  }, [job.id]);
+
+  // Sincroniza quando o servidor confirma a gravação da mesma vaga
+  useEffect(() => {
+    pendingNoteRef.current.serverValue = job.notes || "";
+  }, [job.notes]);
+
+  // Flush ao desmontar componente (ex.: trocar de aba principal)
+  useEffect(() => {
+    return () => {
+      const cur = pendingNoteRef.current;
+      if (cur.value !== cur.serverValue) {
+        void onSaveNotesRef.current(cur.jobId, cur.value, { silent: true });
+      }
+    };
+  }, []);
+
+  // Auto-save com debounce de 700ms
+  useEffect(() => {
+    if (notes === (job.notes || "")) return;
+    setNoteState("dirty");
+    const timer = window.setTimeout(async () => {
+      setNoteState("saving");
+      try {
+        await onSaveNotesRef.current(job.id, notes, { silent: true });
+        pendingNoteRef.current.serverValue = notes;
+        setNoteState("saved");
+      } catch {
+        setNoteState("dirty");
+      }
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [notes, job.id, job.notes]);
+
+  const flushNotesNow = async (silent = true) => {
+    if (notes === pendingNoteRef.current.serverValue) return;
+    setNoteState("saving");
+    try {
+      await onSaveNotes(job.id, notes, { silent });
+      pendingNoteRef.current.serverValue = notes;
+      setNoteState("saved");
+    } catch {
+      setNoteState("dirty");
+    }
+  };
 
   const avatar = avatarFor(job.company);
   const tone = scoreTone(job.match_score);
@@ -71,6 +158,14 @@ export function JobDetail({
   const sourceLabel = SOURCE_LABELS[job.source] || job.source;
   const postedLabel = formatRelativeDate(job.published_at || job.created_at);
 
+  const hasAiDetails =
+    job.analysis_source === "gemini" ||
+    Boolean(job.ai_summary?.trim()) ||
+    job.ai_strengths.length > 0 ||
+    job.ai_gaps.length > 0 ||
+    job.ai_cv_tips.length > 0 ||
+    Boolean(job.ai_pitch?.trim());
+
   const copyPitch = async () => {
     if (!job.ai_pitch) return;
     try {
@@ -82,48 +177,69 @@ export function JobDetail({
     }
   };
 
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (
+      e.key !== "ArrowRight" &&
+      e.key !== "ArrowLeft" &&
+      e.key !== "Home" &&
+      e.key !== "End"
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    let nextIdx = idx;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % COPILOT_TABS.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + COPILOT_TABS.length) % COPILOT_TABS.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = COPILOT_TABS.length - 1;
+
+    setCopilotTab(COPILOT_TABS[nextIdx].id);
+    tabRefs.current[nextIdx]?.focus();
+  };
+
+  const activeTabId = `${tabsBaseId}-tab-${copilotTab}`;
+  const activePanelId = `${tabsBaseId}-panel-${copilotTab}`;
+
   return (
-    <section key={job.id} aria-label="Detalhe da vaga" className="k-cascade space-y-5">
-      {/* Cabeçalho Editorial */}
+    <section aria-label="Detalhe da vaga" className="space-y-5">
+      {/* Cabeçalho da Ficha */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3.5 min-w-0 flex-1">
           <span
             aria-hidden="true"
-            className="w-12 h-12 rounded-2xl flex items-center justify-center k-display font-extrabold text-sm shrink-0"
+            className="w-12 h-12 rounded-xl flex items-center justify-center font-extrabold text-sm shrink-0"
             style={{ backgroundColor: avatar.bg, color: avatar.fg }}
           >
             {avatar.initials}
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
-              <span className="font-bold text-[var(--k-primary-bright)]">{job.company}</span>
+              <span className="font-bold text-[var(--k-primary-text)]">{job.company}</span>
               <span className="text-[var(--k-ink-muted)]">
-                {[
-                  place !== "Não informado" ? place : "",
-                  sourceLabel,
-                  postedLabel,
-                ]
+                {[place !== "Não informado" ? place : "", sourceLabel, postedLabel]
                   .filter(Boolean)
                   .map((part) => `· ${part}`)
                   .join(" ")}
               </span>
             </div>
-            <h2 className="k-display text-lg sm:text-xl font-extrabold leading-snug text-[var(--k-ink)] mt-0.5">
+            <h2 className="text-lg sm:text-[21px] font-bold leading-snug text-[var(--k-ink)] mt-0.5 mb-0">
               {job.title}
             </h2>
-            <div className="flex flex-wrap items-center gap-1.5 mt-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5 mt-2 text-xs">
+              <AnalysisOriginBadge source={job.analysis_source} />
               {job.salary?.trim() && (
-                <span className="px-2.5 py-0.5 rounded-full font-semibold bg-[var(--k-warm-soft)] text-[var(--k-warm)]">
+                <span className="px-2.5 py-0.5 rounded-full font-semibold bg-[var(--k-warm-soft)] text-[var(--k-warm-text)]">
                   {job.salary.trim()}
                 </span>
               )}
               {level && (
-                <span className="px-2.5 py-0.5 rounded-full bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink-2)]">
+                <span className="px-2.5 py-0.5 rounded-full bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]">
                   {level}
                 </span>
               )}
               {trackName && (
-                <span className="px-2.5 py-0.5 rounded-full bg-[var(--k-sand-soft)] text-[var(--k-ink-2)]">
+                <span className="px-2.5 py-0.5 rounded-full bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]">
                   {trackName}
                 </span>
               )}
@@ -135,14 +251,19 @@ export function JobDetail({
           <button
             type="button"
             onClick={() => onChangeStatus(job.id, job.status === "salva" ? "nova" : "salva")}
-            className={`px-3 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
+            className={`k-press min-h-10 px-3.5 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border ${
               job.status === "salva"
-                ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-ink)]"
-                : "bg-[var(--k-surface-2)] border-[var(--k-border)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)]"
+                ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
+                : "bg-[var(--k-surface-2)] border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)]"
             }`}
           >
-            <Bookmark size={14} aria-hidden="true" />
-            {job.status === "salva" ? "Salva ✓" : "Salvar"}
+            <Bookmark
+              size={14}
+              strokeWidth={1.85}
+              fill={job.status === "salva" ? "currentColor" : "none"}
+              aria-hidden="true"
+            />
+            {job.status === "salva" ? "Salva" : "Salvar"}
           </button>
 
           {link && (
@@ -150,9 +271,9 @@ export function JobDetail({
               href={link}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] transition-colors no-underline"
+              className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] no-underline"
             >
-              Ver vaga <ExternalLink size={14} aria-hidden="true" />
+              Ver vaga <ExternalLink size={14} strokeWidth={1.9} aria-hidden="true" />
             </a>
           )}
 
@@ -160,197 +281,28 @@ export function JobDetail({
             type="button"
             aria-label="Fechar"
             onClick={onClose}
-            className={`${
+            className={`k-press ${
               inDrawer ? "inline-flex" : "inline-flex lg:hidden"
-            } p-2 rounded-full cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink-2)] hover:bg-[var(--k-surface-hover)]`}
+            } min-w-10 min-h-10 rounded-full items-center justify-center cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)]`}
           >
-            <X size={16} aria-hidden="true" />
+            <X size={16} strokeWidth={1.9} aria-hidden="true" />
           </button>
         </div>
       </div>
 
       <CandidacyTrail job={job} onChangeStatus={onChangeStatus} />
 
-      {/* AI Copilot Bento */}
-      <div className="rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-12 gap-4 items-center bg-[var(--k-primary-soft)] border border-[var(--k-border-strong)]">
-        <div className="sm:col-span-4 flex sm:flex-col items-center justify-between sm:justify-center gap-3 sm:border-r sm:border-[var(--k-border)] sm:pr-4">
-          <div className="flex sm:flex-col items-center gap-3 sm:gap-2">
-            <ScoreRing score={job.match_score} size={76} />
-            <span className="text-[11px] font-bold text-center text-[var(--k-primary-ink)]">
-              {FIT_TEXT[tone]}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onAnalyze(job.id)}
-            disabled={analyzing}
-            className={`px-3 py-1.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] disabled:opacity-70 ${
-              analyzing ? "k-shimmer" : ""
-            }`}
-          >
-            <Sparkles size={13} aria-hidden="true" className="text-[var(--k-primary-bright)]" />
-            {analyzing
-              ? "Analisando..."
-              : job.analysis_source === "gemini"
-                ? "Reanalisar"
-                : "Analisar com IA"}
-          </button>
-        </div>
-
-        <div className="sm:col-span-8 space-y-2.5 min-w-0">
-          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Análise da IA">
-            {(
-              [
-                { id: "summary", label: "Resumo" },
-                { id: "gaps", label: "Pontos & Lacunas" },
-                { id: "cv", label: "Dicas CV" },
-                { id: "pitch", label: "Pitch" },
-              ] as const
-            ).map((t) => {
-              const active = copilotTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setCopilotTab(t.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer border-0 ${
-                    active
-                      ? "bg-[var(--k-primary)] text-[var(--k-on-primary)]"
-                      : "bg-[var(--k-surface)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)]"
-                  }`}
-                >
-                  {t.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="rounded-xl p-3.5 bg-[var(--k-surface)] border border-[var(--k-border)] min-h-[96px]">
-            {copilotTab === "summary" && (
-              <p className="text-xs leading-relaxed text-[var(--k-ink)] m-0">
-                {job.ai_summary || "Ainda sem análise detalhada. Peça para o Gemini ler esta vaga."}
-              </p>
-            )}
-
-            {copilotTab === "gaps" && (
-              <>
-                {job.ai_strengths.length === 0 && job.ai_gaps.length === 0 ? (
-                  <p className="text-xs text-[var(--k-ink-muted)] m-0">
-                    Rode a análise com Gemini para listar pontos fortes e lacunas.
-                  </p>
-                ) : (
-                  <div className={`grid grid-cols-1 ${inDrawer ? "" : "sm:grid-cols-2"} gap-3`}>
-                    {job.ai_strengths.length > 0 && (
-                      <div className="space-y-1.5">
-                        <h3 className="text-[10px] font-bold uppercase tracking-wider text-[var(--k-primary-bright)] m-0">
-                          Você já tem
-                        </h3>
-                        <ul className="space-y-1 text-xs text-[var(--k-ink-2)] list-none p-0 m-0">
-                          {job.ai_strengths.map((s) => (
-                            <li key={s} className="flex gap-1.5">
-                              <span aria-hidden="true" className="text-[var(--k-primary-bright)] font-bold">
-                                ✓
-                              </span>
-                              <span>{s}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {job.ai_gaps.length > 0 && (
-                      <div className="space-y-1.5">
-                        <h3 className="text-[10px] font-bold uppercase tracking-wider text-[var(--k-warm)] m-0">
-                          Vale estudar
-                        </h3>
-                        <ul className="space-y-1 text-xs text-[var(--k-ink-2)] list-none p-0 m-0">
-                          {job.ai_gaps.map((g) => (
-                            <li key={g} className="flex gap-1.5">
-                              <span aria-hidden="true" className="text-[var(--k-warm)] font-bold">
-                                →
-                              </span>
-                              <span>{g}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-
-            {copilotTab === "cv" && (
-              <>
-                {job.ai_cv_tips.length === 0 ? (
-                  <p className="text-xs text-[var(--k-ink-muted)] m-0">
-                    Nenhuma sugestão de currículo gerada ainda.
-                  </p>
-                ) : (
-                  <ul className="space-y-1.5 text-xs text-[var(--k-ink-2)] list-none p-0 m-0">
-                    {job.ai_cv_tips.map((tip) => (
-                      <li key={tip} className="flex gap-2">
-                        <span aria-hidden="true" className="text-[var(--k-primary-bright)] font-bold">
-                          →
-                        </span>
-                        <span>{tip}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-
-            {copilotTab === "pitch" && (
-              <>
-                {job.ai_pitch ? (
-                  <div className="space-y-2.5">
-                    <p className="text-xs italic leading-relaxed text-[var(--k-ink)] m-0">
-                      &ldquo;{job.ai_pitch}&rdquo;
-                    </p>
-                    <button
-                      type="button"
-                      onClick={copyPitch}
-                      className="px-3 py-1.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)]"
-                    >
-                      <Copy size={12} aria-hidden="true" />
-                      {copied ? "Copiado!" : "Copiar"}
-                    </button>
-                  </div>
-                ) : (
-                  <p className="text-xs text-[var(--k-ink-muted)] m-0">
-                    Analise a vaga com Gemini para gerar uma mensagem personalizada ao recrutador.
-                  </p>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {feedback && (
-        <div
-          className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold border ${
-            feedback.type === "error"
-              ? "bg-[var(--k-danger-soft)] border-[var(--k-danger)] text-[var(--k-danger)]"
-              : "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-ink)]"
-          }`}
-        >
-          {feedback.text}
-        </div>
-      )}
-
-      {/* Matriz de Skills */}
+      {/* Matriz de Skills (valor imediato mesmo em modo local offline) */}
       {job.tags && job.tags.length > 0 && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="k-display text-xs font-bold uppercase tracking-wider text-[var(--k-ink-muted)] m-0">
+            <h3 className="text-xs font-bold text-[var(--k-ink-2)] m-0">
               Requisitos &amp; seu match
             </h3>
             {candidateSkills.length > 0 && (
-              <span className="text-[11px] text-[var(--k-primary-bright)]">
-                ✓ Em destaque = já no seu perfil
+              <span className="inline-flex items-center gap-1 text-xs text-[var(--k-primary-text)] font-medium">
+                <Check size={13} strokeWidth={2.1} aria-hidden="true" />
+                <span>Em destaque = já no seu perfil</span>
               </span>
             )}
           </div>
@@ -362,11 +314,16 @@ export function JobDetail({
                   key={tag}
                   className={`px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1 border ${
                     hit
-                      ? "bg-[var(--k-primary-soft)] text-[var(--k-primary-ink)] border-[var(--k-border-strong)]"
-                      : "bg-[var(--k-surface-2)] text-[var(--k-ink-muted)] border-[var(--k-border)]"
+                      ? "bg-[var(--k-primary-soft)] text-[var(--k-primary-text)] border-[var(--k-border-strong)] font-semibold"
+                      : "bg-[var(--k-surface-2)] text-[var(--k-ink-muted)] border-[var(--k-border-subtle)]"
                   }`}
                 >
-                  {hit ? "✓" : "+"} {tag}
+                  {hit ? (
+                    <Check size={12} strokeWidth={2.1} aria-hidden="true" />
+                  ) : (
+                    <Plus size={12} strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <span>{tag}</span>
                 </span>
               );
             })}
@@ -374,25 +331,252 @@ export function JobDetail({
         </div>
       )}
 
-      {/* Sobre a vaga & Anotações */}
-      <div className={`grid grid-cols-1 ${inDrawer ? "" : "sm:grid-cols-2"} gap-4 pt-1`}>
+      {/* Aderência & Copilot IA (Revelação Progressiva: sem abas vazias quando local) */}
+      {hasAiDetails ? (
+        <div className="rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-12 gap-4 items-start bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)]">
+          <div className="sm:col-span-4 flex sm:flex-col items-center justify-between sm:justify-center gap-3 sm:border-r sm:border-[var(--k-border-subtle)] sm:pr-4">
+            <div className="flex sm:flex-col items-center gap-3 sm:gap-2">
+              <ScoreRing score={job.match_score} size={70} />
+              <span className="text-xs font-bold text-center text-[var(--k-primary-text)]">
+                {FIT_TEXT[tone]}
+              </span>
+            </div>
+
+            {geminiConfigured && (
+              <button
+                type="button"
+                onClick={() => onAnalyze(job.id)}
+                disabled={analyzing}
+                className={`k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] disabled:opacity-65 ${
+                  analyzing ? "k-shimmer" : ""
+                }`}
+              >
+                <Sparkles size={13} strokeWidth={1.9} className="text-[var(--k-primary-text)]" aria-hidden="true" />
+                {analyzing ? "Analisando..." : "Reanalisar"}
+              </button>
+            )}
+          </div>
+
+          <div className="sm:col-span-8 space-y-2.5 min-w-0">
+            <div className="flex flex-wrap gap-1" role="tablist" aria-label="Análise da IA">
+              {COPILOT_TABS.map((t, idx) => {
+                const active = copilotTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    ref={(el) => {
+                      tabRefs.current[idx] = el;
+                    }}
+                    id={`${tabsBaseId}-tab-${t.id}`}
+                    type="button"
+                    role="tab"
+                    tabIndex={active ? 0 : -1}
+                    aria-selected={active}
+                    aria-controls={`${tabsBaseId}-panel-${t.id}`}
+                    onClick={() => setCopilotTab(t.id)}
+                    onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                    className={`k-press min-h-8 px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer border ${
+                      active
+                        ? "bg-[var(--k-primary)] border-transparent text-[var(--k-on-primary)]"
+                        : "bg-[var(--k-surface)] border-[var(--k-border-subtle)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)]"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              id={activePanelId}
+              role="tabpanel"
+              aria-labelledby={activeTabId}
+              className="rounded-xl p-3.5 bg-[var(--k-surface)] border border-[var(--k-border-subtle)] min-h-[96px]"
+            >
+              {copilotTab === "summary" && (
+                <p className="text-sm leading-relaxed text-[var(--k-ink)] m-0 max-w-[68ch]">
+                  {job.ai_summary || "Sem resumo textual nesta análise."}
+                </p>
+              )}
+
+              {copilotTab === "gaps" && (
+                <>
+                  {job.ai_strengths.length === 0 && job.ai_gaps.length === 0 ? (
+                    <p className="text-xs text-[var(--k-ink-muted)] m-0">
+                      Nenhum ponto forte ou lacuna específico listado nesta vaga.
+                    </p>
+                  ) : (
+                    <div className={`grid grid-cols-1 ${inDrawer ? "" : "sm:grid-cols-2"} gap-3.5`}>
+                      {job.ai_strengths.length > 0 && (
+                        <div className="space-y-1.5">
+                          <h4 className="text-xs font-bold text-[var(--k-primary-text)] m-0">
+                            Você já tem
+                          </h4>
+                          <ul className="space-y-1.5 text-xs text-[var(--k-ink-2)] list-none p-0 m-0">
+                            {job.ai_strengths.map((s) => (
+                              <li key={s} className="flex items-start gap-1.5">
+                                <Check
+                                  size={13}
+                                  strokeWidth={2.2}
+                                  aria-hidden="true"
+                                  className="text-[var(--k-primary-text)] shrink-0 mt-0.5"
+                                />
+                                <span>{s}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {job.ai_gaps.length > 0 && (
+                        <div className="space-y-1.5">
+                          <h4 className="text-xs font-bold text-[var(--k-warm-text)] m-0">
+                            Vale estudar
+                          </h4>
+                          <ul className="space-y-1.5 text-xs text-[var(--k-ink-2)] list-none p-0 m-0">
+                            {job.ai_gaps.map((g) => (
+                              <li key={g} className="flex items-start gap-1.5">
+                                <ArrowRight
+                                  size={13}
+                                  strokeWidth={2}
+                                  aria-hidden="true"
+                                  className="text-[var(--k-warm-text)] shrink-0 mt-0.5"
+                                />
+                                <span>{g}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {copilotTab === "cv" && (
+                <>
+                  {job.ai_cv_tips.length === 0 ? (
+                    <p className="text-xs text-[var(--k-ink-muted)] m-0">
+                      Nenhuma sugestão de currículo gerada para esta vaga.
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5 text-xs text-[var(--k-ink-2)] list-none p-0 m-0">
+                      {job.ai_cv_tips.map((tip) => (
+                        <li key={tip} className="flex items-start gap-2">
+                          <ArrowRight
+                            size={13}
+                            strokeWidth={2}
+                            aria-hidden="true"
+                            className="text-[var(--k-primary-text)] shrink-0 mt-0.5"
+                          />
+                          <span>{tip}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
+
+              {copilotTab === "pitch" && (
+                <>
+                  {job.ai_pitch ? (
+                    <div className="space-y-2.5">
+                      <p className="text-xs italic leading-relaxed text-[var(--k-ink)] m-0 max-w-[68ch]">
+                        &ldquo;{job.ai_pitch}&rdquo;
+                      </p>
+                      <button
+                        type="button"
+                        onClick={copyPitch}
+                        className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-primary-soft)] border border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
+                      >
+                        <Copy size={13} strokeWidth={1.9} aria-hidden="true" />
+                        {copied ? "Copiado!" : "Copiar"}
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[var(--k-ink-muted)] m-0">
+                      Nenhuma mensagem ao recrutador disponível nesta análise.
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)]">
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+            <ScoreRing score={job.match_score} size={58} />
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-sm font-bold text-[var(--k-ink)] m-0">
+                {FIT_TEXT[tone]}
+              </p>
+              <p className="text-xs text-[var(--k-ink-2)] m-0 leading-relaxed">
+                {geminiConfigured
+                  ? "Nota calculada localmente pelas skills da trilha. Analise com o Gemini para gerar resumo, lacunas, dicas de CV e pitch."
+                  : "Nota calculada localmente. Configure uma chave Gemini gratuita em Ajustes se quiser leitura aprofundada e pitch."}
+              </p>
+            </div>
+          </div>
+
+          {geminiConfigured ? (
+            <button
+              type="button"
+              onClick={() => onAnalyze(job.id)}
+              disabled={analyzing}
+              className={`k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-strong)] text-[var(--k-primary-text)] hover:bg-[var(--k-surface-hover)] disabled:opacity-65 shrink-0 ${
+                analyzing ? "k-shimmer" : ""
+              }`}
+            >
+              <Sparkles size={14} strokeWidth={1.9} aria-hidden="true" />
+              {analyzing ? "Analisando..." : "Analisar com IA"}
+            </button>
+          ) : (
+            onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] shrink-0"
+              >
+                <SlidersHorizontal size={14} strokeWidth={1.85} aria-hidden="true" />
+                Configurar Gemini
+              </button>
+            )
+          )}
+        </div>
+      )}
+
+      {feedback && (
+        <div
+          role={feedback.type === "error" ? "alert" : "status"}
+          className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold border ${
+            feedback.type === "error"
+              ? "bg-[var(--k-danger-soft)] border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
+              : "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
+      {/* Sobre a vaga & Anotações com Auto-save */}
+      <div className={`grid grid-cols-1 ${inDrawer ? "" : "lg:grid-cols-12"} gap-5 pt-1`}>
         {job.description && (
-          <div className="space-y-1.5">
-            <h3 className="k-display text-xs font-bold uppercase tracking-wider text-[var(--k-ink-muted)] m-0">
+          <div className={`${inDrawer ? "" : "lg:col-span-7"} space-y-2`}>
+            <h3 className="text-xs font-bold text-[var(--k-ink-2)] m-0">
               Sobre a vaga
             </h3>
             <p
-              className={`text-xs leading-relaxed text-[var(--k-ink-2)] whitespace-pre-line m-0 ${
-                descExpanded ? "" : "line-clamp-5"
+              className={`text-sm leading-relaxed text-[var(--k-ink-2)] whitespace-pre-line m-0 max-w-[68ch] ${
+                descExpanded ? "" : "line-clamp-8"
               }`}
             >
               {job.description}
             </p>
-            {job.description.length > 260 && (
+            {job.description.length > 420 && (
               <button
                 type="button"
                 onClick={() => setDescExpanded((v) => !v)}
-                className="text-[11px] font-semibold bg-transparent border-0 p-0 cursor-pointer text-[var(--k-primary-bright)] hover:underline"
+                className="k-press min-h-8 px-3 py-1 rounded-full text-xs font-semibold bg-[var(--k-surface-2)] border border-[var(--k-border-control)] cursor-pointer text-[var(--k-primary-text)] hover:border-[var(--k-border-strong)]"
               >
                 {descExpanded ? "Recolher descrição" : "Ver descrição completa"}
               </button>
@@ -400,222 +584,75 @@ export function JobDetail({
           </div>
         )}
 
-        <div className={`space-y-2 ${job.description ? "" : "sm:col-span-2"}`}>
-          <label className="flex flex-col gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--k-ink-muted)]">
-            Suas anotações
-            <textarea
-              rows={3}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Ex.: falei com a recrutadora em 22/11"
-              className="w-full rounded-xl p-2.5 text-xs font-normal normal-case tracking-normal bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink)] placeholder:text-[var(--k-ink-muted)] focus:border-[var(--k-primary-bright)] outline-none resize-y"
-            />
-          </label>
+        <div className={`${job.description && !inDrawer ? "lg:col-span-5" : "lg:col-span-12"} space-y-2.5`}>
           <div className="flex items-center justify-between gap-2">
+            <label htmlFor={`${tabsBaseId}-notes`} className="text-xs font-bold text-[var(--k-ink-2)]">
+              Suas anotações
+            </label>
+            <span className="text-[11px] text-[var(--k-ink-muted)]" aria-live="polite">
+              {noteState === "saving"
+                ? "Salvando..."
+                : noteState === "saved"
+                  ? "Salvo automaticamente"
+                  : noteState === "dirty"
+                    ? "Alterações pendentes..."
+                    : ""}
+            </span>
+          </div>
+
+          <textarea
+            id={`${tabsBaseId}-notes`}
+            rows={4}
+            value={notes}
+            onChange={(e) => {
+              const val = e.target.value;
+              pendingNoteRef.current.value = val;
+              setNotes(val);
+            }}
+            onBlur={() => void flushNotesNow(true)}
+            placeholder="Ex.: conversei com a recrutadora, faixa salarial confirmada..."
+            className="k-input resize-y"
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <button
               type="button"
-              disabled={notes === (job.notes || "")}
-              onClick={() => onSaveNotes(job.id, notes)}
-              className="px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-45 disabled:cursor-not-allowed"
+              disabled={notes === (job.notes || "") || noteState === "saving"}
+              onClick={() => void flushNotesNow(false)}
+              className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-45 disabled:cursor-not-allowed"
             >
               Salvar anotações
             </button>
-            <button
-              type="button"
-              onClick={() => onDelete(job.id)}
-              className="px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-danger-soft)] border border-transparent text-[var(--k-danger)] hover:border-[var(--k-danger)] transition-colors"
-            >
-              <Trash2 size={13} aria-hidden="true" /> Excluir
-            </button>
+
+            {confirmDelete ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="k-press min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDelete(job.id)}
+                  className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer bg-[var(--k-danger-soft)] border border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
+                >
+                  Confirmar exclusão
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="k-press min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-danger-soft)] border border-transparent text-[var(--k-danger-text)] hover:border-[var(--k-danger-text)]"
+              >
+                <Trash2 size={13} strokeWidth={1.85} aria-hidden="true" /> Excluir vaga
+              </button>
+            )}
           </div>
         </div>
       </div>
     </section>
-  );
-}
-
-/** Retângulo do card clicado, para o detalhe "crescer" a partir dele. */
-export type CardOrigin = {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  /** Cor de fundo do card (para o painel "virar" ele ao fechar). */
-  background?: string;
-};
-
-const DRAWER_MAX_REM = 42; // max-w-2xl
-export const DRAWER_OPEN_SECONDS = 0.5;
-export const DRAWER_CLOSE_SECONDS = 0.45;
-// Curvas que começam suaves (y1 = 0): sem salto no primeiro quadro, o olho acompanha o caminho.
-export const DRAWER_OPEN_EASE = [0.2, 0, 0, 1] as const;
-export const DRAWER_CLOSE_EASE = [0.4, 0, 0.2, 1] as const;
-
-/** Posição atual do card da vaga na tela (null se ele não estiver na página). */
-export function measureCard(jobId: number | null | undefined): CardOrigin | null {
-  if (jobId == null || typeof document === "undefined") return null;
-  const el = document.querySelector<HTMLElement>(`[data-job-card="${jobId}"]`);
-  if (!el) return null;
-  const r = el.getBoundingClientRect();
-  if (r.width <= 0 || r.height <= 0) return null;
-  const origin: CardOrigin = { left: r.left, top: r.top, width: r.width, height: r.height };
-  const bg = getComputedStyle(el).backgroundColor;
-  if (bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") origin.background = bg;
-  return origin;
-}
-
-function viewportWidth(): number {
-  return document.documentElement.clientWidth || window.innerWidth;
-}
-
-/** Retângulo final do painel: colado à direita, altura toda, até 42rem de largura. */
-function drawerRect() {
-  const vw = viewportWidth();
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  const width = Math.min(vw, DRAWER_MAX_REM * rem);
-  return { left: vw - width, top: 0, width, height: window.innerHeight, borderRadius: 0 };
-}
-
-function isOnScreen(origin: CardOrigin): boolean {
-  const vh = window.innerHeight;
-  const vw = viewportWidth();
-  return origin.top < vh && origin.top + origin.height > 0 && origin.left < vw && origin.left + origin.width > 0;
-}
-
-/** Tamanho e posição reais do card (sem escala: o painel não achata nem distorce). */
-function cardRect(origin: CardOrigin) {
-  return { left: origin.left, top: origin.top, width: origin.width, height: origin.height, borderRadius: 16 };
-}
-
-/** Caminho de volta: o painel vira o card de novo e só dissolve no finalzinho, por cima dele. */
-export function shrinkTo(origin: CardOrigin | null | undefined): TargetAndTransition | null {
-  if (!origin || typeof window === "undefined" || !isOnScreen(origin)) return null;
-  return {
-    ...cardRect(origin),
-    // Vira o "card vazio": mesma cor, sem vidro, sombra nem barra; aí só dissolve revelando o card.
-    ...(origin.background ? { backgroundColor: origin.background } : {}),
-    backdropFilter: "blur(0px)",
-    boxShadow: "0px 0px 0px rgba(0, 0, 0, 0)",
-    overflowY: "hidden",
-    opacity: [1, 1, 0],
-    transition: {
-      duration: DRAWER_CLOSE_SECONDS,
-      ease: DRAWER_CLOSE_EASE,
-      opacity: { duration: DRAWER_CLOSE_SECONDS, times: [0, 0.75, 1], ease: "easeOut" },
-    },
-  };
-}
-
-type DrawerExit = ReturnType<typeof shrinkTo>;
-
-/** Mesma sombra do .k-glass-drawer, para o painel chegar igual ao do CSS. */
-const DRAWER_SHADOW = "-20px 0px 50px rgba(0, 0, 0, 0.38)";
-
-export function JobDetailDrawer({
-  open,
-  onClose,
-  origin,
-  jobId,
-  children,
-}: {
-  open: boolean;
-  onClose: () => void;
-  origin?: CardOrigin | null;
-  /** Vaga aberta: ao fechar, o detalhe volta para onde o card dela está agora. */
-  jobId?: number | null;
-  children: React.ReactNode;
-}) {
-  const reduce = useReducedMotion();
-  const [, setViewportTick] = useState(0);
-  useEffect(() => {
-    if (!open) return;
-    const onResize = () => setViewportTick((n) => n + 1);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [open]);
-
-  const grow = !reduce && origin && typeof window !== "undefined" && isOnScreen(origin);
-  // Abrir é o caminho inverso de fechar: começa com a cara do card e vira o painel de vidro.
-  const cardBg = grow && open ? measureCard(jobId)?.background : undefined;
-  const glass =
-    typeof window !== "undefined"
-      ? getComputedStyle(document.documentElement).getPropertyValue("--k-glass").trim()
-      : "";
-  const morphIn = Boolean(cardBg && glass);
-  const target = typeof window !== "undefined" ? drawerRect() : null;
-  // Medido no render em que o detalhe fecha: o card pode ter rolado ou mudado de coluna.
-  const back: DrawerExit = !open && !reduce ? shrinkTo(measureCard(jobId)) : null;
-  const slideOut: TargetAndTransition = reduce
-    ? { opacity: 0, transition: { duration: 0.15 } }
-    : { opacity: 0, x: 48, transition: { duration: 0.3, ease: DRAWER_CLOSE_EASE } };
-  const fadeSeconds = back ? DRAWER_CLOSE_SECONDS : 0.3;
-
-  return (
-    <AnimatePresence custom={back}>
-      {open && target && (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1, transition: { duration: grow ? DRAWER_OPEN_SECONDS : 0.25 } }}
-            exit={{ opacity: 0, transition: { duration: fadeSeconds, ease: "easeOut" } }}
-            onClick={onClose}
-            className="fixed inset-0 z-40 bg-black/55 backdrop-blur-xs"
-          />
-          <motion.aside
-            data-grow={grow ? "card" : "slide"}
-            custom={back}
-            variants={{ leave: (b: DrawerExit) => b ?? slideOut }}
-            initial={
-              grow
-                ? {
-                    ...cardRect(origin!),
-                    opacity: 1,
-                    ...(morphIn
-                      ? {
-                          backgroundColor: cardBg,
-                          backdropFilter: "blur(0px)",
-                          boxShadow: "0px 0px 0px rgba(0, 0, 0, 0)",
-                        }
-                      : {}),
-                  }
-                : reduce
-                  ? { ...target, opacity: 0 }
-                  : { ...target, opacity: 0, x: 48 }
-            }
-            animate={{
-              ...target,
-              x: 0,
-              opacity: 1,
-              ...(morphIn
-                ? { backgroundColor: glass, backdropFilter: "blur(20px)", boxShadow: DRAWER_SHADOW }
-                : {}),
-              transitionEnd: { overflowY: "auto" },
-            }}
-            exit="leave"
-            transition={
-              grow
-                ? { duration: DRAWER_OPEN_SECONDS, ease: DRAWER_OPEN_EASE }
-                : reduce
-                  ? { duration: 0.15 }
-                  : { duration: 0.32, ease: DRAWER_OPEN_EASE }
-            }
-            // Sem barra de rolagem enquanto cresce; ela volta quando o painel assenta.
-            style={{ position: "fixed", overflowY: "hidden" }}
-            className="z-50 overflow-x-hidden k-scroll k-glass-drawer"
-          >
-            {/* Largura fixa do painel aberto: o texto não se reorganiza enquanto ele cresce ou encolhe. */}
-            <motion.div
-              style={{ width: target.width }}
-              className="p-5 sm:p-6"
-              initial={grow ? { opacity: 0 } : false}
-              animate={{ opacity: 1, transition: { duration: 0.25, delay: grow ? DRAWER_OPEN_SECONDS * 0.55 : 0 } }}
-              exit={{ opacity: 0, transition: { duration: back ? DRAWER_CLOSE_SECONDS * 0.4 : 0.15 } }}
-            >
-              {children}
-            </motion.div>
-          </motion.aside>
-        </>
-      )}
-    </AnimatePresence>
   );
 }

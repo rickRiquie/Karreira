@@ -82,6 +82,14 @@ export const SOURCE_LABELS: Record<string, string> = {
   manual: "Manual",
 };
 
+export const STATUS_ORDER: JobStatus[] = [
+  "nova",
+  "salva",
+  "aplicada",
+  "entrevista",
+  "ignorada",
+];
+
 export const STATUS_LABELS: Record<JobStatus, string> = {
   nova: "Nova",
   salva: "Salva",
@@ -90,60 +98,20 @@ export const STATUS_LABELS: Record<JobStatus, string> = {
   ignorada: "Ignorada",
 };
 
-export const STATUS_META: Record<
-  JobStatus,
-  { label: string; dotColor: string; softBg: string; textColor: string }
-> = {
-  nova: {
-    label: "Nova",
-    dotColor: "var(--accent-emerald)",
-    softBg: "var(--accent-emerald-soft)",
-    textColor: "var(--status-success)",
-  },
-  salva: {
-    label: "Salva",
-    dotColor: "var(--accent-indigo)",
-    softBg: "var(--accent-indigo-soft)",
-    textColor: "var(--accent-indigo)",
-  },
-  aplicada: {
-    label: "Aplicada",
-    dotColor: "var(--accent-cobalt)",
-    softBg: "var(--accent-cobalt-soft)",
-    textColor: "var(--accent-link)",
-  },
-  entrevista: {
-    label: "Entrevista",
-    dotColor: "var(--status-warn)",
-    softBg: "var(--status-warn-bg)",
-    textColor: "var(--status-warn)",
-  },
-  ignorada: {
-    label: "Ignorada",
-    dotColor: "var(--text-muted)",
-    softBg: "var(--bg-subtle)",
-    textColor: "var(--text-muted)",
-  },
+export const STATUS_COLOR_TOKEN: Record<JobStatus, string> = {
+  nova: "var(--k-status-nova)",
+  salva: "var(--k-status-salva)",
+  aplicada: "var(--k-status-aplicada)",
+  entrevista: "var(--k-status-entrevista)",
+  ignorada: "var(--k-status-ignorada)",
 };
 
-export const ALL_STATUSES: JobStatus[] = [
-  "nova",
-  "salva",
-  "aplicada",
-  "entrevista",
-  "ignorada",
-];
-
-const AVATAR_SWATCHES = [
-  { from: "#687354", to: "#545e43", fg: "#ffffff", softBg: "rgba(104, 115, 84, 0.14)", accent: "#687354" },
-  { from: "#3b4a55", to: "#2b363f", fg: "#ffffff", softBg: "rgba(59, 74, 85, 0.14)", accent: "#3b4a55" },
-  { from: "#a47a52", to: "#85603e", fg: "#ffffff", softBg: "rgba(164, 122, 82, 0.15)", accent: "#a47a52" },
-  { from: "#c29b59", to: "#9e7b3e", fg: "#ffffff", softBg: "rgba(194, 155, 89, 0.16)", accent: "#c29b59" },
-  { from: "#7f916c", to: "#5e704c", fg: "#ffffff", softBg: "rgba(127, 145, 108, 0.15)", accent: "#7f916c" },
-  { from: "#4a6b73", to: "#365158", fg: "#ffffff", softBg: "rgba(74, 107, 115, 0.14)", accent: "#4a6b73" },
-  { from: "#b35c47", to: "#8f4534", fg: "#ffffff", softBg: "rgba(179, 92, 71, 0.14)", accent: "#b35c47" },
-  { from: "#7c634d", to: "#5e4937", fg: "#ffffff", softBg: "rgba(124, 99, 77, 0.15)", accent: "#7c634d" },
-];
+export function shortcutKeyLabel(): string {
+  if (typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || "")) {
+    return "⌘K";
+  }
+  return "Ctrl K";
+}
 
 const BLOCKED_URL_HOSTS = new Set([
   "localhost",
@@ -205,37 +173,6 @@ export function safeHttpUrl(raw?: string): string {
   }
 }
 
-export function companyAvatar(name: string): {
-  initials: string;
-  from: string;
-  to: string;
-  fg: string;
-  softBg: string;
-  accent: string;
-} {
-  const clean = (name || "KR").trim();
-  const words = clean.split(/\s+/).filter(Boolean);
-  let initials = "KR";
-  if (words.length >= 2) {
-    initials = (words[0][0] + words[1][0]).toUpperCase();
-  } else if (words.length === 1) {
-    initials = words[0].slice(0, 2).toUpperCase();
-  }
-  let hash = 0;
-  for (let i = 0; i < clean.length; i += 1) {
-    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
-  }
-  const swatch = AVATAR_SWATCHES[hash % AVATAR_SWATCHES.length];
-  return {
-    initials,
-    from: swatch.from,
-    to: swatch.to,
-    fg: swatch.fg,
-    softBg: swatch.softBg,
-    accent: swatch.accent,
-  };
-}
-
 export function formatShortDate(iso?: string): string {
   if (!iso) return "";
   const parsed = new Date(iso);
@@ -264,4 +201,12 @@ export function formatRelativeDate(iso?: string): string {
   if (diffDays === 1) return "Ontem";
   if (diffDays <= 7) return `Há ${diffDays}d`;
   return formatShortDate(iso);
+}
+
+export function formatElapsed(startedAtMs: number | null, nowMs = Date.now()): string {
+  if (!startedAtMs) return "00:00";
+  const secs = Math.max(0, Math.floor((nowMs - startedAtMs) / 1000));
+  const mm = String(Math.floor(secs / 60)).padStart(2, "0");
+  const ss = String(secs % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
 }
