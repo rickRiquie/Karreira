@@ -1,7 +1,22 @@
-import { motion } from "framer-motion";
-import { Briefcase, Compass, Monitor, Moon, Plus, Search, SlidersHorizontal, Sun, UserRound } from "lucide-react";
+import {
+  Briefcase,
+  Compass,
+  Cpu,
+  Monitor,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  UserRound,
+} from "lucide-react";
+import { useState } from "react";
 import type { ThemeChoice } from "../theme";
-import type { TabKey } from "../types";
+import type { Profile, Stats, TabKey } from "../types";
+import { shortcutKeyLabel } from "../utils";
 
 const ITEMS: Array<{ key: TabKey; label: string; short: string; Icon: typeof Briefcase }> = [
   { key: "jobs", label: "Vagas", short: "Vagas", Icon: Briefcase },
@@ -12,9 +27,34 @@ const ITEMS: Array<{ key: TabKey; label: string; short: string; Icon: typeof Bri
 
 const THEME_ICON = { light: Sun, dark: Moon, system: Monitor } as const;
 const THEME_LABEL = { light: "Claro", dark: "Escuro", system: "Sistema" } as const;
-const THEME_TITLE = { light: "Tema claro", dark: "Tema escuro", system: "Tema do sistema" } as const;
 
-interface TopNavProps {
+const SIDEBAR_STORAGE_KEY = "karreira_sidebar_collapsed";
+
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function LogoMark({ className = "h-7 w-auto" }: { className?: string }) {
+  return (
+    <svg
+      role="img"
+      aria-label="Logo Karreira"
+      viewBox="12 10 42 44"
+      className={`${className} shrink-0 select-none`}
+      fill="none"
+    >
+      <rect x="16" y="14" width="9.5" height="36" rx="2" fill="var(--k-ink)" />
+      <path d="M27.5 29L40.5 14H50.5L32.5 34.5L27.5 29Z" fill="var(--k-primary-bright)" />
+      <path d="M32.5 34.5L50.5 50H39.5L27.5 39.5L32.5 34.5Z" fill="var(--k-warm)" />
+    </svg>
+  );
+}
+
+export interface ShellNavProps {
   active: TabKey;
   onNavigate: (tab: TabKey) => void;
   newCount: number;
@@ -26,9 +66,11 @@ interface TopNavProps {
   onOpenCommand: () => void;
   onStartSearch: () => void;
   onManual: () => void;
+  profile?: Profile | null;
+  stats?: Stats | null;
 }
 
-export function TopNav({
+export function AppSidebar({
   active,
   onNavigate,
   newCount,
@@ -40,53 +82,291 @@ export function TopNav({
   onOpenCommand,
   onStartSearch,
   onManual,
-}: TopNavProps) {
+  profile,
+  stats,
+}: ShellNavProps) {
+  const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
+  const ThemeIcon = THEME_ICON[themeChoice];
+  const shortcut = shortcutKeyLabel();
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // Ignora bloqueio de localStorage
+      }
+      return next;
+    });
+  };
+
+  const totalJobs = stats?.total ?? 0;
+  const advancedCount = (stats?.by_status?.aplicada ?? 0) + (stats?.by_status?.entrevista ?? 0);
+  const profileTitle = profile?.name?.trim() || "Seu perfil";
+  const profileSub = profile?.target_role?.trim() || "Configure área e nível";
+
+  return (
+    <aside
+      aria-label="Barra lateral"
+      className={`hidden lg:flex flex-col shrink-0 sticky top-0 h-dvh border-r k-rail-surface select-none transition-[width] duration-200 ease-out ${
+        collapsed ? "w-[68px]" : "w-[232px]"
+      }`}
+    >
+      {/* Topo: Marca + Recolher */}
+      <div
+        className={`h-15 px-3.5 flex items-center border-b border-[var(--k-border-subtle)] ${
+          collapsed ? "justify-center" : "justify-between gap-2"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => onNavigate("jobs")}
+          title="Ir para Vagas"
+          className="flex items-center gap-2.5 cursor-pointer bg-transparent border-0 p-1 rounded-lg min-w-0"
+        >
+          <LogoMark className="h-7 w-auto" />
+          {!collapsed && (
+            <span className="font-extrabold text-[15px] tracking-[0.06em] text-[var(--k-ink)] truncate">
+              KARREIRA
+            </span>
+          )}
+        </button>
+
+        {!collapsed && (
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-label="Recolher barra lateral"
+            title="Recolher barra lateral"
+            className="k-press min-w-8 min-h-8 rounded-lg inline-flex items-center justify-center cursor-pointer bg-transparent border border-transparent text-[var(--k-ink-muted)] hover:text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)]"
+          >
+            <PanelLeftClose size={16} strokeWidth={1.85} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      {/* Ação Primária + Busca/Comandos */}
+      <div className="p-3 space-y-2">
+        <button
+          type="button"
+          onClick={onStartSearch}
+          disabled={searchRunning}
+          title={searchRunning ? "Busca em andamento" : "Buscar vagas"}
+          className={`k-press w-full min-h-10 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-65 ${
+            collapsed ? "px-0" : "px-3.5"
+          }`}
+        >
+          <Search size={15} strokeWidth={1.9} aria-hidden="true" />
+          {!collapsed && <span>{searchRunning ? "Buscando..." : "Buscar vagas"}</span>}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenCommand}
+          aria-label="Buscar vagas ou comandos"
+          title={`Buscar vagas ou comandos (${shortcut})`}
+          className={`k-press w-full min-h-9 rounded-xl text-xs flex items-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink-muted)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-strong)] ${
+            collapsed ? "justify-center px-0" : "justify-between gap-2 px-3"
+          }`}
+        >
+          <span className="flex items-center gap-2 min-w-0 truncate">
+            <Search size={14} strokeWidth={1.85} aria-hidden="true" className="shrink-0" />
+            {!collapsed && (
+              <span className="truncate">{query.trim() ? query : "Buscar ou comando..."}</span>
+            )}
+          </span>
+          {!collapsed && (
+            <kbd className="k-mono px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]">
+              {shortcut}
+            </kbd>
+          )}
+        </button>
+      </div>
+
+      {/* Navegação Principal */}
+      <nav aria-label="Navegação principal" className="px-2.5 py-1 space-y-1 flex-1">
+        {ITEMS.map(({ key, label, Icon }) => {
+          const isActive = active === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              aria-current={isActive ? "page" : undefined}
+              title={collapsed ? label : undefined}
+              onClick={() => onNavigate(key)}
+              className={`k-press w-full min-h-10 rounded-xl text-[13px] flex items-center cursor-pointer border transition-colors ${
+                collapsed ? "justify-center px-0" : "justify-between px-3"
+              } ${
+                isActive
+                  ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-ink)] font-bold"
+                  : "bg-transparent border-transparent text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] font-medium"
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span className="relative inline-flex">
+                  <Icon
+                    size={18}
+                    strokeWidth={1.85}
+                    aria-hidden="true"
+                    className={isActive ? "text-[var(--k-primary-text)]" : ""}
+                  />
+                  {key === "runs" && searchRunning && (
+                    <span
+                      className="k-pulse absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--k-warm)]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
+                {!collapsed && <span className="truncate">{label}</span>}
+              </span>
+
+              {!collapsed && key === "jobs" && newCount > 0 && (
+                <span className="k-mono px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-[var(--k-primary)] text-[var(--k-on-primary)]">
+                  {newCount}
+                </span>
+              )}
+              {collapsed && key === "jobs" && newCount > 0 && (
+                <span className="sr-only">{newCount} novas</span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Rodapé Operacional da Sidebar */}
+      <div className="p-3 border-t border-[var(--k-border-subtle)] space-y-2.5">
+        {!collapsed && (
+          <div className="px-2.5 py-2 rounded-xl bg-[var(--k-surface)] border border-[var(--k-border-subtle)]">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-[var(--k-ink)] m-0 truncate">{profileTitle}</p>
+              <span className="k-mono text-[11px] font-semibold text-[var(--k-primary-text)] shrink-0">
+                {advancedCount}/{totalJobs}
+              </span>
+            </div>
+            <p className="text-[11px] text-[var(--k-ink-muted)] m-0 mt-0.5 truncate">{profileSub}</p>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => onNavigate("settings")}
+          title={
+            geminiOn
+              ? "Gemini conectado — abrir configurações"
+              : "Modo local ativo — configurar chave Gemini opcional"
+          }
+          className={`k-press w-full min-h-9 rounded-xl text-xs font-semibold flex items-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-control)] ${
+            collapsed ? "justify-center px-0" : "justify-between px-3"
+          }`}
+        >
+          <span className="flex items-center gap-2 truncate">
+            {geminiOn ? (
+              <Sparkles size={14} strokeWidth={1.85} className="text-[var(--k-primary-text)] shrink-0" aria-hidden="true" />
+            ) : (
+              <Cpu size={14} strokeWidth={1.85} className="text-[var(--k-info)] shrink-0" aria-hidden="true" />
+            )}
+            {!collapsed && <span>{geminiOn ? "Gemini ativo" : "Modo local"}</span>}
+          </span>
+          {!collapsed && (
+            <span
+              aria-hidden="true"
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                geminiOn ? "bg-[var(--k-primary-bright)]" : "bg-[var(--k-info)]"
+              }`}
+            />
+          )}
+        </button>
+
+        <div className={`flex items-center gap-1.5 ${collapsed ? "flex-col" : ""}`}>
+          <button
+            type="button"
+            onClick={onManual}
+            aria-label="Adicionar vaga manual"
+            title="Adicionar vaga manual"
+            className={`k-press min-h-9 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] ${
+              collapsed ? "w-full px-0" : "flex-1 px-2.5"
+            }`}
+          >
+            <Plus size={14} strokeWidth={1.9} aria-hidden="true" />
+            {!collapsed && <span className="truncate">Vaga manual</span>}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={`Alternar tema (atual: ${THEME_LABEL[themeChoice]})`}
+            title={`Tema: ${THEME_LABEL[themeChoice]} (clique para alternar)`}
+            className={`k-press min-w-9 min-h-9 rounded-xl inline-flex items-center justify-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] ${
+              collapsed ? "w-full" : "px-2.5"
+            }`}
+          >
+            <ThemeIcon size={15} strokeWidth={1.85} aria-hidden="true" />
+          </button>
+
+          {collapsed && (
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              aria-label="Expandir barra lateral"
+              title="Expandir barra lateral"
+              className="k-press w-full min-h-9 rounded-xl inline-flex items-center justify-center cursor-pointer bg-transparent border border-transparent text-[var(--k-ink-muted)] hover:text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)]"
+            >
+              <PanelLeftOpen size={16} strokeWidth={1.85} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+export function TopNav({
+  active,
+  onNavigate,
+  newCount,
+  geminiOn,
+  searchRunning,
+  themeChoice,
+  onToggleTheme,
+  onOpenCommand,
+  onStartSearch,
+  onManual,
+}: ShellNavProps) {
   const ThemeIcon = THEME_ICON[themeChoice];
 
   return (
-    <header className="k-nav-glass sticky top-0 z-30">
-      <div className="max-w-[1480px] mx-auto px-3 sm:px-6 h-[62px] flex items-center justify-between gap-2 sm:gap-3">
-        {/* Marca (sem caixa arredondada e sem efeito de hover) + Command Bar */}
-        <div className="flex items-center gap-2.5 sm:gap-4 flex-1 min-w-0">
+    <header className="lg:hidden sticky top-0 z-30 border-b k-rail-surface">
+      <div className="px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => onNavigate("jobs")}
-            className="flex items-center gap-2 shrink-0 cursor-pointer bg-transparent border-0 p-0"
+            className="flex items-center gap-2 shrink-0 cursor-pointer bg-transparent border-0 p-1 min-h-11"
           >
-            <svg
-              role="img"
-              aria-label="Logo Karreira"
-              viewBox="12 10 42 44"
-              className="h-7 sm:h-8 w-auto shrink-0 select-none"
-              fill="none"
-            >
-              <rect x="16" y="14" width="9.5" height="36" rx="2" fill="var(--k-ink)" />
-              <path d="M27.5 29L40.5 14H50.5L32.5 34.5L27.5 29Z" fill="var(--k-primary-bright)" />
-              <path d="M32.5 34.5L50.5 50H39.5L27.5 39.5L32.5 34.5Z" fill="var(--k-warm)" />
-            </svg>
-            <span className="k-display font-extrabold text-[16px] sm:text-[17px] tracking-[0.07em] text-[var(--k-ink)]">
+            <LogoMark className="h-6 sm:h-7 w-auto" />
+            <span className="font-extrabold text-[15px] tracking-[0.06em] text-[var(--k-ink)]">
               KARREIRA
             </span>
           </button>
 
-          {/* Gatilho Command Bar desktop/tablet */}
           <button
             type="button"
-            onClick={onOpenCommand}
-            className="hidden sm:flex items-center justify-between gap-3 px-3.5 py-2 rounded-xl text-xs max-w-[290px] w-full cursor-pointer transition-colors bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink-muted)] hover:border-[var(--k-border-strong)]"
+            onClick={() => onNavigate("settings")}
+            aria-label={geminiOn ? "Status da IA: Gemini ativo" : "Status da IA: Modo local"}
+            className="k-press hidden sm:inline-flex items-center gap-1.5 min-h-8 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]"
           >
-            <span className="flex items-center gap-2 truncate">
-              <Search size={14} aria-hidden="true" className="shrink-0" />
-              <span className="truncate">{query.trim() ? query : "Buscar vagas ou comandos..."}</span>
-            </span>
-            <kbd className="px-1.5 py-0.5 rounded font-mono text-[10px] shrink-0 hidden md:inline bg-[var(--k-surface)] border border-[var(--k-border)] text-[var(--k-ink-2)]">
-              ⌘K
-            </kbd>
+            {geminiOn ? (
+              <Sparkles size={12} strokeWidth={1.85} className="text-[var(--k-primary-text)]" aria-hidden="true" />
+            ) : (
+              <Cpu size={12} strokeWidth={1.85} className="text-[var(--k-info)]" aria-hidden="true" />
+            )}
+            <span>{geminiOn ? "Gemini" : "Local"}</span>
           </button>
         </div>
 
-        {/* Navegação central estilo LinkedIn (ícone empilhado acima do rótulo) */}
-        <nav className="hidden md:flex items-stretch h-[62px] gap-1" aria-label="Navegação principal">
+        {/* Navegação inline em tablets (768px - 1023px) */}
+        <nav className="hidden md:flex items-center gap-1" aria-label="Navegação tablet">
           {ITEMS.map(({ key, label, Icon }) => {
             const isActive = active === key;
             return (
@@ -95,94 +375,62 @@ export function TopNav({
                 type="button"
                 aria-current={isActive ? "page" : undefined}
                 onClick={() => onNavigate(key)}
-                className={`relative px-4 lg:px-5 flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer bg-transparent border-0 transition-colors ${
+                className={`k-press min-h-10 px-3 rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer border ${
                   isActive
-                    ? "text-[var(--k-ink)]"
-                    : "text-[var(--k-ink-muted)] hover:text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)]"
+                    ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-ink)] font-bold"
+                    : "bg-transparent border-transparent text-[var(--k-ink-2)] hover:text-[var(--k-ink)] font-medium"
                 }`}
               >
-                <span className="relative">
-                  <Icon size={19} strokeWidth={1.9} aria-hidden="true" />
-                  {key === "jobs" && newCount > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold flex items-center justify-center bg-[var(--k-primary)] text-[var(--k-on-primary)]">
-                      {newCount}
-                    </span>
-                  )}
-                  {key === "runs" && searchRunning && (
-                    <span
-                      className="k-pulse absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-[var(--k-warm)]"
-                      aria-hidden="true"
-                    />
-                  )}
-                </span>
+                <Icon size={15} strokeWidth={1.85} aria-hidden="true" />
                 <span>{label}</span>
-                {isActive && (
-                  <motion.span
-                    layoutId="nav-active-bar"
-                    className="absolute bottom-0 left-3 right-3 h-[2.5px] rounded-t-full bg-[var(--k-primary-bright)]"
-                    transition={{ type: "spring", stiffness: 460, damping: 34 }}
-                  />
+                {key === "jobs" && newCount > 0 && (
+                  <span className="k-mono px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[var(--k-primary)] text-[var(--k-on-primary)]">
+                    {newCount}
+                  </span>
                 )}
               </button>
             );
           })}
         </nav>
 
-        {/* Ações à direita */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onOpenCommand}
             aria-label="Buscar vagas ou comandos"
-            className="sm:hidden p-2 rounded-full cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink-2)]"
+            className="k-press min-w-11 min-h-11 rounded-full inline-flex items-center justify-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink-2)]"
           >
-            <Search size={16} aria-hidden="true" />
+            <Search size={17} strokeWidth={1.85} aria-hidden="true" />
           </button>
-
-          <div
-            className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-medium bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink-2)]"
-            title={geminiOn ? "Gemini conectado" : "Sem chave Gemini (modo local)"}
-          >
-            <span className="relative flex h-2 w-2">
-              {geminiOn && (
-                <span className="k-pulse absolute inline-flex h-full w-full rounded-full bg-[var(--k-primary-bright)]" />
-              )}
-              <span
-                className={`relative inline-flex rounded-full h-2 w-2 ${
-                  geminiOn ? "bg-[var(--k-primary-bright)]" : "bg-[var(--k-ink-muted)]"
-                }`}
-              />
-            </span>
-            {geminiOn ? "Gemini ativo" : "Modo local"}
-          </div>
 
           <button
             type="button"
             onClick={onManual}
-            className="hidden lg:inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] hover:border-[var(--k-border-strong)] transition-colors"
+            aria-label="Adicionar vaga manual"
+            title="Adicionar vaga manual"
+            className="k-press min-w-11 min-h-11 rounded-full inline-flex items-center justify-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)]"
           >
-            <Plus size={14} aria-hidden="true" /> Vaga manual
+            <Plus size={17} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={`Alternar tema (atual: ${THEME_LABEL[themeChoice]})`}
+            className="k-press min-w-11 min-h-11 rounded-full inline-flex items-center justify-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink-2)]"
+          >
+            <ThemeIcon size={17} strokeWidth={1.85} aria-hidden="true" />
           </button>
 
           <button
             type="button"
             onClick={onStartSearch}
             disabled={searchRunning}
-            className="px-3 sm:px-3.5 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-65 transition-colors"
+            aria-label={searchRunning ? "Buscando vagas" : "Buscar vagas"}
+            className="k-press min-h-11 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-65"
           >
-            <Search size={14} aria-hidden="true" />
-            <span className="hidden sm:inline">{searchRunning ? "Buscando..." : "Buscar vagas"}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label="Alternar tema"
-            title={THEME_TITLE[themeChoice]}
-            className="p-2 sm:px-2.5 sm:py-2 rounded-full inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] hover:border-[var(--k-border-strong)] transition-colors"
-          >
-            <ThemeIcon size={16} aria-hidden="true" />
-            <span className="text-xs font-semibold hidden lg:inline">{THEME_LABEL[themeChoice]}</span>
+            <Search size={15} strokeWidth={1.9} aria-hidden="true" />
+            <span className="hidden sm:inline">{searchRunning ? "Buscando..." : "Buscar"}</span>
           </button>
         </div>
       </div>
@@ -203,10 +451,10 @@ export function BottomNav({
 }) {
   return (
     <nav
-      className="md:hidden fixed bottom-0 inset-x-0 z-30 k-nav-glass border-t border-[var(--k-border)] border-b-0 pb-[env(safe-area-inset-bottom)]"
+      className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t k-rail-surface pb-[env(safe-area-inset-bottom)]"
       aria-label="Navegação no celular"
     >
-      <div className="grid grid-cols-4 h-16">
+      <div className="grid grid-cols-4 h-15">
         {ITEMS.map(({ key, short, Icon }) => {
           const isActive = active === key;
           return (
@@ -215,15 +463,15 @@ export function BottomNav({
               type="button"
               aria-current={isActive ? "page" : undefined}
               onClick={() => onNavigate(key)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold bg-transparent border-0 cursor-pointer transition-colors ${
-                isActive ? "text-[var(--k-primary-bright)]" : "text-[var(--k-ink-muted)]"
+              className={`k-press relative min-h-11 flex flex-col items-center justify-center gap-0.5 text-[11px] bg-transparent border-0 cursor-pointer transition-colors ${
+                isActive ? "text-[var(--k-primary-text)] font-bold" : "text-[var(--k-ink-muted)] font-medium"
               }`}
             >
-              <span className="relative">
-                <Icon size={18} aria-hidden="true" />
+              <span className="relative inline-flex items-center justify-center">
+                <Icon size={19} strokeWidth={isActive ? 2.1 : 1.85} aria-hidden="true" />
                 {key === "jobs" && newCount > 0 && (
-                  <span className="absolute -top-1 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-bold flex items-center justify-center bg-[var(--k-primary)] text-[var(--k-on-primary)]">
-                    {newCount}
+                  <span className="k-mono absolute -top-1.5 left-3.5 min-w-[16px] h-4 px-1 rounded-full text-[10px] leading-none font-bold flex items-center justify-center bg-[var(--k-primary)] text-[var(--k-on-primary)] ring-2 ring-[var(--k-bg-rail)]">
+                    {newCount > 99 ? "99+" : newCount}
                   </span>
                 )}
                 {key === "runs" && searchRunning && (

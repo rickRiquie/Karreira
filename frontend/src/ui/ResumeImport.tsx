@@ -1,7 +1,8 @@
 import { FileUp, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ResumeImportResponse } from "../types";
-import { BRAND } from "./brand";
+import { CapyMascot } from "./CapyMascot";
+import { ModalDialog } from "./Overlay";
 import { applyRows, buildPreviewRows, type FieldKey, type MergeForm, type PreviewRow } from "./resumeMerge";
 
 export const MAX_RESUME_BYTES = 5 * 1024 * 1024;
@@ -38,42 +39,32 @@ function readAsBase64(file: File): Promise<string> {
 
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const titleId = useId();
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 sm:p-4">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="k-panel w-full h-full sm:h-auto sm:max-h-[86vh] sm:max-w-xl sm:rounded-2xl overflow-y-auto k-scroll p-5 sm:p-6 flex flex-col gap-4"
-      >
+    <ModalDialog open onClose={onClose} ariaLabelledBy={titleId} maxWidthClass="sm:max-w-xl">
+      <div className="p-5 sm:p-6 flex flex-col gap-4">
         <div className="flex items-start justify-between gap-3">
-          <h2 id={titleId} className="k-display text-lg font-extrabold text-[var(--k-ink)] m-0">
+          <h2 id={titleId} className="text-lg font-bold text-[var(--k-ink)] m-0">
             {title}
           </h2>
           <button
             type="button"
             aria-label="Fechar"
             onClick={onClose}
-            className="p-1.5 rounded-full cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink-2)]"
+            className="k-press min-w-11 min-h-11 sm:min-w-9 sm:min-h-9 rounded-xl inline-flex items-center justify-center cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)]"
           >
-            <X size={14} aria-hidden="true" />
+            <X size={15} strokeWidth={1.9} aria-hidden="true" />
           </button>
         </div>
         {children}
       </div>
-    </div>
+    </ModalDialog>
   );
 }
 
 const btnPrimary =
-  "px-4 py-2 rounded-full text-sm font-semibold cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)]";
+  "k-press min-h-10 px-4 py-2 rounded-full text-sm font-semibold cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-60";
 const btnGhost =
-  "px-4 py-2 rounded-full text-sm font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink)]";
+  "k-press min-h-10 px-4 py-2 rounded-full text-sm font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-60";
 
 /** Botão "Importar currículo" + aviso antes de enviar + prévia campo a campo. */
 export function ResumeImportFlow({
@@ -101,7 +92,6 @@ export function ResumeImportFlow({
   const [localOnly, setLocalOnly] = useState(false);
   const [applyingSearch, setApplyingSearch] = useState(false);
   const [error, setError] = useState("");
-  // O formulário pode mudar enquanto o currículo é lido: a prévia sempre compara com o valor atual.
   const currentRef = useRef(current);
   currentRef.current = current;
 
@@ -194,16 +184,16 @@ export function ResumeImportFlow({
         type="button"
         disabled={stage.kind === "reading"}
         onClick={() => inputRef.current?.click()}
-        className="px-3.5 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] disabled:opacity-60"
+        className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] disabled:opacity-60"
       >
-        <FileUp size={14} aria-hidden="true" />
+        <FileUp size={15} strokeWidth={1.85} aria-hidden="true" />
         {stage.kind === "reading" ? "Lendo seu currículo..." : "Importar currículo"}
       </button>
 
       {error && (
         <p
           role="alert"
-          className="basis-full m-0 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-[var(--k-danger-soft)] border border-[var(--k-danger)] text-[var(--k-danger)]"
+          className="basis-full m-0 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-[var(--k-danger-soft)] border border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
         >
           {error}
         </p>
@@ -222,8 +212,13 @@ export function ResumeImportFlow({
                 : LOCAL_NOTICE}
           </p>
           {geminiConfigured && (
-            <label className="flex items-center gap-2 text-xs text-[var(--k-ink-2)] cursor-pointer">
-              <input type="checkbox" checked={localOnly} onChange={(e) => setLocalOnly(e.target.checked)} />
+            <label className="flex items-center gap-2.5 min-h-9 text-xs text-[var(--k-ink-2)] cursor-pointer">
+              <input
+                type="checkbox"
+                className="w-4 h-4 accent-[var(--k-primary)]"
+                checked={localOnly}
+                onChange={(e) => setLocalOnly(e.target.checked)}
+              />
               Só leitura local
             </label>
           )}
@@ -245,9 +240,9 @@ export function ResumeImportFlow({
       {stage.kind === "reading" && (
         <div
           role="status"
-          className="fixed inset-x-0 bottom-24 md:bottom-6 z-40 mx-auto w-fit k-panel rounded-full pl-2 pr-4 py-1.5 flex items-center gap-2 text-xs font-semibold text-[var(--k-ink)]"
+          className="fixed inset-x-0 bottom-24 md:bottom-6 z-40 mx-auto w-fit k-panel rounded-full pl-2.5 pr-4 py-1.5 flex items-center gap-2 text-xs font-semibold text-[var(--k-ink)] shadow-[var(--k-shadow-dialog)]"
         >
-          <img src={BRAND.capyRunning} alt="" className="w-9 h-9 object-contain k-stride" />
+          <CapyMascot pose="reading" size={40} />
           Lendo seu currículo...
         </div>
       )}
@@ -263,9 +258,10 @@ export function ResumeImportFlow({
             </p>
           ))}
           {hasTrackOutsideProposal && (
-            <label className="flex items-center gap-2 text-sm text-[var(--k-ink-2)] cursor-pointer">
+            <label className="flex items-center gap-2.5 min-h-9 text-sm text-[var(--k-ink-2)] cursor-pointer">
               <input
                 type="checkbox"
+                className="w-4 h-4 accent-[var(--k-primary)]"
                 checked={stage.replaceTracks}
                 onChange={(e) => {
                   const nextReplace = e.target.checked;
@@ -285,7 +281,7 @@ export function ResumeImportFlow({
               Não achei nada novo em relação ao seu perfil atual.
             </p>
           ) : (
-            <ul className="list-none m-0 p-0 flex flex-col gap-3">
+            <ul className="list-none m-0 p-0 flex flex-col gap-2.5">
               {rows.map((row) => {
                 const on = stage.checked.has(row.key);
                 const merged = MERGED.has(row.key) && !(row.key === "tracks" && stage.replaceTracks);
@@ -295,12 +291,12 @@ export function ResumeImportFlow({
                       className={`flex items-start gap-3 p-3.5 rounded-xl cursor-pointer border transition-colors ${
                         on
                           ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)]"
-                          : "bg-[var(--k-surface-2)] border-[var(--k-border)]"
+                          : "bg-[var(--k-surface-2)] border-[var(--k-border-subtle)]"
                       }`}
                     >
                       <input
                         type="checkbox"
-                        className="mt-1"
+                        className="mt-1 w-4 h-4 accent-[var(--k-primary)] shrink-0"
                         checked={on}
                         onChange={() => {
                           const next = new Set(stage.checked);
@@ -309,18 +305,18 @@ export function ResumeImportFlow({
                           setStage({ ...stage, checked: next });
                         }}
                       />
-                      <span className="min-w-0 text-sm leading-relaxed flex flex-col gap-1">
-                        <strong className="block text-[15px] text-[var(--k-ink)]">{row.label}</strong>
+                      <span className="min-w-0 text-sm leading-relaxed flex flex-col gap-0.5">
+                        <strong className="block text-sm font-bold text-[var(--k-ink)]">{row.label}</strong>
                         {row.current && (
                           <span
-                            className={`block text-[var(--k-ink-muted)] break-words ${
+                            className={`block text-xs text-[var(--k-ink-muted)] break-words ${
                               merged ? "" : "line-through decoration-1"
                             }`}
                           >
                             {row.current}
                           </span>
                         )}
-                        <span className="block text-[var(--k-ink)] break-words">
+                        <span className="block text-xs font-medium text-[var(--k-ink)] break-words">
                           {merged ? "+ " : ""}
                           {row.proposed}
                         </span>

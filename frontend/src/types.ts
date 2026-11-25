@@ -159,4 +159,8 @@ export interface ToastMessage {
   id: number;
   text: string;
   type: "info" | "success" | "error";
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
 }

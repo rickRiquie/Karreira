@@ -1,9 +1,11 @@
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useState } from "react";
+import { X } from "lucide-react";
 import type { Job, SearchRun } from "../types";
 import type { KarreiraState } from "../useKarreira";
-import { BRAND } from "./brand";
+import { CapyMascot } from "./CapyMascot";
+import type { CapyPose } from "./capyPoses";
 
-export type CapyMood = "idle" | "celebrating" | "running" | "sleeping" | "announcing";
+export type CapyMood = "idle" | "celebrating" | "running" | "sleeping" | "announcing" | "empty" | "error";
 
 const HOT_SCORE = 85;
 const SLEEP_AFTER_MS = 2 * 24 * 60 * 60 * 1000;
@@ -23,15 +25,21 @@ export function pickCapyMood({
   jobs,
   newCount,
   runs,
+  totalJobs,
+  hasError = false,
   now = Date.now(),
 }: {
   searchRunning: boolean;
   jobs: Job[];
   newCount: number;
   runs: SearchRun[];
+  totalJobs?: number;
+  hasError?: boolean;
   now?: number;
 }): { mood: CapyMood; job?: Job } {
   if (searchRunning) return { mood: "running" };
+  if (hasError) return { mood: "error" };
+  if (totalJobs === 0) return { mood: "empty" };
   const hot = jobs
     .filter((j) => j.status === "nova" && (j.match_score || 0) >= HOT_SCORE)
     .sort((a, b) => (b.match_score || 0) - (a.match_score || 0))[0];
@@ -42,130 +50,140 @@ export function pickCapyMood({
   return { mood: "idle" };
 }
 
-const IMAGE: Record<CapyMood, { src: string; alt: string }> = {
-  idle: { src: BRAND.capyWaving, alt: "Capivara parada, acenando" },
-  celebrating: { src: BRAND.capyCelebrating, alt: "Capivara comemorando" },
-  running: { src: BRAND.capyRunning, alt: "Capivara correndo atrás de vagas" },
-  sleeping: { src: BRAND.capySleeping, alt: "Capivara cochilando" },
-  announcing: { src: BRAND.capyWaving, alt: "Capivara segurando uma placa" },
+function toPose(mood: CapyMood): CapyPose {
+  switch (mood) {
+    case "running":
+      return "searching";
+    case "celebrating":
+      return "excited";
+    case "sleeping":
+      return "sleeping";
+    case "empty":
+      return "empty";
+    case "error":
+      return "error";
+    case "announcing":
+      return "waving";
+    default:
+      return "idle";
+  }
+}
+
+const ALT: Record<CapyMood, string> = {
+  idle: "Capivara acenando, tudo em dia",
+  celebrating: "Capivara comemorando vaga de alto match",
+  running: "Capivara correndo e farejando vagas",
+  sleeping: "Capivara cochilando esperando nova busca",
+  announcing: "Capivara acenando para avisar sobre novas vagas",
+  empty: "Capivara em postura calma pronta para buscar",
+  error: "Capivara em postura calma de apoio",
 };
 
-const LEAVES = [
-  { left: "14%", dx: "10px", delay: "0s", warm: false },
-  { left: "48%", dx: "-14px", delay: ".7s", warm: true },
-  { left: "78%", dx: "6px", delay: "1.3s", warm: false },
-];
-
-/** A capivara do painel: reage à busca, às vagas novas e às notas altas. */
+/** Capivara guia: a pose e o recado acompanham o estado real do painel. */
 export function CapyGuide({ k }: { k: KarreiraState }) {
-  const reduce = useReducedMotion();
   const newCount = k.stats?.by_status?.nova ?? 0;
+  const totalJobs = k.stats?.total;
+  const lastRunErrors = k.runs[0]?.errors ?? [];
+  const hasError = Boolean(k.lastSearchError || (lastRunErrors.length > 0 && (totalJobs ?? 0) === 0));
+
   const { mood, job } = pickCapyMood({
     searchRunning: k.searchRunning,
     jobs: k.jobs,
     newCount,
     runs: k.runs,
+    totalJobs,
+    hasError,
   });
-  const img = IMAGE[mood];
+  const [dismissedKey, setDismissedKey] = useState<string>("");
+
+  const stateKey = `${mood}-${newCount}-${job?.id ?? 0}`;
+  const isDismissed =
+    dismissedKey === stateKey && (mood === "sleeping" || mood === "announcing");
+
+  const effectiveMood: CapyMood = isDismissed ? "idle" : mood;
+  const pose = toPose(effectiveMood);
   const hotScore = Math.round(job?.match_score || 0);
 
   let title = "";
   let text = "";
   let action: { label: string; run: () => void } | null = null;
-  switch (mood) {
+  switch (effectiveMood) {
     case "running":
       title = "Farejando vagas...";
-      text = "Estou passando pelas fontes do seu perfil. Pode continuar navegando.";
+      text = "Consultando as fontes do seu perfil em segundo plano.";
       action = { label: "Acompanhar no Radar", run: () => k.setActiveTab("runs") };
       break;
     case "celebrating":
-      title = `Achei uma de ${hotScore}!`;
-      text = job ? `${job.title} — ${job.company}` : "";
+      title = `Achei uma de ${hotScore}%!`;
+      text = job ? `${job.title} · ${job.company}` : "";
       action = job ? { label: "Ver a vaga", run: () => void k.handleSelectJob(job.id) } : null;
       break;
     case "announcing":
       title = newCount === 1 ? "1 vaga nova!" : `${newCount} vagas novas!`;
-      text = "Chegaram desde a última vez. Dá uma olhada antes que esfriem.";
+      text = "Chegaram na última coleta para o seu perfil.";
       action = {
         label: "Ver as novas",
         run: () => {
           k.setActiveStatus("nova");
-          k.setMinScore(0);
-          k.setModality("");
         },
       };
       break;
     case "sleeping":
-      title = "Zzz... nada novo por aqui";
-      text = "Faz um tempo que não procuro. Me acorda?";
+      title = "Faz um tempo desde a última busca";
+      text = "Quer iniciar uma nova rodada nas fontes agora?";
+      action = { label: "Buscar vagas", run: () => void k.handleStartSearch() };
+      break;
+    case "error":
+      title = "Houve um contratempo na coleta";
+      text = k.lastSearchError || lastRunErrors[0] || "Revise as fontes no Radar ou tente novamente.";
+      action = { label: "Abrir Radar", run: () => k.setActiveTab("runs") };
+      break;
+    case "empty":
+      title = "Pronta para farejar suas primeiras vagas";
+      text = "Importe seu currículo ou rode sua primeira busca nas plataformas.";
       action = { label: "Buscar vagas", run: () => void k.handleStartSearch() };
       break;
     default:
       title = "Tudo em dia";
-      text = "Você já viu todas as novidades. Eu aviso quando chegar mais.";
+      text = "Você já conferiu as vagas recentes. Eu aviso quando chegar novidade.";
   }
 
   return (
     <section
       aria-label="Capivara guia"
-      data-mood={mood}
-      className="k-panel rounded-2xl px-3 sm:px-4 py-2.5 flex items-center gap-3 sm:gap-4 overflow-hidden"
+      data-mood={effectiveMood}
+      className="k-panel px-3 sm:px-4 py-2 flex items-center gap-3 overflow-hidden"
     >
-      <div className="k-capy-stage relative w-[72px] h-[64px] sm:w-[84px] shrink-0">
-        {mood === "running" && <span className="k-capy-ground" aria-hidden="true" />}
-        {mood === "celebrating" &&
-          LEAVES.map((l) => (
-            <span
-              key={l.left}
-              aria-hidden="true"
-              className={`k-capy-leaf ${l.warm ? "k-capy-leaf-warm" : ""}`}
-              style={{ left: l.left, animationDelay: l.delay, ["--dx" as string]: l.dx }}
-            />
-          ))}
-        {mood === "sleeping" && (
-          <span aria-hidden="true" className="k-capy-zzz">
-            <span>z</span>
-            <span>z</span>
-            <span>Z</span>
-          </span>
-        )}
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.span
-            key={mood}
-            initial={reduce ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.92 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reduce ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.94 }}
-            transition={{ duration: 0.22 }}
-            className="absolute inset-0 block origin-bottom"
-          >
-            <img
-              src={img.src}
-              alt={img.alt}
-              className={`k-capy-img k-capy-${mood} select-none`}
-              draggable={false}
-            />
-          </motion.span>
-        </AnimatePresence>
+      <div className="w-15 h-15 sm:w-[68px] sm:h-[68px] shrink-0 rounded-xl bg-[var(--k-surface-2)] flex items-center justify-center overflow-hidden">
+        <CapyMascot pose={pose} alt={ALT[effectiveMood]} size={68} className="!w-full !h-full" />
       </div>
 
       <div className="flex-1 min-w-0" role="status" aria-live="polite">
-        {mood === "announcing" ? (
-          <span className="k-capy-sign k-display">{title}</span>
-        ) : (
-          <p className="k-display font-extrabold text-sm text-[var(--k-ink)] m-0 truncate">{title}</p>
-        )}
-        {text && <p className="text-xs text-[var(--k-ink-2)] m-0 mt-1 line-clamp-2">{text}</p>}
+        <p className="font-bold text-sm text-[var(--k-ink)] m-0 truncate">{title}</p>
+        {text && <p className="text-xs text-[var(--k-ink-2)] m-0 mt-0.5 line-clamp-1">{text}</p>}
       </div>
 
-      {action && (
-        <button
-          type="button"
-          onClick={action.run}
-          className="shrink-0 px-3 sm:px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] transition-colors"
-        >
-          {action.label}
-        </button>
-      )}
+      <div className="flex items-center gap-1.5 shrink-0">
+        {action && (
+          <button
+            type="button"
+            onClick={action.run}
+            className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-primary-soft)] border border-[var(--k-border-strong)] text-[var(--k-primary-text)] hover:bg-[var(--k-surface-hover)]"
+          >
+            {action.label}
+          </button>
+        )}
+        {(effectiveMood === "sleeping" || effectiveMood === "announcing") && (
+          <button
+            type="button"
+            aria-label="Ocultar aviso"
+            onClick={() => setDismissedKey(stateKey)}
+            className="k-press min-w-9 min-h-9 rounded-lg inline-flex items-center justify-center cursor-pointer bg-transparent border-0 text-[var(--k-ink-muted)] hover:text-[var(--k-ink)]"
+          >
+            <X size={15} strokeWidth={1.85} aria-hidden="true" />
+          </button>
+        )}
+      </div>
     </section>
   );
 }

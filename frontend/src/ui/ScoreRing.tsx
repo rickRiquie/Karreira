@@ -1,13 +1,32 @@
-import { scoreTone } from "./brand";
+import { Cpu, Sparkles } from "lucide-react";
 
-const COLORS = {
-  high: "var(--k-primary-bright)",
-  mid: "var(--k-warm)",
-  low: "var(--k-ink-muted)",
-} as const;
+/** Só match >= 85 ganha a cor de acento; o resto fica neutro. */
+const HOT = 85;
 
-export function ScoreRing({ score, size = 56 }: { score: number; size?: number }) {
+export function ScoreRing({
+  score,
+  size = 48,
+  variant = "ring",
+}: {
+  score: number;
+  size?: number;
+  variant?: "ring" | "plain";
+}) {
   const value = Math.max(0, Math.min(100, Math.round(score || 0)));
+  const hot = value >= HOT;
+  if (variant === "plain") {
+    return (
+      <span
+        role="img"
+        aria-label={`Nota ${value} de 100`}
+        className={`k-mono text-[15px] leading-none font-semibold tabular-nums ${
+          hot ? "text-[var(--k-primary-text)]" : "text-[var(--k-ink-2)]"
+        }`}
+      >
+        {value}
+      </span>
+    );
+  }
   const r = 24;
   const full = 2 * Math.PI * r;
   const offset = full * (1 - value / 100);
@@ -20,29 +39,59 @@ export function ScoreRing({ score, size = 56 }: { score: number; size?: number }
       style={{ width: size, height: size }}
     >
       <svg width={size} height={size} viewBox="0 0 56 56" aria-hidden="true">
-        <circle cx="28" cy="28" r={r} fill="none" stroke="var(--k-ring-track)" strokeWidth="4.5" />
+        <circle cx="28" cy="28" r={r} fill="none" stroke="var(--k-ring-track)" strokeWidth="3" />
         <circle
           cx="28"
           cy="28"
           r={r}
           fill="none"
-          stroke={COLORS[scoreTone(value)]}
-          strokeWidth="4.5"
+          stroke={hot ? "var(--k-primary-bright)" : "var(--k-ink-muted)"}
+          strokeWidth="3"
           strokeLinecap="round"
           strokeDasharray={full.toFixed(1)}
           strokeDashoffset={offset.toFixed(1)}
           transform="rotate(-90 28 28)"
-          className="k-ring-fill transition-[stroke-dashoffset] duration-500 ease-out"
+          className="k-ring-fill transition-[stroke-dashoffset] duration-300 ease-out"
           style={{ ["--k-ring-full" as string]: full.toFixed(1) }}
         />
       </svg>
       <span
         aria-hidden="true"
-        className="absolute inset-0 flex flex-col items-center justify-center leading-none k-display font-extrabold tabular-nums text-[var(--k-ink)]"
-        style={{ fontSize: size >= 72 ? 20 : size >= 52 ? 14 : 12 }}
+        className="k-mono absolute inset-0 flex flex-col items-center justify-center leading-none font-bold text-[var(--k-ink)]"
+        style={{ fontSize: size >= 70 ? 19 : size >= 50 ? 14 : 12 }}
       >
         {value}
       </span>
+    </span>
+  );
+}
+
+/** Selo explícito diferenciando avaliação semântica do Gemini de cálculo heurístico local. */
+export function AnalysisOriginBadge({
+  source,
+  compact = false,
+}: {
+  source?: string;
+  compact?: boolean;
+}) {
+  const isAi = source === "gemini";
+  return (
+    <span
+      title={
+        isAi
+          ? "Nota e análise geradas pelo Google Gemini"
+          : "Nota calculada localmente pelas tecnologias da trilha"
+      }
+      className={`inline-flex items-center gap-1 whitespace-nowrap text-[var(--k-ink-muted)] ${
+        compact ? "text-[10px]" : "text-[11px] font-medium"
+      }`}
+    >
+      {isAi ? (
+        <Sparkles size={compact ? 10 : 12} strokeWidth={2} aria-hidden="true" />
+      ) : (
+        <Cpu size={compact ? 10 : 12} strokeWidth={1.9} aria-hidden="true" />
+      )}
+      <span>{isAi ? "IA" : "Local"}</span>
     </span>
   );
 }

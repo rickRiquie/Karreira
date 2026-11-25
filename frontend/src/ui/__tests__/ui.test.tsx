@@ -1,21 +1,20 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ViewMode } from "../../useKarreira";
+import { safeHttpUrl } from "../../utils";
 import { CommandPalette } from "../CommandPalette";
 import { JobDetail } from "../JobDetail";
 import { JobRow, JobsScreen } from "../JobsScreen";
 import { ProfileScreen } from "../ProfileScreen";
 import { SearchScreen } from "../SearchScreen";
-import { BottomNav, TopNav } from "../Shell";
-import { safeHttpUrl } from "../../utils";
+import { AppSidebar, BottomNav } from "../Shell";
 import { job, makeKarreiraState, profile, tracks } from "./fixtures";
 
-
 describe("navegação", () => {
-  it("marca a página atual, navega e mantém logo sem hover animado", () => {
+  it("Sidebar marca a página atual, navega, anuncia o tema ativo e mantém logo sem hover scale", () => {
     const onNavigate = vi.fn();
     render(
-      <TopNav
+      <AppSidebar
         active="jobs"
         onNavigate={onNavigate}
         newCount={3}
@@ -34,6 +33,8 @@ describe("navegação", () => {
     fireEvent.click(within(nav).getByRole("button", { name: "Perfil" }));
     expect(onNavigate).toHaveBeenCalledWith("profile");
 
+    expect(screen.getByRole("button", { name: /Alternar tema \(atual: Escuro\)/ })).toBeInTheDocument();
+
     const logoMark = screen.getByRole("img", { name: "Logo Karreira" });
     expect(logoMark.getAttribute("class") || "").not.toMatch(/hover:scale|hover:rotate/);
   });
@@ -46,31 +47,71 @@ describe("navegação", () => {
   });
 });
 
-describe("card de vaga e modos de visualização", () => {
-  it("nota acessível, selo nova e sem etiquetas vazias", () => {
-    render(<JobRow job={{ ...job, salary: "  " }} selected={false} index={0} onSelect={vi.fn()} />);
+describe("card de vaga, filtros ortogonais e modos de visualização", () => {
+  it("exibe nota única acessível, selo de origem IA/Local e omite etiquetas vazias", () => {
+    const { rerender } = render(
+      <JobRow job={{ ...job, salary: "  ", analysis_source: "gemini" }} selected={false} onSelect={vi.fn()} />
+    );
     expect(screen.getByRole("img", { name: "Nota 86 de 100" })).toBeInTheDocument();
+    expect(screen.getByText("IA")).toBeInTheDocument();
     expect(screen.getByText("nova")).toBeInTheDocument();
     expect(screen.queryByText("Não informado")).toBeNull();
     expect(screen.queryByText(/R\$/)).toBeNull();
+
+    rerender(
+      <JobRow job={{ ...job, analysis_source: "heuristic" }} selected={false} onSelect={vi.fn()} />
+    );
+    expect(screen.getByText("Local")).toBeInTheDocument();
   });
 
-  it("alterna entre Split-view, Grid e Kanban", () => {
+  it("combina etapa e filtro de alto match sem resetar o status ativo", () => {
+    const setActiveStatus = vi.fn();
+    const setMinScore = vi.fn();
+    const k = makeKarreiraState({
+      activeStatus: "nova",
+      setActiveStatus,
+      minScore: 0,
+      setMinScore,
+    });
+    render(<JobsScreen k={k} profile={profile} tracks={tracks} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Alto match 75%\+/ }));
+    expect(setMinScore).toHaveBeenCalledWith(75);
+    expect(setActiveStatus).not.toHaveBeenCalled();
+  });
+
+  it("diferencia estado vazio por filtros ativos de primeiro acesso sem vagas", () => {
+    const clearFilters = vi.fn();
+    const kFiltered = makeKarreiraState({
+      jobs: [],
+      activeStatus: "entrevista",
+      clearFilters,
+    });
+    render(<JobsScreen k={kFiltered} profile={profile} tracks={tracks} />);
+    expect(screen.getByText("Nenhuma vaga combina com estes filtros")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Limpar filtros ativos" }));
+    expect(clearFilters).toHaveBeenCalled();
+  });
+
+  it("alterna entre Lista e Kanban e permite mover etapa pelo menu acessível (incluindo Ignorada)", () => {
     const setViewMode = vi.fn();
+    const handleChangeJobStatus = vi.fn();
     const kSplit = makeKarreiraState({ viewMode: "split", setViewMode });
     const { rerender } = render(<JobsScreen k={kSplit} profile={profile} tracks={tracks} />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Grid" }));
-    expect(setViewMode).toHaveBeenCalledWith("grid" satisfies ViewMode);
-
-    rerender(<JobsScreen k={makeKarreiraState({ viewMode: "grid", setViewMode })} profile={profile} tracks={tracks} />);
-    expect(screen.getByRole("region", { name: "Grade de vagas" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Kanban" }));
     expect(setViewMode).toHaveBeenCalledWith("kanban" satisfies ViewMode);
 
-    rerender(<JobsScreen k={makeKarreiraState({ viewMode: "kanban", setViewMode })} profile={profile} tracks={tracks} />);
-    expect(screen.getByText(/Arraste qualquer card entre as colunas/)).toBeInTheDocument();
+    rerender(
+      <JobsScreen
+        k={makeKarreiraState({ viewMode: "kanban", setViewMode, handleChangeJobStatus })}
+        profile={profile}
+        tracks={tracks}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Mover etapa/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Ignorada" }));
+    expect(handleChangeJobStatus).toHaveBeenCalledWith(job.id, "ignorada");
   });
 });
 
@@ -79,13 +120,15 @@ describe("detalhe da vaga", () => {
     const props = {
       job: { ...job, tags: ["Python", "RAG"] },
       candidateSkills: ["Python"],
+      geminiConfigured: true,
       analyzing: false,
       feedback: null,
       open: true,
       onChangeStatus: vi.fn(),
-      onSaveNotes: vi.fn(),
+      onSaveNotes: vi.fn().mockResolvedValue(undefined),
       onAnalyze: vi.fn(),
       onDelete: vi.fn(),
+      onOpenSettings: vi.fn(),
       onClose: vi.fn(),
       ...extra,
     };
@@ -103,15 +146,61 @@ describe("detalhe da vaga", () => {
     expect(p.onChangeStatus).toHaveBeenCalledWith(7, "aplicada");
   });
 
-  it("exibe abas do AI Copilot, omite seção vazia e destaca skill do perfil", () => {
+  it("exibe abas ARIA completas, navega com setas ←/→ e destaca skill do perfil", () => {
     renderDetail();
-    expect(screen.getByText("✓ Python")).toBeInTheDocument();
-    expect(screen.getByText("+ RAG")).toBeInTheDocument();
+    expect(screen.getByText("Python")).toBeInTheDocument();
+    expect(screen.getByText("RAG")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Pontos & Lacunas" }));
+    const summaryTab = screen.getByRole("tab", { name: "Resumo" });
+    fireEvent.keyDown(summaryTab, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Pontos & Lacunas" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    expect(screen.getByRole("tabpanel")).toBeInTheDocument();
     expect(screen.getByText("Você já tem")).toBeInTheDocument();
     expect(screen.queryByText("Vale estudar")).toBeNull();
-    expect(screen.getByText("Combina muito com você")).toBeInTheDocument();
+  });
+
+  it("recolhe abas vazias em vaga local e direciona para Ajustes quando sem chave Gemini", () => {
+    const p = renderDetail({
+      job: {
+        ...job,
+        analysis_source: "heuristic",
+        ai_summary: "",
+        ai_strengths: [],
+        ai_gaps: [],
+        ai_cv_tips: [],
+        ai_pitch: "",
+      },
+      geminiConfigured: false,
+    });
+    expect(screen.queryByRole("tablist")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Configurar Gemini" }));
+    expect(p.onOpenSettings).toHaveBeenCalled();
+  });
+
+  it("salva anotações automaticamente com debounce e exige confirmação antes de excluir", async () => {
+    vi.useFakeTimers();
+    try {
+      const p = renderDetail();
+      fireEvent.change(screen.getByLabelText("Suas anotações"), {
+        target: { value: "Entrevista marcada para sexta" },
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(750);
+      });
+      expect(p.onSaveNotes).toHaveBeenCalledWith(7, "Entrevista marcada para sexta", {
+        silent: true,
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /Excluir vaga/ }));
+      expect(p.onDelete).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Confirmar exclusão" }));
+      expect(p.onDelete).toHaveBeenCalledWith(7);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("copia a mensagem pronta na aba Pitch", async () => {
@@ -131,27 +220,8 @@ describe("detalhe da vaga", () => {
   });
 });
 
-describe("busca (Radar)", () => {
-  it("mostra a capivara correndo e as fontes durante a busca", () => {
-    render(
-      <SearchScreen
-        running
-        sources={["linkedin"]}
-        runs={[]}
-        onBack={vi.fn()}
-        onRefresh={vi.fn()}
-      />
-    );
-    expect(
-      screen.getByRole("heading", { name: "A capivara saiu para buscar vagas" })
-    ).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: /Capivara correndo/ })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Linha de chegada" })).toBeInTheDocument();
-    expect(screen.queryByText("chegada")).toBeNull();
-    expect(screen.getByText("LinkedIn")).toBeInTheDocument();
-  });
-
-  it("retoma a posição avançada da capivara ao voltar para a aba Radar", () => {
+describe("busca (Radar honesto)", () => {
+  it("mostra a capivara correndo, cronômetro real e fontes em coleta sem fingir conclusão por fonte", () => {
     render(
       <SearchScreen
         running
@@ -162,9 +232,14 @@ describe("busca (Radar)", () => {
         onRefresh={vi.fn()}
       />
     );
-    const runner = screen.getByRole("img", { name: /Capivara correndo/ }).parentElement!;
-    const pct = Number.parseFloat(runner.style.left);
-    expect(pct).toBeGreaterThan(55);
+    expect(
+      screen.getByRole("heading", { name: "A capivara saiu para buscar vagas" })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Capivara correndo/ })).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Coleta em andamento" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Tempo decorrido: 00:08/)).toBeInTheDocument();
+    expect(screen.getByText("LinkedIn")).toBeInTheDocument();
+    expect(screen.queryByText("concluída")).toBeNull();
   });
 
   it("sem buscas mostra aviso, não quadro vazio", () => {
@@ -272,9 +347,13 @@ describe("perfil", () => {
     await vi.waitFor(() => expect(onSaveAndSearch).toHaveBeenCalled());
   });
 
-  it("estado vazio da lista de vagas oferece botão Importar currículo", () => {
+  it("estado vazio inicial da lista de vagas oferece botão Importar currículo", () => {
     const openResumeImport = vi.fn();
-    const kEmpty = makeKarreiraState({ jobs: [], openResumeImport });
+    const kEmpty = makeKarreiraState({
+      jobs: [],
+      stats: { total: 0, high_match: 0, gemini_analyzed: 0, heuristic_only: 0, by_status: { nova: 0, salva: 0, aplicada: 0, entrevista: 0, ignorada: 0 } },
+      openResumeImport,
+    });
     render(<JobsScreen k={kEmpty} profile={profile} tracks={tracks} />);
     fireEvent.click(screen.getByRole("button", { name: "Importar currículo" }));
     expect(openResumeImport).toHaveBeenCalled();
@@ -282,8 +361,9 @@ describe("perfil", () => {
 });
 
 describe("command palette", () => {
-  it("filtra e aciona troca de modo", () => {
+  it("navega opções com ArrowDown e executa o comando no Enter", () => {
     const onChangeViewMode = vi.fn();
+    const onSelectJob = vi.fn();
     const onClose = vi.fn();
     render(
       <CommandPalette
@@ -293,7 +373,7 @@ describe("command palette", () => {
         query=""
         viewMode="split"
         onApplyQuery={vi.fn()}
-        onSelectJob={vi.fn()}
+        onSelectJob={onSelectJob}
         onNavigate={vi.fn()}
         onChangeViewMode={onChangeViewMode}
         onToggleTheme={vi.fn()}
@@ -301,7 +381,11 @@ describe("command palette", () => {
         onStartSearch={vi.fn()}
       />
     );
-    fireEvent.click(screen.getByRole("button", { name: /Modo Kanban/ }));
+    const input = screen.getByRole("combobox");
+    // idx 0 = job, idx 1 = Modo Lista, idx 2 = Modo Kanban
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
     expect(onChangeViewMode).toHaveBeenCalledWith("kanban");
     expect(onClose).toHaveBeenCalled();
   });
