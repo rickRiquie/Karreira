@@ -158,13 +158,15 @@ export function JobDetail({
   const sourceLabel = SOURCE_LABELS[job.source] || job.source;
   const postedLabel = formatRelativeDate(job.published_at || job.created_at);
 
-  const hasAiDetails =
-    job.analysis_source === "gemini" ||
+  const isGemini = job.analysis_source === "gemini";
+  const hasDetails =
+    isGemini ||
     Boolean(job.ai_summary?.trim()) ||
     job.ai_strengths.length > 0 ||
     job.ai_gaps.length > 0 ||
     job.ai_cv_tips.length > 0 ||
     Boolean(job.ai_pitch?.trim());
+  const canQuickSave = job.status !== "aplicada" && job.status !== "entrevista";
 
   const copyPitch = async () => {
     if (!job.ai_pitch) return;
@@ -248,23 +250,25 @@ export function JobDetail({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
-          <button
-            type="button"
-            onClick={() => onChangeStatus(job.id, job.status === "salva" ? "nova" : "salva")}
-            className={`k-press min-h-10 px-3.5 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border ${
-              job.status === "salva"
-                ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
-                : "bg-[var(--k-surface-2)] border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)]"
-            }`}
-          >
-            <Bookmark
-              size={14}
-              strokeWidth={1.85}
-              fill={job.status === "salva" ? "currentColor" : "none"}
-              aria-hidden="true"
-            />
-            {job.status === "salva" ? "Salva" : "Salvar"}
-          </button>
+          {canQuickSave && (
+            <button
+              type="button"
+              onClick={() => onChangeStatus(job.id, job.status === "salva" ? "nova" : "salva")}
+              className={`k-press min-h-10 px-3.5 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border ${
+                job.status === "salva"
+                  ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
+                  : "bg-[var(--k-surface-2)] border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)]"
+              }`}
+            >
+              <Bookmark
+                size={14}
+                strokeWidth={1.85}
+                fill={job.status === "salva" ? "currentColor" : "none"}
+                aria-hidden="true"
+              />
+              {job.status === "salva" ? "Salva" : "Salvar"}
+            </button>
+          )}
 
           {link && (
             <a
@@ -331,18 +335,25 @@ export function JobDetail({
         </div>
       )}
 
-      {/* Aderência & Copilot IA (Revelação Progressiva: sem abas vazias quando local) */}
-      {hasAiDetails ? (
+      {/* Aderência & Análise (Local ou Gemini, sem rotular leitura local como IA) */}
+      {hasDetails ? (
         <div className="rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-12 gap-4 items-start bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)]">
           <div className="sm:col-span-4 flex sm:flex-col items-center justify-between sm:justify-center gap-3 sm:border-r sm:border-[var(--k-border-subtle)] sm:pr-4">
             <div className="flex sm:flex-col items-center gap-3 sm:gap-2">
               <ScoreRing score={job.match_score} size={70} />
-              <span className="text-xs font-bold text-center text-[var(--k-primary-text)]">
-                {FIT_TEXT[tone]}
-              </span>
+              <div className="flex flex-col sm:items-center gap-0.5">
+                <span className="text-xs font-bold sm:text-center text-[var(--k-primary-text)]">
+                  {FIT_TEXT[tone]}
+                </span>
+                {!isGemini && (
+                  <span className="text-[11px] sm:text-center text-[var(--k-ink-muted)] leading-snug">
+                    Leitura local (sem IA)
+                  </span>
+                )}
+              </div>
             </div>
 
-            {geminiConfigured && (
+            {geminiConfigured ? (
               <button
                 type="button"
                 onClick={() => onAnalyze(job.id)}
@@ -352,13 +363,33 @@ export function JobDetail({
                 }`}
               >
                 <Sparkles size={13} strokeWidth={1.9} className="text-[var(--k-primary-text)]" aria-hidden="true" />
-                {analyzing ? "Analisando..." : "Reanalisar"}
+                {analyzing
+                  ? "Analisando..."
+                  : isGemini
+                    ? "Reanalisar com Gemini"
+                    : "Aprofundar com Gemini"}
               </button>
+            ) : (
+              !isGemini &&
+              onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
+                >
+                  <SlidersHorizontal size={13} strokeWidth={1.85} aria-hidden="true" />
+                  Configurar Gemini
+                </button>
+              )
             )}
           </div>
 
           <div className="sm:col-span-8 space-y-2.5 min-w-0">
-            <div className="flex flex-wrap gap-1" role="tablist" aria-label="Análise da IA">
+            <div
+              className="flex flex-wrap gap-1"
+              role="tablist"
+              aria-label={isGemini ? "Análise do Gemini" : "Análise local"}
+            >
               {COPILOT_TABS.map((t, idx) => {
                 const active = copilotTab === t.id;
                 return (

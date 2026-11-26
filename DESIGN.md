@@ -1,29 +1,33 @@
 ---
 name: Karreira
-description: Sistema visual operacional Sálvia Quieta para triagem local de vagas e acompanhamento de candidaturas com IA opcional e capivara ilustrada.
+description: Sistema visual operacional Obsidian Monocromático (cor exclusiva nas etapas da vaga) para triagem local de vagas e acompanhamento de candidaturas com IA opcional e capivara ilustrada.
 colors:
-  salvia: "#4a6f5f"
-  salvia-deep: "#3f6253"
-  salvia-dark: "#4f7565"
-  salvia-mist: "#a3c4b4"
-  stone-night: "#181a19"
-  stone-rail: "#151716"
-  stone-surface: "#1e2120"
-  stone-surface-raised: "#242826"
-  linen-paper: "#f7f7f5"
-  linen-rail: "#f2f2ef"
+  obsidian-bg: "#0b0c0e"
+  obsidian-rail: "#08090b"
+  obsidian-surface: "#121417"
+  obsidian-raised: "#1a1d22"
+  daylight-bg: "#fafafa"
+  daylight-rail: "#f3f4f6"
   paper-white: "#ffffff"
-  linen-subtle: "#f2f3f0"
-  ink-light: "#1f2221"
-  ink-dark: "#e6e7e5"
-  ink-secondary-light: "#4a4f4c"
-  ink-secondary-dark: "#b4b8b5"
-  ink-muted-light: "#5f6461"
-  ink-muted-dark: "#959a97"
-  border-control-light: "#848986"
-  border-control-dark: "#707572"
-  danger-light: "#9a3e38"
-  danger-dark: "#e0a49e"
+  daylight-subtle: "#f2f3f5"
+  ink-light: "#111214"
+  ink-dark: "#f4f5f7"
+  ink-secondary-light: "#464a54"
+  ink-secondary-dark: "#b4b9c4"
+  ink-muted-light: "#5f6470"
+  ink-muted-dark: "#8c929f"
+  stage-nova-dark: "#58b884"
+  stage-nova-light: "#1d6f47"
+  stage-salva-dark: "#c4bcb0"
+  stage-salva-light: "#635c52"
+  stage-aplicada-dark: "#c9825b"
+  stage-aplicada-light: "#944e2b"
+  stage-entrevista-dark: "#dfc47b"
+  stage-entrevista-light: "#805f12"
+  border-control-light: "#7a808c"
+  border-control-dark: "#686e7a"
+  danger-light: "#b8322c"
+  danger-dark: "#f07b72"
 typography:
   headline:
     fontFamily: "Figtree, system-ui, -apple-system, sans-serif"
@@ -60,25 +64,25 @@ spacing:
   xl: "24px"
 components:
   button-primary:
-    backgroundColor: "{colors.salvia}"
-    textColor: "{colors.paper-white}"
+    backgroundColor: "{colors.ink-dark}"
+    textColor: "{colors.obsidian-bg}"
     rounded: "{rounded.pill}"
     padding: "8px 16px"
   button-primary-hover:
-    backgroundColor: "{colors.salvia-deep}"
+    backgroundColor: "{colors.paper-white}"
   button-secondary:
-    backgroundColor: "{colors.linen-subtle}"
-    textColor: "{colors.ink-light}"
+    backgroundColor: "{colors.obsidian-raised}"
+    textColor: "{colors.ink-dark}"
     rounded: "{rounded.pill}"
     padding: "8px 14px"
   card-dossier:
-    backgroundColor: "{colors.paper-white}"
-    textColor: "{colors.ink-light}"
+    backgroundColor: "{colors.obsidian-surface}"
+    textColor: "{colors.ink-dark}"
     rounded: "{rounded.lg}"
     padding: "16px 20px"
   input-field:
-    backgroundColor: "{colors.linen-subtle}"
-    textColor: "{colors.ink-light}"
+    backgroundColor: "{colors.obsidian-raised}"
+    textColor: "{colors.ink-dark}"
     rounded: "{rounded.md}"
     padding: "10px 14px"
 ---
@@ -87,36 +91,37 @@ components:
 
 ## Overview
 
-**Creative North Star: "Sálvia Quieta — a mesa limpa"**
+**Creative North Star: "Obsidian Monocromático — cor só onde a vaga avança"**
 
-O Karreira é uma ferramenta operacional diária (`Operate` mode) usada por horas seguidas. A linguagem **Sálvia Quieta** é quase monocromática: pedra neutra à noite, linho de dia e **um único acento sálvia**. A cor é um sinal raro e por isso significa algo: ação principal, item ativo e vaga com match `>= 85`. Todo o resto é tipografia, espaço e cinzas calibrados. A capivara ilustrada de pelagem caramelo é o único elemento com calor visual na tela.
+O Karreira é uma ferramenta operacional diária (`Operate` mode, prioridade no tema escuro) inspirada na nitidez minimalista da Vercel e do Linear. Toda a interface estrutural (navegação, botões, filtros, requisitos, notas e listas) é **100% monocromática de alto contraste** (Obsidian `#0B0C0E` + branco `#F4F5F7` no escuro; `#FAFAFA` + `#111214` no claro). A cor existe **exclusivamente nas etapas das vagas** (`Nova` esmeralda, `Salva` azul aço, `Aplicada` índigo suave, `Entrevista` ouro champanhe), transformando o avanço do funil no único código cromático da tela.
 
-O sistema rejeita estética genérica de IA (preto `#000000`, neon, roxo/índigo, vidro com blur) e também o "arco-íris de status": chips coloridos, avatares coloridos e carimbos coloridos foram removidos.
+O sistema rejeita estética genérica de IA (preto `#000000`, neon, roxo/índigo no chrome geral, vidro com blur) e fundos lavados.
 
 **Key Characteristics:**
-- WCAG 2.1 AA verificado: texto mínimo `4.82:1` no Escuro e `5.12:1` no Claro (26 pares por tema); bordas de controle `>= 3.0:1`.
+- WCAG 2.1 AA verificado em todos os textos monocromáticos (`>= 5.41:1` no Escuro, `>= 4.89:1` no Claro) e em todas as 4 etapas coloridas (`>= 6.57:1` no Escuro, `>= 5.88:1` no Claro).
 - Escala tipográfica ancorada em `16px`, `Figtree` para leitura e `JetBrains Mono` para notas e datas.
-- Capivara ilustrada em 2D (flat, sem contorno, terno sálvia), uma imagem WebP por pose, sem dependência de WebGL.
+- Capivara ilustrada em 2D (flat, sem contorno), uma imagem WebP transparente por pose em `public/brand/capy-<pose>.webp`.
 - Micro-interações rápidas (`140–230ms`), apenas `transform` e `opacity`, zero animação em `Ctrl K`.
 
 ## Colors
 
-Neutros quase sem matiz + um acento. Sem cor secundária ou terciária decorativa.
+Chrome 100% monocromático de alto contraste + cor semântica reservada apenas às etapas da candidatura (`CandidacyTrail`, `Stamp`, pontos de etapa e colunas do Kanban).
 
-### Primary
-- **Sálvia** (`{colors.salvia}` no claro / `{colors.salvia-dark}` no escuro): preenchimento do CTA principal, indicador do item ativo (barra lateral de 2px, sublinhado de aba) e contador de vagas novas.
-- **Sálvia Névoa** (`{colors.salvia-mist}`): texto de acento sobre o fundo escuro, usado só na nota `>= 85`, no rótulo "nova" e em requisitos atendidos.
+### Primary CTA & Chrome (Pure Monochrome)
+- **Dark:** `{colors.ink-dark}` (`#f4f5f7`) com texto `{colors.obsidian-bg}` (`#0b0c0e`); superfícies `#0b0c0e`, `#121417`, `#1a1d22`.
+- **Light:** `{colors.ink-light}` (`#111214`) com texto `{colors.paper-white}` (`#ffffff`); superfícies `#fafafa`, `#ffffff`, `#f2f3f5`.
 
-### Neutral
-- **Pedra** (`{colors.stone-night}`, `{colors.stone-rail}`, `{colors.stone-surface}`, `{colors.stone-surface-raised}`): hierarquia noturna.
-- **Linho** (`{colors.linen-paper}`, `{colors.linen-rail}`, `{colors.paper-white}`, `{colors.linen-subtle}`): hierarquia diurna.
-- **Tinta** (`ink`, `ink-secondary`, `ink-muted`): três níveis de texto; etapas, salário, trilha e origem da nota usam esses tons, nunca cor.
-- **Danger** (`{colors.danger-light}` / `{colors.danger-dark}`): exclusivo para erro e ação destrutiva.
+### Stage Colors (Only Color in the App — Organic, Zero AI Blue/Purple)
+- **Nova:** `{colors.stage-nova-dark}` (`#58b884`) no escuro / `{colors.stage-nova-light}` (`#1d6f47`) no claro (verde folha natural).
+- **Salva:** `{colors.stage-salva-dark}` (`#c4bcb0`) no escuro / `{colors.stage-salva-light}` (`#635c52`) no claro (areia quente).
+- **Aplicada:** `{colors.stage-aplicada-dark}` (`#c9825b`) no escuro / `{colors.stage-aplicada-light}` (`#944e2b`) no claro (terracota suave).
+- **Entrevista:** `{colors.stage-entrevista-dark}` (`#dfc47b`) no escuro / `{colors.stage-entrevista-light}` (`#805f12`) no claro (ouro champanhe).
+- **Ignorada:** Cinza neutro muted (`#7f8592` / `#5f6470`).
 
 ### Named Rules
-**The One Accent Rule.** Só existe uma cor de acento. Ela aparece em no máximo três papéis: ação principal, item ativo e match `>= 85`. Se algo novo "precisa de cor", use peso tipográfico ou posição.
+**The Stages-Only Color Rule.** Botões, sidebar, requisitos, notas e cabeçalhos permanecem estritamente monocromáticos; a cor existe apenas para identificar e acompanhar a etapa de cada vaga (e erros destrutivos em `Danger`).
 
-**The Single Primary Action Rule.** Por viewport, apenas uma ação tem preenchimento sólido sálvia.
+**The Single Primary Action Rule.** Por viewport, apenas uma ação principal carrega o preenchimento sólido monocromático de alto contraste (`#f4f5f7` no escuro / `#111214` no claro).
 
 **The No Cascaded Opacity Rule.** Estados inativos usam tokens explícitos verificados, nunca opacidade sobre texto.
 
@@ -134,7 +139,7 @@ Neutros quase sem matiz + um acento. Sem cor secundária ou terciária decorativ
 - **Label** (`600–700`, `0.75rem` / `12px`, line-height `1.35`, `tabular-nums`): Notas percentuais, carimbos datados, contadores, cronômetro de coleta e atalhos.
 
 ### Named Rules
-**The 16px Mobile Input Floor Rule.** Todo `<input>`, `<select>` e `<textarea>` renderiza a `1rem` (`16px`) abaixo de `640px` para impedir o auto-zoom forçado do iOS Safari.
+**The 16px Mobile Input Floor Rule.** Todo `<input>`, `<select>` e `<textarea>` mantém legibilidade e conforto tátil abaixo de `640px`.
 
 **The No Eyebrow Rule.** Títulos de seção falam por si mesmos; nunca anteponha rótulos decorativos em caixa alta acima de um heading.
 
@@ -145,11 +150,11 @@ Neutros quase sem matiz + um acento. Sem cor secundária ou terciária decorativ
 
 ## Elevation & Depth
 
-Superfícies em repouso são planas, separadas por degraus tonais e bordas sólidas de `1px` (`--k-border-subtle`). Sombras existem exclusivamente em camadas flutuantes (`ModalDialog`, `SlideDrawer`, popovers e `Toasts`), sem `backdrop-filter` sobre fundos opacos.
+Superfícies em repouso são planas, separadas por degraus tonais precisos e bordas sólidas de `1px` (`--k-border-subtle`). Sombras existem exclusivamente em camadas flutuantes (`ModalDialog`, `SlideDrawer`, popovers e `Toasts`), sem `backdrop-filter` sobre fundos opacos.
 
 ### Shadow Vocabulary
-- **Overlay Drawer** (`box-shadow: -16px 0 40px rgba(6, 10, 12, 0.46)`): Separa a ficha deslizante sobre listas.
-- **Floating Dialog & Popover** (`box-shadow: 0 16px 40px rgba(6, 10, 12, 0.42)`): Eleva diálogos modais, Command Palette e menus de etapa.
+- **Overlay Drawer** (`box-shadow: -20px 0 48px rgba(0, 0, 0, 0.64)`): Separa a ficha deslizante sobre listas.
+- **Floating Dialog & Popover** (`box-shadow: 0 20px 48px rgba(0, 0, 0, 0.62)`): Eleva diálogos modais, Command Palette e menus de etapa.
 
 ### Named Rules
 **The Border-Or-Shadow Rule.** Contêineres em repouso usam apenas borda de `1px`; sombras pertencem apenas a camadas flutuantes.
@@ -159,32 +164,26 @@ Superfícies em repouso são planas, separadas por degraus tonais e bordas sóli
 - **Painéis e Fichas (`14px` radius):** Cantos firmes para listas, fichas e colunas de funil.
 - **Campos e Popovers (`10px–12px` radius):** Curvatura concêntrica interna.
 - **Ações e Chips (`9999px` pill):** Diferenciação imediata de controles clicáveis.
-- **Etiqueta de etapa (`Stamp`, `6px` radius, borda `1px` neutra):** Rótulo discreto em caixa alta mono, sem inclinação nem cor.
+- **Etiqueta de etapa (`Stamp`, `6px` radius, borda `1px` neutra):** Rótulo discreto em caixa alta mono, sem inclinação nem cor (exceto `Entrevista` em âmbar).
 
 ## Components
 
 ### Buttons
 - **Shape:** Pílula (`9999px`), altura mínima `36px` no desktop e `44px` em alvos primários mobile.
-- **Primary:** Fundo `--k-primary` com texto `--k-on-primary`; `:active` aplica `transform: scale(0.97)` em `140ms var(--ease-out)`.
+- **Primary:** Fundo `--k-primary` (`#f4f5f7` no escuro / `#111214` no claro) com texto `--k-on-primary`; `:active` aplica `transform: scale(0.97)` em `140ms var(--ease-out)`.
 
 ### Chips & Stage Tabs
 - **Stage Tabs:** Selecionam a etapa do funil sem resetar filtros ortogonais ativos.
 - **Filter Chips:** Combinam `Alto match 75%+`, modalidade, trilha e fonte livremente.
 
 ### Cards / Job Rows
-- **JobRow:** só três linhas: título (até 2 linhas), `empresa · local · fonte` em tom muted e `etapa · data`. À direita, a nota como número mono (sálvia apenas se `>= 85`) e a origem (`✦ IA` ou `Local`) em texto muted. Sem avatar, sem chips de trilha, nível ou salário: esses dados ficam na ficha da vaga.
-- **Selecionado:** superfície elevada + barra interna de `2px` em sálvia.
+- **JobRow:** três linhas limpas: título (até 2 linhas), `empresa · local · fonte` em tom muted e `etapa · data`. À direita, a nota como número mono (âmbar apenas se `>= 85`) e a origem (`✦ IA` ou `Local`) em texto muted. Sem avatar colorido e sem excesso de chips.
+- **Selecionado:** superfície `--k-surface-2` + barra interna de `2px` em âmbar (`--k-primary-bright`).
 
 ### Signature Component: Capivara ilustrada (`CapyMascot`)
-- **Arte:** ilustração 2D flat e macia, sem contorno preto: pelagem caramelo, focinho claro, terno sálvia, camisa off-white e gravata grafite. Fundo transparente e sombra de chão translúcida, legível nos temas claro e escuro.
-- **Arquivos:** `public/brand/capy-<pose>.webp` (384px, ~20 KB cada). `capyPoses.ts` liga cada estado do app à imagem certa; `CapyMascot` é só um `<img>` dimensionado.
-- **Uma pose por parte do app:**
-  - Guia das vagas (`CapyGuide`): `waving` (tudo em dia, vagas novas, lista vazia), `searching` (busca rodando), `excited` (match `>= 85`), `sleeping` (muito tempo sem busca), `calm` (erro na coleta).
-  - Lista de vagas vazia: `sleeping`, ou `searching` durante a busca.
-  - Radar com busca rodando: `searching` (com lupa). Histórico vazio: `waving`.
-  - Importação de currículo: `reading` (segurando uma folha).
-  - Perfil salvo: `approving` (pata erguida e selo ✓ sálvia).
-  - Trilha da candidatura: `portrait` (cabeça e ombros no passo atual).
+- **Arte:** ilustração 2D flat e macia, sem contorno preto, com fundo transparente e sombra translúcida, legível nos temas escuro e claro.
+- **Arquivos:** `public/brand/capy-<pose>.webp` (384px). `capyPoses.ts` liga cada estado do app à imagem certa; `CapyMascot` renderiza o `<img>` dimensionado.
+- **Uma pose por parte do app:** `waving`, `searching`, `excited`, `sleeping`, `calm`, `reading`, `approving` e `portrait`.
 
 ## Do's and Don'ts
 
@@ -195,5 +194,5 @@ Superfícies em repouso são planas, separadas por degraus tonais e bordas sóli
 
 ### Don't:
 - **Don't** usar preto puro `#000000`, roxos/neon de IA ou opacidades cascateadas sobre textos.
-- **Don't** colorir chips, avatares, etapas ou salário; **don't** disparar `setState` dentro de `requestAnimationFrame` / `pointermove`.
+- **Don't** colorir chips, avatares ou múltiplos status ao mesmo tempo; **don't** disparar `setState` dentro de `requestAnimationFrame` / `pointermove`.
 - **Don't** animar propriedades de layout (`width`, `height`, `top`, `left`) em drawers ou listas.

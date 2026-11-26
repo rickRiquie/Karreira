@@ -193,6 +193,44 @@ class TestScorerAndGemini(unittest.TestCase):
         }
         self.assertEqual(heuristic_analyze(job, self.profile).track, "backend-node")
 
+    def test_local_summary_and_pitch_voice_with_strengths(self) -> None:
+        job = {
+            "title": "Desenvolvedor Back-end Júnior (Node.js / TypeScript)",
+            "company": "SecAPI Tech",
+            "modality": "remoto",
+            "seniority": "junior",
+            "tags": ["Node.js", "TypeScript"],
+            "description": "APIs REST em Node.js, TypeScript e Docker.",
+        }
+        analysis = heuristic_analyze(job, self.profile)
+        self.assertEqual(analysis.analysis_source, "heuristic")
+        self.assertTrue(analysis.strengths)
+        self.assertNotIn("análise heurística", analysis.summary.lower())
+        self.assertIn("(leitura local)", analysis.summary)
+        self.assertIn("conversa com seus pontos fortes em", analysis.summary)
+        self.assertNotIn("minha base técnica", analysis.summary)
+        self.assertIn("minha experiência com", analysis.pitch)
+        self.assertIn("Node.js", analysis.pitch)
+
+    def test_local_summary_and_pitch_voice_without_strengths(self) -> None:
+        job = {
+            "title": "Desenvolvedor Sênior PHP / Laravel",
+            "company": "Legado Ltda",
+            "modality": "nao_informado",
+            "seniority": "senior",
+            "tags": [],
+            "description": "Manutenção de sistema legado em PHP 7 e Laravel.",
+        }
+        analysis = heuristic_analyze(job, self.profile)
+        self.assertEqual(analysis.analysis_source, "heuristic")
+        self.assertEqual(analysis.strengths, [])
+        self.assertNotIn("análise heurística", analysis.summary.lower())
+        self.assertIn("(leitura local)", analysis.summary)
+        self.assertNotIn("minha base técnica", analysis.summary)
+        self.assertIn("aproximação parcial com o seu perfil", analysis.summary)
+        self.assertIn("acredito que minha base técnica pode agregar bastante ao time.", analysis.pitch)
+        self.assertNotIn("minha experiência com minha base técnica", analysis.pitch)
+
     def test_rubric_uses_levels_and_tracks(self) -> None:
         rubric = build_rubric(["pleno", "senior"], ["Front-end"], False)
         self.assertIn("Pleno", rubric)

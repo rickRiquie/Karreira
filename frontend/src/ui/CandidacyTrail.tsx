@@ -1,15 +1,15 @@
 import { motion, useAnimationControls, useReducedMotion } from "framer-motion";
 import { Check } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { Job, JobStatus } from "../types";
 import { CapyMascot } from "./CapyMascot";
 import { Stamp } from "./Stamp";
 
-const STEPS: Array<{ key: JobStatus; label: string }> = [
-  { key: "nova", label: "Nova" },
-  { key: "salva", label: "Salva" },
-  { key: "aplicada", label: "Aplicada" },
-  { key: "entrevista", label: "Entrevista" },
+const STEPS: Array<{ key: JobStatus; label: string; colorVar: string }> = [
+  { key: "nova", label: "Nova", colorVar: "var(--k-status-nova)" },
+  { key: "salva", label: "Salva", colorVar: "var(--k-status-salva)" },
+  { key: "aplicada", label: "Aplicada", colorVar: "var(--k-status-aplicada)" },
+  { key: "entrevista", label: "Entrevista", colorVar: "var(--k-status-entrevista)" },
 ];
 
 const PRINTS = 3;
@@ -100,7 +100,8 @@ export function CandidacyTrail({
                     <motion.span
                       layoutId={reduce ? undefined : `trail-capy-${uid}`}
                       transition={reduce ? { duration: 0 } : { type: "spring", duration: 0.38, bounce: 0.15 }}
-                      className="absolute inset-0 rounded-full overflow-hidden flex items-center justify-center bg-[var(--k-capy-disc)] ring-2 ring-[var(--k-primary)]"
+                      className="absolute inset-0 rounded-full overflow-hidden flex items-center justify-center bg-[var(--k-capy-disc)]"
+                      style={{ boxShadow: `0 0 0 2px ${s.colorVar}` }}
                     >
                       <CapyMascot pose="portrait" alt="Capivara nesta etapa" size={40} />
                     </motion.span>
@@ -108,22 +109,24 @@ export function CandidacyTrail({
                     <span
                       className={`k-mono w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-colors ${
                         reached
-                          ? "bg-[var(--k-primary)] text-[var(--k-on-primary)]"
+                          ? "text-[var(--k-on-primary)]"
                           : "border-2 border-dashed border-[var(--k-border-control)] text-[var(--k-ink-muted)] bg-[var(--k-surface)]"
                       }`}
+                      style={reached ? { backgroundColor: s.colorVar } : undefined}
                     >
-                      {reached ? <Check size={14} strokeWidth={2.1} aria-hidden="true" /> : idx + 1}
+                      {reached ? <Check size={14} strokeWidth={2.2} aria-hidden="true" /> : idx + 1}
                     </span>
                   )}
                 </span>
                 <span
                   className={`text-[11px] sm:text-xs leading-tight text-center ${
                     current
-                      ? "text-[var(--k-warm-text)] font-bold"
+                      ? "font-bold"
                       : reached
                         ? "text-[var(--k-ink)] font-semibold"
                         : "text-[var(--k-ink-muted)] font-medium"
                   }`}
+                  style={current ? { color: s.colorVar } : undefined}
                 >
                   {s.label}
                 </span>
@@ -136,6 +139,11 @@ export function CandidacyTrail({
                   className={`k-trail-seg flex-1 min-w-0 h-10 flex items-center justify-around px-0.5 ${
                     segmentDone ? "is-done" : ""
                   }`}
+                  style={
+                    segmentDone
+                      ? ({ ["--k-trail-color" as string]: STEPS[idx + 1].colorVar } as CSSProperties)
+                      : undefined
+                  }
                 >
                   {Array.from({ length: PRINTS }, (_, p) => (
                     <span

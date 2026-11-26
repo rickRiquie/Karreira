@@ -98,7 +98,8 @@ export function CapyGuide({ k }: { k: KarreiraState }) {
 
   const stateKey = `${mood}-${newCount}-${job?.id ?? 0}`;
   const isDismissed =
-    dismissedKey === stateKey && (mood === "sleeping" || mood === "announcing");
+    dismissedKey === stateKey &&
+    (mood === "sleeping" || mood === "announcing" || mood === "celebrating");
 
   const effectiveMood: CapyMood = isDismissed ? "idle" : mood;
   const pose = toPose(effectiveMood);
@@ -173,12 +174,14 @@ export function CapyGuide({ k }: { k: KarreiraState }) {
             {action.label}
           </button>
         )}
-        {(effectiveMood === "sleeping" || effectiveMood === "announcing") && (
+        {(effectiveMood === "sleeping" ||
+          effectiveMood === "announcing" ||
+          effectiveMood === "celebrating") && (
           <button
             type="button"
             aria-label="Ocultar aviso"
             onClick={() => setDismissedKey(stateKey)}
-            className="k-press min-w-9 min-h-9 rounded-lg inline-flex items-center justify-center cursor-pointer bg-transparent border-0 text-[var(--k-ink-muted)] hover:text-[var(--k-ink)]"
+            className="k-press min-w-11 min-h-11 sm:min-w-9 sm:min-h-9 rounded-lg inline-flex items-center justify-center cursor-pointer bg-transparent border-0 text-[var(--k-ink-muted)] hover:text-[var(--k-ink)]"
           >
             <X size={15} strokeWidth={1.85} aria-hidden="true" />
           </button>

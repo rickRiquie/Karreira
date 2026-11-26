@@ -33,7 +33,12 @@ MAX_FILENAME_CHARS = 200
 MAX_PDF_STREAMS = 400
 MAX_PDF_STREAM_BYTES = 2 * 1024 * 1024
 MAX_PDF_TOTAL_BYTES = 10 * 1024 * 1024
+MAX_XML_DEPTH = 256
 MAX_CMAP_RANGE = 4096
+MAX_CMAP_ENTRIES = 16_384
+MAX_CMAP_SRC_HEX = 8
+MAX_CMAP_DST_HEX = 32
+MAX_OBJSTM_TOTAL_BYTES = 2 * 1024 * 1024
 MIN_PDF_ALPHA_CHARS = 15
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -122,6 +127,9 @@ def extract_docx_text(data: bytes) -> str:
                 raise _invalid_docx()
             with zf.open(info) as fh:
                 raw = fh.read(MAX_DOCX_XML_BYTES + 1)
+            actual_ratio = len(raw) / max(info.compress_size, 1)
+            if len(raw) > RATIO_CHECK_MIN_BYTES and actual_ratio > MAX_COMPRESSION_RATIO:
+                raise _invalid_docx()
     except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, ValueError):
         raise _invalid_docx() from None
     if len(raw) > MAX_DOCX_XML_BYTES or _DANGEROUS_XML.search(raw):
@@ -156,24 +164,36 @@ def _parse_without_doctype(raw: bytes) -> ET.Element:
 
 
 def _collect_paragraphs(el: ET.Element, current: list[str] | None, out: list[str]) -> None:
-    """Junta o texto de cada w:p. Parágrafos aninhados (caixas de texto) viram linhas próprias,
-    e a cópia de compatibilidade (mc:Fallback) é ignorada para não duplicar o texto."""
-    for child in el:
-        tag = child.tag
-        if tag == f"{_MC}Fallback":
+    """Junta o texto de cada w:p iterativamente (sem RecursionError) respeitando MAX_XML_DEPTH.
+    Parágrafos aninhados (caixas de texto) viram linhas próprias, e mc:Fallback é ignorado."""
+    stack: list[tuple[str, Any, list[str] | None, int]] = [("visit", el, current, 0)]
+    while stack:
+        action, payload, cur, depth = stack.pop()
+        if action == "close_p":
+            out.append("".join(payload))
             continue
-        if tag == f"{_W}p":
-            parts: list[str] = []
-            _collect_paragraphs(child, parts, out)
-            out.append("".join(parts))
-        elif current is not None and tag == f"{_W}t":
-            current.append(child.text or "")
-        elif current is not None and tag == f"{_W}tab":
-            current.append("\t")
-        elif current is not None and tag in (f"{_W}br", f"{_W}cr"):
-            current.append("\n")
-        else:
-            _collect_paragraphs(child, current, out)
+        if action == "text":
+            if cur is not None:
+                cur.append(payload)
+            continue
+        if depth > MAX_XML_DEPTH:
+            raise _invalid_docx()
+        for child in reversed(list(payload)):
+            tag = child.tag
+            if tag == f"{_MC}Fallback":
+                continue
+            if tag == f"{_W}p":
+                parts: list[str] = []
+                stack.append(("close_p", parts, None, depth + 1))
+                stack.append(("visit", child, parts, depth + 1))
+            elif cur is not None and tag == f"{_W}t":
+                stack.append(("text", child.text or "", cur, depth + 1))
+            elif cur is not None and tag == f"{_W}tab":
+                stack.append(("text", "\t", cur, depth + 1))
+            elif cur is not None and tag in (f"{_W}br", f"{_W}cr"):
+                stack.append(("text", "\n", cur, depth + 1))
+            else:
+                stack.append(("visit", child, cur, depth + 1))
 
 
 _PDF_SKIP_STREAM_RE = re.compile(
@@ -183,11 +203,11 @@ _PDF_SKIP_STREAM_RE = re.compile(
 )
 _PDF_FILTER_RE = re.compile(rb"/Filter\b")
 _PDF_FLATE_RE = re.compile(rb"/(?:FlateDecode|Fl)(?![A-Za-z0-9_])")
-_PDF_LENGTH_INT_RE = re.compile(rb"/Length\s+(\d+)(?!\s+\d+\s+R\b)")
-_PDF_OBJ_RE = re.compile(rb"(\d+)\s+\d+\s+obj\b")
+_PDF_LENGTH_INT_RE = re.compile(rb"/Length\s+(\d{1,9})(?!\s+\d+\s+R\b)")
+_PDF_OBJ_RE = re.compile(rb"(\d{1,9})\s+\d{1,9}\s+obj\b")
 _PDF_OBJSTM_RE = re.compile(rb"/Type\s*/ObjStm\b")
-_PDF_TOUNICODE_RE = re.compile(rb"/ToUnicode\s+(\d+)\s+\d+\s+R\b")
-_PDF_FONT_REF_RE = re.compile(rb"/([A-Za-z0-9_+.-]+)\s+(\d+)\s+\d+\s+R\b")
+_PDF_TOUNICODE_RE = re.compile(rb"/ToUnicode\s+(\d{1,9})\s+\d{1,9}\s+R\b")
+_PDF_FONT_REF_RE = re.compile(rb"/([A-Za-z0-9_+.-]{1,128})\s+(\d{1,9})\s+\d{1,9}\s+R\b")
 _PDF_DELIMITERS = frozenset(b"()<>[]{}/%")
 _PDF_WHITESPACE = frozenset(b" \t\r\n\f\x00")
 _PDF_NUM_RE = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)$")
@@ -261,11 +281,15 @@ def _hex_to_utf16(hex_str: str) -> str:
 
 
 def _parse_cmap(stream_bytes: bytes) -> dict[bytes, str]:
-    """Lê tabelas beginbfchar / beginbfrange de um stream /ToUnicode."""
+    """Lê tabelas beginbfchar / beginbfrange de um stream /ToUnicode com tetos anti-DoS."""
     text = stream_bytes.decode("latin-1")
     cmap: dict[bytes, str] = {}
     for block_m in re.finditer(r"beginbfchar\b(.*?)endbfchar", text, re.DOTALL):
         for src_hex, dst_hex in re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", block_m.group(1)):
+            if len(cmap) >= MAX_CMAP_ENTRIES:
+                return cmap
+            if len(src_hex) > MAX_CMAP_SRC_HEX or len(dst_hex) > MAX_CMAP_DST_HEX:
+                continue
             src_padded = src_hex if len(src_hex) % 2 == 0 else "0" + src_hex
             try:
                 src_bytes = bytes.fromhex(src_padded)
@@ -275,29 +299,40 @@ def _parse_cmap(stream_bytes: bytes) -> dict[bytes, str]:
             if src_bytes and dst_text:
                 cmap[src_bytes] = dst_text
 
+    range_pattern = re.compile(
+        r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:\[(.*?)\]|<([0-9A-Fa-f]+)>)",
+        re.DOTALL,
+    )
     for block_m in re.finditer(r"beginbfrange\b(.*?)endbfrange", text, re.DOTALL):
-        pattern = re.compile(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:\[(.*?)\]|<([0-9A-Fa-f]+)>)", re.DOTALL)
-        for m in pattern.finditer(block_m.group(1)):
+        for m in range_pattern.finditer(block_m.group(1)):
+            if len(cmap) >= MAX_CMAP_ENTRIES:
+                return cmap
             s_hex, e_hex, arr_body, d_hex = m.groups()
+            if len(s_hex) > MAX_CMAP_SRC_HEX or len(e_hex) > MAX_CMAP_SRC_HEX:
+                continue
             s_pad = s_hex if len(s_hex) % 2 == 0 else "0" + s_hex
             key_len = max(1, len(s_pad) // 2)
             start = int(s_hex, 16)
             end = int(e_hex, 16)
             if end < start or (end - start) > MAX_CMAP_RANGE:
                 continue
+            remaining = MAX_CMAP_ENTRIES - len(cmap)
+            span = min(end - start + 1, remaining)
             if arr_body is not None:
                 items = re.findall(r"<([0-9A-Fa-f]+)>", arr_body)
-                for offset, item_hex in enumerate(items[: min(len(items), end - start + 1)]):
+                for offset, item_hex in enumerate(items[: min(len(items), span)]):
+                    if len(item_hex) > MAX_CMAP_DST_HEX:
+                        continue
                     dst_text = _hex_to_utf16(item_hex)
                     if dst_text:
                         try:
                             cmap[(start + offset).to_bytes(key_len, "big")] = dst_text
                         except OverflowError:
                             break
-            elif d_hex:
+            elif d_hex and len(d_hex) <= MAX_CMAP_DST_HEX:
                 dst_int = int(d_hex, 16)
                 dst_len = max(2, (len(d_hex) + 1) // 2)
-                for offset in range(end - start + 1):
+                for offset in range(span):
                     try:
                         src_b = (start + offset).to_bytes(key_len, "big")
                         dst_b = (dst_int + offset).to_bytes(dst_len, "big")
@@ -350,23 +385,32 @@ def _extract_font_cmap_links(
 
 def _read_objstm_blobs(dict_bytes: bytes, stm: bytes) -> list[bytes]:
     """Extrai objetos sintéticos de um stream /ObjStm para localizar dicionários de fonte."""
-    n_m = re.search(rb"/N\s+(\d+)", dict_bytes)
-    first_m = re.search(rb"/First\s+(\d+)", dict_bytes)
+    n_m = re.search(rb"/N\s+(\d{1,9})", dict_bytes)
+    first_m = re.search(rb"/First\s+(\d{1,9})", dict_bytes)
     if not n_m or not first_m:
         return []
     count = min(int(n_m.group(1)), 500)
     first = int(first_m.group(1))
     if first <= 0 or first > len(stm):
         return []
-    nums = [int(x) for x in re.findall(rb"\d+", stm[:first])[: count * 2]]
+    nums = [int(x) for x in re.findall(rb"\d{1,9}", stm[:first])[: count * 2]]
     if len(nums) < 2:
         return []
     pairs = [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
     out: list[bytes] = []
+    total_bytes = 0
+    prev_off = -1
     for idx, (obj_num, rel_off) in enumerate(pairs):
+        if rel_off < prev_off:
+            continue
+        prev_off = rel_off
         start = first + rel_off
         end = first + pairs[idx + 1][1] if idx + 1 < len(pairs) else len(stm)
         if 0 <= start < end <= len(stm):
+            chunk_len = end - start
+            if total_bytes + chunk_len > MAX_OBJSTM_TOTAL_BYTES:
+                break
+            total_bytes += chunk_len
             out.append(f"{obj_num} 0 obj\n".encode("ascii") + stm[start:end] + b"\nendobj")
     return out
 

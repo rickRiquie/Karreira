@@ -35,7 +35,7 @@ Diferente de portais de vagas genéricos ou SaaS na nuvem que exigem cadastro e 
 
 - **Nome e voz:** Karreira — tom direto, acolhedor, brasileiro e encorajador, sem jargão corporativo artificial nem alarmismo nas lacunas (`"Você já tem"` / `"Vale estudar"`).
 - **Mascote e metáfora:** a capivara farejadora (ilustração 2D flat e macia, com uma pose própria em cada parte do app) e a linguagem de ficha de campo (carimbos datados, trilha de candidatura) são marcas registradas do produto, usadas com contenção funcional.
-- **Paleta raiz da marca (`Sálvia Quieta`):** neutros de pedra (`#181A19` / `#1E2120`) e linho (`#F7F7F5` / `#FFFFFF`) com um único acento sálvia (`#4A6F5F` no claro, `#4F7565` e `#A3C4B4` no escuro). Cor é rara e reservada para ação principal, item ativo e match alto; suporte obrigatório a tema escuro, claro e sistema, rejeitando neon, roxo/índigo de IA, preto `#000000` e "arco-íris" de status.
+- **Paleta raiz da marca (`Obsidian Monocromático`):** interface 100% monocromática de alto contraste estilo Vercel/Linear (Obsidian `#0B0C0E` / `#121417` + branco `#F4F5F7` no escuro; `#FAFAFA` / `#FFFFFF` + `#111214` no claro). A cor existe **exclusivamente nas etapas da candidatura** em tons orgânicos (sem azul/roxo de IA): `Nova` verde folha, `Salva` areia quente, `Aplicada` terracota e `Entrevista` ouro champanhe. Rejeita neon, azul/roxo genérico de IA e preto `#000000` puro.
 
 ## Evidence on Hand
 

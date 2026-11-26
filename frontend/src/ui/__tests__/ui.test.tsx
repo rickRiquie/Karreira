@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { ViewMode } from "../../useKarreira";
+import { formatSearchDoneToast, type ViewMode } from "../../useKarreira";
 import { safeHttpUrl } from "../../utils";
 import { CommandPalette } from "../CommandPalette";
 import { JobDetail } from "../JobDetail";
@@ -91,6 +91,26 @@ describe("card de vaga, filtros ortogonais e modos de visualização", () => {
     expect(screen.getByText("Nenhuma vaga combina com estes filtros")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Limpar filtros ativos" }));
     expect(clearFilters).toHaveBeenCalled();
+  });
+
+  it("oculta o botão rápido Salvar na JobRow para vagas aplicadas ou em entrevista", () => {
+    const onQuickSave = vi.fn();
+    const { rerender } = render(
+      <JobRow job={{ ...job, status: "nova" }} selected={false} onSelect={vi.fn()} onQuickSave={onQuickSave} />
+    );
+    expect(screen.getByRole("button", { name: "Salvar vaga" })).toBeInTheDocument();
+
+    rerender(
+      <JobRow job={{ ...job, status: "salva" }} selected={false} onSelect={vi.fn()} onQuickSave={onQuickSave} />
+    );
+    expect(screen.getByRole("button", { name: "Tirar dos salvos" })).toBeInTheDocument();
+
+    for (const status of ["aplicada", "entrevista"] as const) {
+      rerender(
+        <JobRow job={{ ...job, status }} selected={false} onSelect={vi.fn()} onQuickSave={onQuickSave} />
+      );
+      expect(screen.queryByRole("button", { name: /Salvar vaga|Tirar dos salvos/ })).toBeNull();
+    }
   });
 
   it("alterna entre Lista e Kanban e permite mover etapa pelo menu acessível (incluindo Ignorada)", () => {
@@ -211,6 +231,96 @@ describe("detalhe da vaga", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copiar" }));
     expect(writeText).toHaveBeenCalledWith("Olá, recrutador!");
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "Copiado!" })).toBeInTheDocument());
+  });
+
+  it("vaga local com conteúdo usa tablist Análise local e CTAs honestos com ou sem Gemini", () => {
+    const localWithContent = {
+      ...job,
+      analysis_source: "heuristic" as const,
+      ai_summary: "Boa aderência às skills do perfil.",
+      ai_strengths: ["Python"],
+      ai_gaps: ["Kubernetes"],
+      ai_cv_tips: ["Destacar projetos em produção"],
+      ai_pitch: "Olá, tenho interesse na vaga.",
+    };
+
+    const pWithGemini = renderDetail({ job: localWithContent, geminiConfigured: true });
+    expect(screen.getByRole("tablist", { name: "Análise local" })).toBeInTheDocument();
+    expect(screen.getByText("Leitura local (sem IA)")).toBeInTheDocument();
+    const deepenBtn = screen.getByRole("button", { name: "Aprofundar com Gemini" });
+    fireEvent.click(deepenBtn);
+    expect(pWithGemini.onAnalyze).toHaveBeenCalledWith(job.id);
+    expect(screen.queryByRole("button", { name: "Reanalisar com Gemini" })).toBeNull();
+  });
+
+  it("vaga local com conteúdo sem Gemini mantém abas locais visíveis e oferece Configurar Gemini", () => {
+    const localWithContent = {
+      ...job,
+      analysis_source: "heuristic" as const,
+      ai_summary: "Resumo gerado localmente.",
+      ai_strengths: ["Python"],
+      ai_gaps: [],
+      ai_cv_tips: [],
+      ai_pitch: "",
+    };
+
+    const p = renderDetail({ job: localWithContent, geminiConfigured: false });
+    expect(screen.getByRole("tablist", { name: "Análise local" })).toBeInTheDocument();
+    expect(screen.getByText("Resumo gerado localmente.")).toBeInTheDocument();
+    expect(screen.getByText("Leitura local (sem IA)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Configurar Gemini" }));
+    expect(p.onOpenSettings).toHaveBeenCalled();
+  });
+
+  it("vaga analisada pelo Gemini exibe tablist Análise do Gemini e botão Reanalisar com Gemini", () => {
+    const p = renderDetail({
+      job: { ...job, analysis_source: "gemini" },
+      geminiConfigured: true,
+    });
+    expect(screen.getByRole("tablist", { name: "Análise do Gemini" })).toBeInTheDocument();
+    expect(screen.queryByText("Leitura local (sem IA)")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reanalisar com Gemini" }));
+    expect(p.onAnalyze).toHaveBeenCalledWith(job.id);
+  });
+
+  it("oculta o botão Salvar no topo da ficha quando a vaga já está aplicada ou em entrevista", () => {
+    const { rerender } = render(
+      <JobDetail
+        job={{ ...job, status: "nova" }}
+        geminiConfigured
+        analyzing={false}
+        feedback={null}
+        open
+        onChangeStatus={vi.fn()}
+        onSaveNotes={vi.fn().mockResolvedValue(undefined)}
+        onAnalyze={vi.fn()}
+        onDelete={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("button", { name: "Salvar" })).toBeInTheDocument();
+
+    for (const status of ["aplicada", "entrevista"] as const) {
+      rerender(
+        <JobDetail
+          job={{ ...job, status }}
+          geminiConfigured
+          analyzing={false}
+          feedback={null}
+          open
+          onChangeStatus={vi.fn()}
+          onSaveNotes={vi.fn().mockResolvedValue(undefined)}
+          onAnalyze={vi.fn()}
+          onDelete={vi.fn()}
+          onClose={vi.fn()}
+        />
+      );
+      expect(screen.queryByRole("button", { name: "Salvar" })).toBeNull();
+      // Apenas o passo da CandidacyTrail permanece visível (sem botão rápido Salvar/Salva no topo)
+      const trail = screen.getByRole("list", { name: "Etapa da candidatura" });
+      const trailSaveStep = within(trail).getByRole("button", { name: "Salva" });
+      expect(screen.getAllByRole("button", { name: /^(Salvar|Salva)$/ })).toEqual([trailSaveStep]);
+    }
   });
 
   it("fecha no botão Fechar", () => {
@@ -347,16 +457,60 @@ describe("perfil", () => {
     await vi.waitFor(() => expect(onSaveAndSearch).toHaveBeenCalled());
   });
 
-  it("estado vazio inicial da lista de vagas oferece botão Importar currículo", () => {
+  it("estado vazio inicial prioriza Importar currículo sem perfil completo e Buscar vagas com perfil pronto", () => {
     const openResumeImport = vi.fn();
     const kEmpty = makeKarreiraState({
       jobs: [],
       stats: { total: 0, high_match: 0, gemini_analyzed: 0, heuristic_only: 0, by_status: { nova: 0, salva: 0, aplicada: 0, entrevista: 0, ignorada: 0 } },
       openResumeImport,
     });
-    render(<JobsScreen k={kEmpty} profile={profile} tracks={tracks} />);
-    fireEvent.click(screen.getByRole("button", { name: "Importar currículo" }));
+    const incompleteProfile = { ...profile, name: "", core_skills: [] };
+    const { rerender } = render(<JobsScreen k={kEmpty} profile={incompleteProfile} tracks={tracks} />);
+    expect(screen.queryByLabelText("Capivara guia")).toBeNull();
+
+    const emptySection = screen.getByLabelText("Nenhuma vaga");
+    const incompleteBtns = within(emptySection).getAllByRole("button");
+    expect(incompleteBtns[0]).toHaveTextContent("Importar currículo");
+    expect(incompleteBtns[0]).toHaveAttribute("data-cta-priority", "primary");
+    expect(incompleteBtns[0].className).toContain("bg-[var(--k-primary)]");
+    expect(incompleteBtns[1]).toHaveTextContent("Buscar vagas agora");
+    expect(incompleteBtns[1]).toHaveAttribute("data-cta-priority", "secondary");
+    fireEvent.click(incompleteBtns[0]);
     expect(openResumeImport).toHaveBeenCalled();
+
+    rerender(<JobsScreen k={kEmpty} profile={profile} tracks={tracks} />);
+    const readyBtns = within(screen.getByLabelText("Nenhuma vaga")).getAllByRole("button");
+    expect(readyBtns[0]).toHaveTextContent("Buscar vagas agora");
+    expect(readyBtns[0]).toHaveAttribute("data-cta-priority", "primary");
+    expect(readyBtns[0].className).toContain("bg-[var(--k-primary)]");
+    expect(readyBtns[1]).toHaveTextContent("Importar currículo");
+    expect(readyBtns[1]).toHaveAttribute("data-cta-priority", "secondary");
+  });
+
+  it("botão Limpar fora do perfil fica acessível fora do breakpoint xl e abre confirmação explícita", () => {
+    const setPruneDialogOpen = vi.fn();
+    const handlePruneJobs = vi.fn();
+    const k = makeKarreiraState({ setPruneDialogOpen, handlePruneJobs, pruneDialogOpen: false });
+    const { rerender } = render(<JobsScreen k={k} profile={profile} tracks={tracks} />);
+
+    const pruneBtn = screen.getByRole("button", { name: "Limpar fora do perfil" });
+    expect(pruneBtn.className).not.toMatch(/hidden|xl:inline-flex/);
+    expect(pruneBtn.className).toContain("inline-flex");
+    fireEvent.click(pruneBtn);
+    expect(setPruneDialogOpen).toHaveBeenCalledWith(true);
+    expect(handlePruneJobs).not.toHaveBeenCalled();
+
+    rerender(
+      <JobsScreen
+        k={makeKarreiraState({ setPruneDialogOpen, handlePruneJobs, pruneDialogOpen: true })}
+        profile={profile}
+        tracks={tracks}
+      />
+    );
+    const dialog = screen.getByRole("dialog", { name: "Limpar vagas fora do perfil?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remover vagas incompatíveis" }));
+    expect(handlePruneJobs).toHaveBeenCalledTimes(1);
+    expect(setPruneDialogOpen).toHaveBeenCalledWith(false);
   });
 });
 
@@ -388,6 +542,64 @@ describe("command palette", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onChangeViewMode).toHaveBeenCalledWith("kanban");
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("exibe comando Limpar vagas fora do perfil quando há vagas e aciona abertura do modal de confirmação", () => {
+    const onOpenPrune = vi.fn();
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <CommandPalette
+        open
+        onClose={onClose}
+        jobs={[job]}
+        totalJobs={3}
+        query=""
+        viewMode="split"
+        onApplyQuery={vi.fn()}
+        onSelectJob={vi.fn()}
+        onNavigate={vi.fn()}
+        onChangeViewMode={vi.fn()}
+        onToggleTheme={vi.fn()}
+        onOpenManual={vi.fn()}
+        onStartSearch={vi.fn()}
+        onOpenPrune={onOpenPrune}
+      />
+    );
+    const pruneCmd = screen.getByRole("option", { name: "Limpar vagas fora do perfil" });
+    fireEvent.click(pruneCmd);
+    expect(onOpenPrune).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <CommandPalette
+        open
+        onClose={onClose}
+        jobs={[]}
+        totalJobs={0}
+        query=""
+        viewMode="split"
+        onApplyQuery={vi.fn()}
+        onSelectJob={vi.fn()}
+        onNavigate={vi.fn()}
+        onChangeViewMode={vi.fn()}
+        onToggleTheme={vi.fn()}
+        onOpenManual={vi.fn()}
+        onStartSearch={vi.fn()}
+        onOpenPrune={onOpenPrune}
+      />
+    );
+    expect(screen.queryByRole("option", { name: "Limpar vagas fora do perfil" })).toBeNull();
+  });
+});
+
+describe("toast de conclusão de busca (Local vs. IA)", () => {
+  it("omite contagem de IA no modo local e inclui quando houver vagas analisadas pelo Gemini", () => {
+    const localMsg = formatSearchDoneToast({ new_jobs: 4, updated_jobs: 2, ai_analyzed: 0 });
+    expect(localMsg).toBe("Busca concluída: 4 novas, 2 atualizadas (pontuação local).");
+    expect(localMsg).not.toContain("lidas pela IA");
+
+    const aiMsg = formatSearchDoneToast({ new_jobs: 4, updated_jobs: 2, ai_analyzed: 3 });
+    expect(aiMsg).toBe("Busca concluída: 4 novas, 2 atualizadas, 3 lidas pela IA.");
   });
 });
 

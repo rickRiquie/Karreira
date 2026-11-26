@@ -70,13 +70,20 @@ describe("capivara guia: tela", () => {
     expect(k.handleStartSearch).toHaveBeenCalled();
   });
 
-  it("comemorando: abre a vaga de nota alta", () => {
+  it("comemorando: abre a vaga de nota alta e permite ocultar o aviso voltando para idle", () => {
     const k = makeKarreiraState({ jobs: [{ ...job, match_score: 92 }] });
     render(<CapyGuide k={k} />);
+    const guide = screen.getByLabelText("Capivara guia");
+    expect(guide).toHaveAttribute("data-mood", "celebrating");
     expect(screen.getByRole("img", { name: /comemorando/i })).toBeInTheDocument();
     expect(screen.getByText(/92/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /ver a vaga/i }));
     expect(k.handleSelectJob).toHaveBeenCalledWith(job.id);
+
+    fireEvent.click(screen.getByRole("button", { name: "Ocultar aviso" }));
+    expect(guide).toHaveAttribute("data-mood", "idle");
+    expect(screen.getByText("Tudo em dia")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ocultar aviso" })).toBeNull();
   });
 
   it("avisando: mostra a contagem e filtra as novas", () => {
@@ -93,6 +100,26 @@ describe("capivara guia: tela", () => {
   it("aparece no topo da lista de vagas", () => {
     render(<JobsScreen k={makeKarreiraState({ searchRunning: true })} profile={profile} tracks={tracks} />);
     expect(screen.getByRole("img", { name: /correndo/i })).toBeInTheDocument();
+  });
+
+  it("não duplica CapyGuide no estado vazio puro sem busca rodando nem erro", () => {
+    const kEmpty = makeKarreiraState({
+      jobs: [],
+      stats: {
+        total: 0,
+        high_match: 0,
+        gemini_analyzed: 0,
+        heuristic_only: 0,
+        by_status: { nova: 0, salva: 0, aplicada: 0, entrevista: 0, ignorada: 0 },
+      },
+      searchRunning: false,
+      lastSearchError: "",
+      runs: [],
+    });
+    render(<JobsScreen k={kEmpty} profile={profile} tracks={tracks} />);
+    expect(screen.queryByLabelText("Capivara guia")).toBeNull();
+    expect(screen.getByLabelText("Nenhuma vaga")).toBeInTheDocument();
+    expect(screen.getAllByRole("img", { name: /capivara/i })).toHaveLength(1);
   });
 
   it("estado de erro orienta abrir o Radar", () => {

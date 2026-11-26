@@ -52,6 +52,9 @@ export function JobRow({
     place !== "Não informado" ? place : "",
     sourceLabel,
   ].filter(Boolean);
+  const canQuickSave =
+    Boolean(onQuickSave) && job.status !== "aplicada" && job.status !== "entrevista";
+  const canQuickIgnore = Boolean(onQuickIgnore) && job.status !== "ignorada";
 
   return (
     <div
@@ -59,7 +62,7 @@ export function JobRow({
       data-selected={selected ? "true" : "false"}
       className={`group relative border-b border-[var(--k-border-subtle)] transition-colors ${
         selected
-          ? "bg-[var(--k-surface)] shadow-[inset_2px_0_0_var(--k-primary)]"
+          ? "bg-[var(--k-surface-2)] shadow-[inset_2px_0_0_var(--k-primary-bright)]"
           : "hover:bg-[var(--k-surface-hover)]"
       }`}
     >
@@ -79,8 +82,8 @@ export function JobRow({
             </span>
             <span className="flex items-center gap-1.5 mt-1 text-xs text-[var(--k-ink-muted)]">
               {job.status === "nova" ? (
-                <span className="inline-flex items-center gap-1 font-semibold text-[var(--k-primary-text)]">
-                  <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--k-primary-bright)]" />
+                <span className="inline-flex items-center gap-1 font-semibold text-[var(--k-status-nova)]">
+                  <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--k-status-nova)]" />
                   nova
                 </span>
               ) : (
@@ -98,9 +101,9 @@ export function JobRow({
         </button>
 
         {/* Ações rápidas fora do <button> principal, sem sobrepor texto e com alvo >= 36px/44px */}
-        {(onQuickSave || onQuickIgnore) && (
+        {(canQuickSave || canQuickIgnore) && (
           <div className="pr-2.5 py-2 flex flex-col justify-center gap-1 shrink-0 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-            {onQuickSave && (
+            {canQuickSave && onQuickSave && (
               <button
                 type="button"
                 title={job.status === "salva" ? "Tirar dos salvos" : "Salvar vaga"}
@@ -115,7 +118,7 @@ export function JobRow({
                 <Bookmark size={14} strokeWidth={1.85} fill={job.status === "salva" ? "currentColor" : "none"} />
               </button>
             )}
-            {onQuickIgnore && job.status !== "ignorada" && (
+            {canQuickIgnore && onQuickIgnore && (
               <button
                 type="button"
                 title="Ignorar vaga"
@@ -298,7 +301,6 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
   const [draggedJobId, setDraggedJobId] = useState<number | null>(null);
   const [dragOverCol, setDragOverCol] = useState<JobStatus | null>(null);
   const [mobileKanbanCol, setMobileKanbanCol] = useState<JobStatus>("nova");
-  const [pruneDialogOpen, setPruneDialogOpen] = useState(false);
 
   const isDesktop = useMediaQuery("(min-width: 1024px)", true);
   const isTabletOrUp = useMediaQuery("(min-width: 768px)", true);
@@ -306,6 +308,12 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
   const stats: Stats | null = k.stats;
   const totalJobs = stats?.total ?? 0;
   const candidateSkills = profile?.core_skills || [];
+  const profileReady = Boolean(profile?.name?.trim() && (profile?.core_skills?.length ?? 0) > 0);
+  const showCapyGuide =
+    totalJobs > 0 ||
+    k.searchRunning ||
+    Boolean(k.lastSearchError) ||
+    Boolean(k.runs[0]?.errors?.length);
 
   const stageTabs: Array<{ id: "" | JobStatus; label: string; count: number }> = [
     { id: "", label: "Todas", count: totalJobs },
@@ -330,6 +338,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
     (k.viewMode !== "split" || !isDesktop);
 
   const handleQuickSave = (job: Job) => {
+    if (job.status === "aplicada" || job.status === "entrevista") return;
     void k.handleChangeJobStatus(job.id, job.status === "salva" ? "nova" : "salva");
   };
 
@@ -349,9 +358,14 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
     }
   };
 
+  const emptyPrimaryBtnClass =
+    "k-press min-h-11 sm:min-h-10 px-5 py-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-65";
+  const emptySecondaryBtnClass =
+    "k-press min-h-11 sm:min-h-10 px-4 py-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] disabled:opacity-65";
+
   return (
     <div className="space-y-3">
-      <CapyGuide k={k} />
+      {showCapyGuide && <CapyGuide k={k} />}
 
       {/* Barra Unificada de Etapas + Filtros Ortogonais */}
       <div className="k-panel p-3 sm:px-4 sm:py-3 space-y-2.5">
@@ -378,6 +392,13 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                         : "bg-transparent border-transparent text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] font-medium"
                     }`}
                   >
+                    {tab.id && (
+                      <span
+                        aria-hidden="true"
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: STATUS_COLOR_TOKEN[tab.id as JobStatus] }}
+                      />
+                    )}
                     <span>{tab.label}</span>
                     <span className="k-mono text-[11px] px-1.5 py-0.2 rounded-full bg-[var(--k-surface-2)] text-[var(--k-ink-muted)]">
                       {tab.count}
@@ -399,12 +420,13 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
             {totalJobs > 0 && (
               <button
                 type="button"
-                onClick={() => setPruneDialogOpen(true)}
+                onClick={() => k.setPruneDialogOpen(true)}
+                aria-label="Limpar fora do perfil"
                 title="Reaplicar filtros atuais do perfil nas vagas novas"
-                className="k-press hidden xl:inline-flex min-h-9 px-3 py-1.5 rounded-full text-xs font-medium items-center gap-1.5 cursor-pointer bg-transparent border border-[var(--k-border-control)] text-[var(--k-ink-muted)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
+                className="k-press inline-flex min-h-11 min-w-11 sm:min-h-9 sm:min-w-0 px-3 py-1.5 rounded-full text-xs font-medium items-center justify-center gap-1.5 cursor-pointer bg-transparent border border-[var(--k-border-control)] text-[var(--k-ink-muted)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
               >
-                <Trash2 size={13} strokeWidth={1.85} aria-hidden="true" />
-                <span>Limpar fora do perfil</span>
+                <Trash2 size={14} strokeWidth={1.85} aria-hidden="true" />
+                <span className="hidden sm:inline">Limpar fora do perfil</span>
               </button>
             )}
 
@@ -589,23 +611,51 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
               Importe seu currículo para calibrar as áreas e habilidades do seu perfil ou inicie uma busca nas plataformas.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-              <button
-                type="button"
-                disabled={k.searchRunning}
-                onClick={k.handleStartSearch}
-                className="k-press min-h-10 px-5 py-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-65"
-              >
-                <Search size={14} strokeWidth={1.9} aria-hidden="true" />
-                {k.searchRunning ? "Buscando..." : "Buscar vagas agora"}
-              </button>
-              <button
-                type="button"
-                onClick={k.openResumeImport}
-                className="k-press min-h-10 px-4 py-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
-              >
-                <FileUp size={14} strokeWidth={1.85} aria-hidden="true" />
-                Importar currículo
-              </button>
+              {profileReady ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={k.searchRunning}
+                    onClick={k.handleStartSearch}
+                    data-cta-priority="primary"
+                    className={emptyPrimaryBtnClass}
+                  >
+                    <Search size={14} strokeWidth={1.9} aria-hidden="true" />
+                    {k.searchRunning ? "Buscando..." : "Buscar vagas agora"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={k.openResumeImport}
+                    data-cta-priority="secondary"
+                    className={emptySecondaryBtnClass}
+                  >
+                    <FileUp size={14} strokeWidth={1.85} aria-hidden="true" />
+                    Importar currículo
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={k.openResumeImport}
+                    data-cta-priority="primary"
+                    className={emptyPrimaryBtnClass}
+                  >
+                    <FileUp size={14} strokeWidth={1.85} aria-hidden="true" />
+                    Importar currículo
+                  </button>
+                  <button
+                    type="button"
+                    disabled={k.searchRunning}
+                    onClick={k.handleStartSearch}
+                    data-cta-priority="secondary"
+                    className={emptySecondaryBtnClass}
+                  >
+                    <Search size={14} strokeWidth={1.9} aria-hidden="true" />
+                    {k.searchRunning ? "Buscando..." : "Buscar vagas agora"}
+                  </button>
+                </>
+              )}
             </div>
           </section>
         )
@@ -831,8 +881,8 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
 
       {/* Confirmação explícita antes de podar vagas fora do perfil */}
       <ModalDialog
-        open={pruneDialogOpen}
-        onClose={() => setPruneDialogOpen(false)}
+        open={k.pruneDialogOpen}
+        onClose={() => k.setPruneDialogOpen(false)}
         ariaLabelledBy="t-prune-confirm"
         maxWidthClass="sm:max-w-md"
       >
@@ -846,18 +896,18 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
-              onClick={() => setPruneDialogOpen(false)}
-              className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)]"
+              onClick={() => k.setPruneDialogOpen(false)}
+              className="k-press min-h-11 sm:min-h-10 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)]"
             >
               Cancelar
             </button>
             <button
               type="button"
               onClick={() => {
-                setPruneDialogOpen(false);
+                k.setPruneDialogOpen(false);
                 void k.handlePruneJobs();
               }}
-              className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer border border-[var(--k-danger-text)] bg-[var(--k-danger-soft)] text-[var(--k-danger-text)]"
+              className="k-press min-h-11 sm:min-h-10 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer border border-[var(--k-danger-text)] bg-[var(--k-danger-soft)] text-[var(--k-danger-text)]"
             >
               Remover vagas incompatíveis
             </button>

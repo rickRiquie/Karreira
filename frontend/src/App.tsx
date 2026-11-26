@@ -130,6 +130,8 @@ export function App() {
           onOpenManual={() => k.setManualModalOpen(true)}
           onStartSearch={k.handleStartSearch}
           onImportResume={k.openResumeImport}
+          totalJobs={k.stats?.total ?? k.jobs.length}
+          onOpenPrune={k.openPruneDialog}
         />
 
         {k.manualModalOpen && (

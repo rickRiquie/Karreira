@@ -10,13 +10,20 @@ from urllib.parse import quote
 from job_agent.config import AppSettings
 from job_agent.models import RawJob, SourceResult
 from job_agent.search_plan import MAX_REQUESTS, build_search_plan
-from job_agent.sources.base import JobSource, SourceFetchError, http_get_text, strip_html
+from job_agent.sources.base import (
+    MAX_HTTP_RESPONSE_BYTES,
+    JobSource,
+    SourceFetchError,
+    http_get_text,
+    iter_tag_blocks,
+    strip_html,
+)
 
 GUPY_SEARCH_URL_TEMPLATE = "https://portal.gupy.io/job-search/term={term}"
 
-_NEXT_DATA_RE = re.compile(
-    r'<script[^>]+id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>',
-    re.DOTALL | re.IGNORECASE,
+_NEXT_DATA_OPEN_RE = re.compile(
+    r'<script\b[^<>]{0,500}\bid=["\']__NEXT_DATA__["\'][^<>]{0,500}>',
+    re.IGNORECASE,
 )
 
 _BROWSER_HEADERS = {
@@ -31,13 +38,19 @@ _BROWSER_HEADERS = {
 
 def extract_gupy_next_data_jobs(html: str) -> list[dict[str, Any]]:
     """Extrai lista de vagas do JSON __NEXT_DATA__ embutido no HTML da Gupy."""
-    match = _NEXT_DATA_RE.search(html or "")
-    if not match:
+    blocks = iter_tag_blocks(
+        html or "",
+        _NEXT_DATA_OPEN_RE,
+        "</script>",
+        max_block_chars=MAX_HTTP_RESPONSE_BYTES,
+        max_blocks=1,
+    )
+    if not blocks:
         raise SourceFetchError(
             "Payload __NEXT_DATA__ não encontrado na página de busca da Gupy."
         )
     try:
-        payload = json.loads(match.group(1))
+        payload = json.loads(blocks[0][1])
     except json.JSONDecodeError as exc:
         raise SourceFetchError(
             f"JSON inválido no bloco __NEXT_DATA__ da Gupy: {exc}"

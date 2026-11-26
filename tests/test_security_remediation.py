@@ -817,5 +817,223 @@ class TestRemoteAuthRateLimit(_ServerMixin, unittest.TestCase):
         self.assertIn("retry-after", headers)
 
 
+
+class TestParserAndNetworkHardeningWave2(_ServerMixin, unittest.TestCase):
+    """Testes de regressão da auditoria de endpoints e parsers (ReDoS, CMap/DOCX/PDF, SSRF pré-connect, HTTP)."""
+
+    def setUp(self) -> None:
+        self._start("127.0.0.1")
+
+    def tearDown(self) -> None:
+        self._stop()
+
+    def test_gupy_parser_resists_redos_on_repeated_unclosed_script_tags(self) -> None:
+        import time as _time
+        from job_agent.sources.gupy import extract_gupy_next_data_jobs
+
+        evil_html = "<script " * 15000
+        t0 = _time.monotonic()
+        with self.assertRaises(SourceFetchError):
+            extract_gupy_next_data_jobs(evil_html)
+        self.assertLess(_time.monotonic() - t0, 0.3)
+
+    def test_resume_parsers_resist_cmap_amplification_docx_recursion_and_huge_pdf_ints(self) -> None:
+        import zipfile
+        from job_agent.resume_import import (
+            MAX_CMAP_ENTRIES,
+            MAX_OBJSTM_TOTAL_BYTES,
+            ResumeImportError,
+            _parse_cmap,
+            _read_objstm_blobs,
+            extract_docx_text,
+            extract_pdf_text,
+        )
+
+        # CMap: hex gigante em d_hex ignorado (sem amplificação de memória)
+        huge_d = b"beginbfrange\n<0000> <0fff> <" + b"0041" * 2500 + b">\nendbfrange"
+        self.assertEqual(_parse_cmap(huge_d), {})
+
+        # CMap: muitas faixas respeitam o teto global MAX_CMAP_ENTRIES
+        many_ranges = b"beginbfrange\n" + b"".join(
+            f"<{i * 4096:04x}> <{(i + 1) * 4096 - 1:04x}> <0041>\n".encode("ascii")
+            for i in range(10)
+        ) + b"endbfrange"
+        parsed_cmap = _parse_cmap(many_ranges)
+        self.assertLessEqual(len(parsed_cmap), MAX_CMAP_ENTRIES)
+
+        # DOCX com 1500 tags aninhadas retorna ResumeImportError(415) em vez de RecursionError
+        buf = io.BytesIO()
+        deep_xml = b'<?xml version="1.0"?>' + (b"<a>" * 1500) + b"oi" + (b"</a>" * 1500)
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("word/document.xml", deep_xml)
+        with self.assertRaises(ResumeImportError) as ctx_err:
+            extract_docx_text(buf.getvalue())
+        self.assertEqual(ctx_err.exception.status, 415)
+
+        # PDF com número de objeto > 4300 dígitos não dispara ValueError
+        pdf_huge_int = (
+            b"%PDF-1.4\n"
+            + b"9" * 5000
+            + b" 0 obj\n<< >>\nendobj\n1 0 obj\n<< >>\nstream\nBT (Hi) Tj ET\nendstream\nendobj\n"
+        )
+        self.assertEqual(extract_pdf_text(pdf_huge_int).strip(), "Hi")
+
+        # ObjStm com offsets não monotônicos não multiplica o stream em memória
+        header_nums = " ".join(f"{i} {0 if i % 2 == 0 else 100000}" for i in range(200)).encode("ascii") + b" "
+        body = b"A" * 100001
+        blobs = _read_objstm_blobs(
+            f"<< /N 200 /First {len(header_nums)} >>".encode("ascii"),
+            header_nums + body,
+        )
+        self.assertLessEqual(sum(len(b) for b in blobs), MAX_OBJSTM_TOTAL_BYTES + 4096)
+
+    def test_non_canonical_ipv4_literals_blocked_across_url_db_api_and_markdown(self) -> None:
+        from job_agent.http_security import validate_external_http_url
+
+        for bad_url in (
+            "http://127.1/",
+            "http://2130706433/",
+            "http://0x7f000001/",
+            "http://0177.0.0.1/",
+            "http://0/",
+            "http://10.1/",
+            "http://169.254.43518/",
+        ):
+            with self.assertRaises(UnsafeDestinationError, msg=bad_url):
+                validate_external_http_url(bad_url)
+
+            job_id, _ = self.db.upsert_job(
+                {"source": "manual", "title": "Vaga", "company": "X", "url": bad_url}
+            )
+            self.assertEqual(self.db.get_job(job_id)["url"], "", bad_url)
+
+            code, _, _ = self._http(
+                "POST",
+                "/api/manual-job",
+                {
+                    "Host": f"127.0.0.1:{self.port}",
+                    "Content-Type": "application/json",
+                    "X-Karreira-Request": "1",
+                },
+                json.dumps(
+                    {
+                        "title": "Dev",
+                        "company": "Empresa",
+                        "url": bad_url,
+                        "description": "Python",
+                        "run_ai": False,
+                    }
+                ).encode(),
+            )
+            self.assertEqual(code, 400, bad_url)
+
+            md = export_markdown([{"match_score": 80, "title": "Dev", "company": "X", "url": bad_url}], {"total": 1})
+            self.assertNotIn("**Link:**", md, bad_url)
+
+    def test_ssrf_dns_blocked_before_tcp_connect_and_unrelated_proxy_does_not_bypass(self) -> None:
+        import socket as _socket
+        from job_agent.http_security import GuardedHTTPConnection, GuardedHTTPSConnection
+
+        fake_infos = [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))]
+        with (
+            patch("urllib.request.getproxies", return_value={}),
+            patch("socket.getaddrinfo", return_value=fake_infos),
+            patch("socket.create_connection") as mock_create,
+        ):
+            conn = GuardedHTTPConnection("dns-rebind.example", 80, timeout=2)
+            with self.assertRaises(UnsafeDestinationError):
+                conn.connect()
+            mock_create.assert_not_called()
+
+        # Um http_proxy configurado NÃO pode desativar a checagem de uma conexão HTTPS direta
+        fake_https_infos = [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("169.254.169.254", 443))]
+        with (
+            patch("urllib.request.getproxies", return_value={"http": "http://10.0.0.2:3128"}),
+            patch("socket.getaddrinfo", return_value=fake_https_infos),
+            patch("socket.create_connection") as mock_create_https,
+        ):
+            conn_https = GuardedHTTPSConnection("metadata-rebind.example", 443, timeout=2)
+            with self.assertRaises(UnsafeDestinationError):
+                conn_https.connect()
+            mock_create_https.assert_not_called()
+
+    def test_server_export_invalid_status_400_oversized_put_patch_413_and_redacted_stderr(self) -> None:
+        code_exp, _, _ = self._http(
+            "GET",
+            "/api/export?status=invalido",
+            {"Host": f"127.0.0.1:{self.port}"},
+        )
+        self.assertEqual(code_exp, 400)
+
+        # PUT/PATCH acima de MAX_BODY_BYTES retornam 413 (não 400)
+        oversized_headers = {
+            "Host": f"127.0.0.1:{self.port}",
+            "Content-Type": "application/json",
+            "X-Karreira-Request": "1",
+            "Content-Length": str(2 * 1024 * 1024),
+        }
+        for method, path in (("PUT", "/api/settings"), ("PATCH", "/api/jobs/1")):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            try:
+                conn.putrequest(method, path, skip_host=True)
+                for k, v in oversized_headers.items():
+                    conn.putheader(k, v)
+                conn.endheaders()
+                conn.send(b"{" + b" " * (2 * 1024 * 1024 - 2) + b"}")
+                resp = conn.getresponse()
+                resp.read()
+                self.assertEqual(resp.status, 413, f"{method} {path}")
+            finally:
+                conn.close()
+
+        # Traceback no stderr nunca vaza GEMINI_API_KEY salva no .env
+        secret_key = "AIzaSuperSecretKey99887766"
+        save_env_updates(self.env_path, {"GEMINI_API_KEY": secret_key})
+        err_buf = io.StringIO()
+        with (
+            patch.object(self.db, "get_stats", side_effect=RuntimeError(f"falha com {secret_key}")),
+            patch("sys.stderr", err_buf),
+        ):
+            code_err, _, _ = self._http("GET", "/api/jobs", {"Host": f"127.0.0.1:{self.port}"})
+        self.assertEqual(code_err, 500)
+        self.assertNotIn(secret_key, err_buf.getvalue())
+        self.assertIn("[REDACTED]", err_buf.getvalue())
+
+
+class TestRemoteTokenLoginCrossSiteLockout(_ServerMixin, unittest.TestCase):
+    def setUp(self) -> None:
+        self._start("0.0.0.0", access_token=TOKEN)
+
+    def tearDown(self) -> None:
+        self._stop()
+
+    def test_cross_site_subresource_does_not_lock_out_remote_login(self) -> None:
+        for _ in range(20):
+            code, _, _ = self._http(
+                "GET",
+                "/?token=invalido_" + "x" * 30,
+                {
+                    "Host": f"127.0.0.1:{self.port}",
+                    "Sec-Fetch-Site": "cross-site",
+                    "Sec-Fetch-Mode": "no-cors",
+                    "Sec-Fetch-Dest": "image",
+                },
+            )
+            self.assertEqual(code, 403)
+
+        # Login legítimo continua funcionando (não sofreu lockout 429)
+        code_ok, headers, _ = self._http(
+            "GET",
+            f"/?token={TOKEN}",
+            {
+                "Host": f"127.0.0.1:{self.port}",
+                "Sec-Fetch-Site": "none",
+                "Sec-Fetch-Mode": "navigate",
+                "Sec-Fetch-Dest": "document",
+            },
+        )
+        self.assertEqual(code_ok, 303)
+        self.assertIn("set-cookie", headers)
+
 if __name__ == "__main__":
     unittest.main()

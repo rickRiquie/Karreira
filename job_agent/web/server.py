@@ -428,7 +428,17 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
             except (BrokenPipeError, ConnectionResetError):
                 return
             except Exception:  # noqa: BLE001
-                traceback.print_exc(file=sys.stderr)
+                tb = traceback.format_exc()
+                secrets_to_hide: list[str] = []
+                if ctx.access_token:
+                    secrets_to_hide.append(ctx.access_token)
+                try:
+                    cur_settings = load_settings(ctx.env_path)
+                    secrets_to_hide.extend((cur_settings.gemini_api_key, cur_settings.github_token))
+                except Exception:  # noqa: BLE001
+                    pass
+                sys.stderr.write(redact_secrets(tb, *secrets_to_hide))
+                sys.stderr.flush()
                 try:
                     self._send_json(
                         HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -541,7 +551,11 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
 
         def _serve_static(self, rel_path: str) -> None:
             static_root = STATIC_DIR.resolve()
-            target = (static_root / rel_path.lstrip("/")).resolve()
+            try:
+                target = (static_root / rel_path.lstrip("/")).resolve()
+            except (ValueError, OSError):
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Arquivo não encontrado"})
+                return
             if not target.is_relative_to(static_root) or not target.is_file():
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Arquivo não encontrado"})
                 return
@@ -600,6 +614,16 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
 
             # Login do modo remoto: /?token=... grava cookie HttpOnly e remove o token da URL
             if ctx.access_token and path == "/" and "token" in qs:
+                sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                sec_fetch_mode = (self.headers.get("Sec-Fetch-Mode") or "").strip().lower()
+                sec_fetch_dest = (self.headers.get("Sec-Fetch-Dest") or "").strip().lower()
+                if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+                    if sec_fetch_mode != "navigate" or sec_fetch_dest != "document":
+                        self._send_json(
+                            HTTPStatus.FORBIDDEN,
+                            {"error": "Requisição bloqueada: origem cross-site detectada (Sec-Fetch-Site)."},
+                        )
+                        return
                 client_ip = self._client_ip()
                 if ctx.auth_limiter.is_limited(client_ip):
                     self._send_rate_limited(is_api=False)
@@ -748,7 +772,11 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     min_score = int(qs.get("min_score", ["0"])[0] or 0)
                 except ValueError:
                     min_score = 0
-                jobs = ctx.db.list_jobs(status=status, min_score=min_score, sort="score", limit=500)
+                try:
+                    jobs = ctx.db.list_jobs(status=status, min_score=min_score, sort="score", limit=500)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
                 stats = ctx.db.get_stats()
                 if fmt == "csv":
                     content = export_csv(jobs).encode("utf-8")
@@ -1001,6 +1029,9 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
             except _UnsupportedMediaTypeError as exc:
                 self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
                 return
+            except _PayloadTooLargeError as exc:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+                return
             except ValueError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
@@ -1029,6 +1060,9 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 body = self._read_json_body()
             except _UnsupportedMediaTypeError as exc:
                 self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+                return
+            except _PayloadTooLargeError as exc:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
                 return
             except ValueError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})

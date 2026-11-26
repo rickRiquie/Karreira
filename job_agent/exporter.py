@@ -7,7 +7,7 @@ import io
 import re
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlsplit
+from job_agent.http_security import UnsafeDestinationError, validate_external_http_url
 
 def modality_label(modality: str, location: str = "") -> str:
     """Rótulo legível da modalidade, com a cidade para híbrido e presencial."""
@@ -56,12 +56,13 @@ def md_inline(value: Any) -> str:
 
 
 def md_url(value: Any) -> str:
-    """Retorna autolink seguro (<https://...>) ou string vazia para esquemas não HTTP."""
+    """Retorna autolink seguro (<https://...>) ou string vazia para URLs não públicas/não HTTP."""
     raw = str(value or "").strip()
     if not raw or any(ch.isspace() or ch in "<>" for ch in raw):
         return ""
-    parsed = urlsplit(raw)
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+    try:
+        validate_external_http_url(raw)
+    except UnsafeDestinationError:
         return ""
     return f"<{raw}>"
 

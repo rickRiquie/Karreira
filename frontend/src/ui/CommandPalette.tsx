@@ -7,6 +7,7 @@ import {
   Search,
   SlidersHorizontal,
   SunMoon,
+  Trash2,
   UserRound,
   X,
 } from "lucide-react";
@@ -29,6 +30,8 @@ interface CommandPaletteProps {
   onOpenManual: () => void;
   onStartSearch: () => void;
   onImportResume?: () => void;
+  totalJobs?: number;
+  onOpenPrune?: () => void;
 }
 
 interface PaletteEntry {
@@ -55,6 +58,8 @@ export function CommandPalette({
   onOpenManual,
   onStartSearch,
   onImportResume,
+  totalJobs,
+  onOpenPrune,
 }: CommandPaletteProps) {
   const [input, setInput] = useState(query);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -124,6 +129,16 @@ export function CommandPalette({
           Icon: Plus,
           run: () => onOpenManual(),
         },
+        ...(onOpenPrune && (totalJobs ?? jobs.length) > 0
+          ? [
+              {
+                id: "prune-jobs",
+                label: "Limpar vagas fora do perfil",
+                Icon: Trash2,
+                run: () => onOpenPrune(),
+              },
+            ]
+          : []),
         {
           id: "nav-profile",
           label: "Ir para Perfil de busca",
@@ -143,7 +158,19 @@ export function CommandPalette({
           run: () => onToggleTheme(),
         },
       ].filter((a) => !term || a.label.toLowerCase().includes(term)),
-    [term, viewMode, onNavigate, onChangeViewMode, onStartSearch, onImportResume, onOpenManual, onToggleTheme]
+    [
+      term,
+      viewMode,
+      totalJobs,
+      jobs.length,
+      onNavigate,
+      onChangeViewMode,
+      onStartSearch,
+      onImportResume,
+      onOpenManual,
+      onOpenPrune,
+      onToggleTheme,
+    ]
   );
 
   const entries = useMemo<PaletteEntry[]>(() => {

@@ -123,6 +123,21 @@ def _cv_tips(strengths: list[str], gaps: list[str]) -> list[str]:
     return tips
 
 
+def _build_local_summary(
+    fit_label: str,
+    track_name: str,
+    title: str,
+    company: str,
+    strengths: list[str],
+) -> str:
+    """Monta resumo em 2ª pessoa para a leitura local, sem jargão técnico."""
+    header = f"{fit_label} na área de {track_name} (leitura local)"
+    if strengths:
+        strengths_list = ", ".join(strengths[:4])
+        return f"{header}: a vaga '{title}' da empresa {company} conversa com seus pontos fortes em {strengths_list}."
+    return f"{header}: a vaga '{title}' da empresa {company} tem aproximação parcial com o seu perfil."
+
+
 def heuristic_analyze(job_data: dict[str, Any], profile: dict[str, Any]) -> JobAnalysis:
     """Calcula compatibilidade de 0 a 100 sem depender de API externa."""
     title = job_data.get("title") or ""
@@ -187,15 +202,14 @@ def heuristic_analyze(job_data: dict[str, Any], profile: dict[str, Any]) -> JobA
     else:
         fit_label = "Aderência moderada/baixa"
 
-    strengths_text = ", ".join(strengths[:4]) if strengths else "minha base técnica"
-    summary = (
-        f"{fit_label} (análise heurística, trilha {best.track.name}): a vaga '{title}' da empresa {company} "
-        f"conversa com seus pontos fortes em {strengths_text}."
-    )
+    summary = _build_local_summary(fit_label, best.track.name, title, company, strengths)
     intro = f"Sou {first_name} ({role})" if first_name else f"Atuo como {role}"
+    pitch_focus = (
+        f"minha experiência com {', '.join(strengths[:4])}" if strengths else "minha base técnica"
+    )
     pitch = (
         f"Olá! {intro}{experience_text}. "
-        f"Vi a vaga de {title} na {company} e acredito que minha experiência com {strengths_text} "
+        f"Vi a vaga de {title} na {company} e acredito que {pitch_focus} "
         f"pode agregar bastante ao time."
     )
 

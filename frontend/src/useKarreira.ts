@@ -35,6 +35,18 @@ function saveViewMode(mode: ViewMode): void {
   }
 }
 
+/** Mensagem de conclusão da busca sem penalizar o modo local com "0 lidas pela IA". */
+export function formatSearchDoneToast(result: {
+  new_jobs: number;
+  updated_jobs: number;
+  ai_analyzed: number;
+}): string {
+  if (result.ai_analyzed > 0) {
+    return `Busca concluída: ${result.new_jobs} novas, ${result.updated_jobs} atualizadas, ${result.ai_analyzed} lidas pela IA.`;
+  }
+  return `Busca concluída: ${result.new_jobs} novas, ${result.updated_jobs} atualizadas (pontuação local).`;
+}
+
 /** Estado e ações do painel (dados da API), separados da parte visual. */
 export function useKarreira() {
   const [activeTab, setActiveTab] = useState<TabKey>("jobs");
@@ -74,6 +86,7 @@ export function useKarreira() {
     type: "success" | "error";
   } | null>(null);
   const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [pruneDialogOpen, setPruneDialogOpen] = useState(false);
   const [importResumeSeq, setImportResumeSeq] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -312,10 +325,7 @@ export function useKarreira() {
         } else if (res.search.last_result) {
           setLastSearchError("");
           const r = res.search.last_result;
-          pushToast(
-            `Busca concluída: ${r.new_jobs} novas, ${r.updated_jobs} atualizadas, ${r.ai_analyzed} lidas pela IA.`,
-            "success"
-          );
+          pushToast(formatSearchDoneToast(r), "success");
           if (r.errors.length > 0) {
             const extra = r.errors.length > 1 ? ` (+${r.errors.length - 1} avisos no Radar)` : "";
             pushToast(`Aviso na coleta: ${r.errors[0]}${extra}`, "error");
@@ -552,6 +562,11 @@ export function useKarreira() {
     setImportResumeSeq((n) => n + 1);
   }, []);
 
+  const openPruneDialog = useCallback(() => {
+    setActiveTab("jobs");
+    setPruneDialogOpen(true);
+  }, []);
+
   const clearResumeImport = useCallback(() => {
     setImportResumeSeq(0);
   }, []);
@@ -631,6 +646,9 @@ export function useKarreira() {
     detailFeedback,
     manualModalOpen,
     setManualModalOpen,
+    pruneDialogOpen,
+    setPruneDialogOpen,
+    openPruneDialog,
     importResumeSeq,
     openResumeImport,
     clearResumeImport,

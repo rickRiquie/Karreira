@@ -49,7 +49,7 @@ function LogoMark({ className = "h-7 w-auto" }: { className?: string }) {
     >
       <rect x="16" y="14" width="9.5" height="36" rx="2" fill="var(--k-ink)" />
       <path d="M27.5 29L40.5 14H50.5L32.5 34.5L27.5 29Z" fill="var(--k-primary-bright)" />
-      <path d="M32.5 34.5L50.5 50H39.5L27.5 39.5L32.5 34.5Z" fill="var(--k-warm)" />
+      <path d="M32.5 34.5L50.5 50H39.5L27.5 39.5L32.5 34.5Z" fill="var(--k-ink-muted)" />
     </svg>
   );
 }
@@ -199,7 +199,7 @@ export function AppSidebar({
                 collapsed ? "justify-center px-0" : "justify-between px-3"
               } ${
                 isActive
-                  ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-ink)] font-bold"
+                  ? "bg-[var(--k-surface-2)] border-[var(--k-border)] text-[var(--k-ink)] font-semibold"
                   : "bg-transparent border-transparent text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] font-medium"
               }`}
             >
@@ -222,7 +222,7 @@ export function AppSidebar({
               </span>
 
               {!collapsed && key === "jobs" && newCount > 0 && (
-                <span className="k-mono px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-[var(--k-primary)] text-[var(--k-on-primary)]">
+                <span className="k-mono px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-[var(--k-primary-soft)] text-[var(--k-primary-text)]">
                   {newCount}
                 </span>
               )}
@@ -470,7 +470,7 @@ export function BottomNav({
               <span className="relative inline-flex items-center justify-center">
                 <Icon size={19} strokeWidth={isActive ? 2.1 : 1.85} aria-hidden="true" />
                 {key === "jobs" && newCount > 0 && (
-                  <span className="k-mono absolute -top-1.5 left-3.5 min-w-[16px] h-4 px-1 rounded-full text-[10px] leading-none font-bold flex items-center justify-center bg-[var(--k-primary)] text-[var(--k-on-primary)] ring-2 ring-[var(--k-bg-rail)]">
+                  <span className="k-mono absolute -top-1.5 left-3.5 min-w-[16px] h-4 px-1 rounded-full text-[10px] leading-none font-bold flex items-center justify-center bg-[var(--k-primary)] text-[var(--k-on-primary)] ring-2 ring-[var(--k-rail)]">
                     {newCount > 99 ? "99+" : newCount}
                   </span>
                 )}
