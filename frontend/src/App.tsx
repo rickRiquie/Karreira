@@ -56,7 +56,7 @@ export function App() {
           <div className="flex-1 min-w-0 flex flex-col">
             <TopNav {...navProps} />
 
-            <main className="flex-1 w-full max-w-[1400px] mx-auto px-3 sm:px-5 lg:px-6 pt-3 sm:pt-4 lg:pt-5 pb-22 md:pb-8">
+            <main className="flex-1 w-full max-w-[1440px] 2xl:max-w-[1680px] min-[2400px]:max-w-[1960px] mx-auto px-3 sm:px-5 lg:px-6 pt-3 sm:pt-4 lg:pt-5 pb-22 md:pb-8">
               {k.activeTab === "jobs" && (
                 <JobsScreen k={k} profile={k.profile} tracks={k.tracks} />
               )}

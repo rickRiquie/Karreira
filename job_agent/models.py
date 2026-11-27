@@ -79,6 +79,7 @@ class JobAnalysis:
     cv_tips: list[str] = field(default_factory=list)
     pitch: str = ""
     track: str = ""  # id da trilha em que a vaga teve a melhor nota (heurística)
+    salary_estimate: dict[str, Any] | None = None  # estimativa salarial opcional (Gemini)
 
 
 @dataclass

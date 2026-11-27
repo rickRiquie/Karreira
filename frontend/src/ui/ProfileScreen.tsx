@@ -82,7 +82,7 @@ function Switch({
     >
       <span className="min-w-0">
         <strong className="block text-xs font-bold text-[var(--k-ink)]">{label}</strong>
-        <small className="block text-[11px] text-[var(--k-ink-muted)] mt-0.5">{hint}</small>
+        <small className="block text-[0.6875rem] text-[var(--k-ink-muted)] mt-0.5">{hint}</small>
       </span>
       <span
         aria-hidden="true"
@@ -230,7 +230,7 @@ export function ProfileScreen({
             {initials}
           </span>
           <div className="min-w-0">
-            <h1 className="text-xl sm:text-[22px] font-bold text-[var(--k-ink)] m-0 truncate">
+            <h1 className="text-xl sm:text-[1.375rem] font-bold text-[var(--k-ink)] m-0 truncate">
               {form.name || "Seu perfil de busca"}
             </h1>
             <p className="text-xs text-[var(--k-ink-2)] m-0 mt-0.5 truncate">
@@ -437,7 +437,7 @@ export function ProfileScreen({
                     <Check size={14} strokeWidth={2.2} className="text-[var(--k-primary-text)] shrink-0" />
                   )}
                 </span>
-                <span className="text-[11px] text-[var(--k-ink-muted)] leading-snug">
+                <span className="text-[0.6875rem] text-[var(--k-ink-muted)] leading-snug">
                   {t.description}
                 </span>
               </button>

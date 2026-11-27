@@ -210,3 +210,20 @@ export function formatElapsed(startedAtMs: number | null, nowMs = Date.now()): s
   const ss = String(secs % 60).padStart(2, "0");
   return `${mm}:${ss}`;
 }
+
+/** Comparador alinhado ao SQLite (`job_agent/db.py`): `position > 0` (1-based) vem antes de `0`/indefinido. */
+export function compareKanbanPosition(
+  posA: number | undefined,
+  posB: number | undefined,
+  indexA = 0,
+  indexB = 0
+): number {
+  const aPos = posA && posA > 0 ? posA : 0;
+  const bPos = posB && posB > 0 ? posB : 0;
+  const aHas = aPos > 0;
+  const bHas = bPos > 0;
+  if (aHas && bHas && aPos !== bPos) return aPos - bPos;
+  if (aHas && !bHas) return -1;
+  if (!aHas && bHas) return 1;
+  return indexA - indexB;
+}

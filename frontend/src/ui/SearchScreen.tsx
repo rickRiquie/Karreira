@@ -69,7 +69,7 @@ export function SearchScreen({
             <ArrowLeft size={14} strokeWidth={1.9} aria-hidden="true" /> Voltar às vagas
           </button>
           <div className="min-w-0">
-            <h1 className="text-xl sm:text-[22px] font-bold text-[var(--k-ink)] leading-tight m-0">
+            <h1 className="text-xl sm:text-[1.375rem] font-bold text-[var(--k-ink)] leading-tight m-0">
               {running ? "A capivara saiu para buscar vagas" : "Radar e histórico de buscas"}
             </h1>
             <p className="text-xs text-[var(--k-ink-muted)] mt-0.5 mb-0 truncate">
@@ -187,7 +187,7 @@ export function SearchScreen({
                         <div className="text-xs font-bold truncate text-[var(--k-ink)]">
                           {j.title}
                         </div>
-                        <div className="text-[11px] mt-0.5 truncate text-[var(--k-ink-muted)]">
+                        <div className="text-[0.6875rem] mt-0.5 truncate text-[var(--k-ink-muted)]">
                           {j.company} · via {SOURCE_LABELS[j.source] || j.source}
                         </div>
                       </div>
@@ -364,7 +364,7 @@ export function SearchScreen({
                 </div>
 
                 {r.errors && r.errors.length > 0 && (
-                  <p className="text-[11px] text-[var(--k-warm-text)] m-0 flex items-center gap-1.5">
+                  <p className="text-[0.6875rem] text-[var(--k-warm-text)] m-0 flex items-center gap-1.5">
                     <AlertTriangle size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />
                     <span className="truncate">{r.errors.join(" · ")}</span>
                   </p>

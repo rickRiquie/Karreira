@@ -1,5 +1,4 @@
 import {
-  ArrowRightLeft,
   Bookmark,
   Check,
   Columns2,
@@ -10,7 +9,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { Job, JobStatus, Profile, Stats, TrackInfo } from "../types";
 import type { KarreiraState, ViewMode } from "../useKarreira";
 import {
@@ -19,13 +17,13 @@ import {
   modalityLabel,
   SOURCE_LABELS,
   STATUS_COLOR_TOKEN,
-  STATUS_LABELS,
-  STATUS_ORDER,
 } from "../utils";
 import { CapyMascot } from "./CapyMascot";
 import { CapyGuide } from "./CapyGuide";
 import { JobDetail } from "./JobDetail";
+import { KanbanBoard } from "./KanbanBoard";
 import { ModalDialog, SlideDrawer } from "./Overlay";
+import { SalaryBadge } from "./SalaryBadge";
 import { AnalysisOriginBadge, ScoreRing } from "./ScoreRing";
 import { Stamp } from "./Stamp";
 import { useMediaQuery } from "./useMediaQuery";
@@ -60,7 +58,7 @@ export function JobRow({
     <div
       data-job-card={job.id}
       data-selected={selected ? "true" : "false"}
-      className={`group relative border-b border-[var(--k-border-subtle)] transition-colors ${
+      className={`group relative transition-colors ${
         selected
           ? "bg-[var(--k-surface-2)] shadow-[inset_2px_0_0_var(--k-primary-bright)]"
           : "hover:bg-[var(--k-surface-hover)]"
@@ -71,7 +69,7 @@ export function JobRow({
           type="button"
           aria-current={selected ? "true" : undefined}
           onClick={() => onSelect(job.id)}
-          className="flex-1 min-w-0 text-left px-4 py-3 flex items-start gap-3 cursor-pointer bg-transparent border-0"
+          className="flex-1 min-w-0 text-left px-4 py-3.5 flex items-start gap-3.5 cursor-pointer bg-transparent border-0"
         >
           <span className="flex-1 min-w-0 block">
             <span className="block text-sm font-semibold text-[var(--k-ink)] leading-snug line-clamp-2">
@@ -80,17 +78,17 @@ export function JobRow({
             <span className="block text-xs text-[var(--k-ink-muted)] mt-1 truncate">
               {subParts.join(" · ")}
             </span>
-            <span className="flex items-center gap-1.5 mt-1 text-xs text-[var(--k-ink-muted)]">
-              {job.status === "nova" ? (
-                <span className="inline-flex items-center gap-1 font-semibold text-[var(--k-status-nova)]">
-                  <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--k-status-nova)]" />
-                  nova
-                </span>
-              ) : (
-                <Stamp status={job.status} size="sm" />
-              )}
+            <span className="flex flex-wrap items-center gap-1.5 mt-1.5 text-xs text-[var(--k-ink-muted)]">
+              <Stamp status={job.status} size="sm" showNova />
               <span aria-hidden="true">·</span>
               <span>{formatRelativeDate(job.published_at || job.created_at)}</span>
+              {(job.salary_info?.display?.trim() || job.salary?.trim()) && (
+                <SalaryBadge
+                  salaryInfo={job.salary_info}
+                  fallbackSalary={job.salary}
+                  variant="compact"
+                />
+              )}
             </span>
           </span>
 
@@ -136,161 +134,6 @@ export function JobRow({
   );
 }
 
-function StageMoveMenu({
-  currentStatus,
-  onMove,
-}: {
-  currentStatus: JobStatus;
-  onMove: (status: JobStatus) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
-  return (
-    <div ref={wrapRef} className="relative">
-      <button
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="k-press min-h-9 sm:min-h-8 px-2.5 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
-      >
-        <ArrowRightLeft size={12} strokeWidth={1.9} aria-hidden="true" />
-        <span>Mover etapa</span>
-      </button>
-
-      {open && (
-        <div
-          role="menu"
-          aria-label="Escolher etapa da candidatura"
-          className="k-popover absolute right-0 bottom-full mb-1.5 z-30 w-44 rounded-xl p-1.5 space-y-0.5"
-        >
-          {STATUS_ORDER.map((st) => {
-            const isCurrent = st === currentStatus;
-            return (
-              <button
-                key={st}
-                type="button"
-                role="menuitemradio"
-                aria-checked={isCurrent}
-                onClick={() => {
-                  setOpen(false);
-                  if (!isCurrent) onMove(st);
-                }}
-                className={`w-full min-h-9 px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer border-0 text-left ${
-                  isCurrent
-                    ? "bg-[var(--k-primary-soft)] text-[var(--k-ink)] font-bold"
-                    : "bg-transparent text-[var(--k-ink-2)] hover:bg-[var(--k-surface-hover)] hover:text-[var(--k-ink)] font-medium"
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: STATUS_COLOR_TOKEN[st] }}
-                  />
-                  <span>{STATUS_LABELS[st]}</span>
-                </span>
-                {isCurrent && <Check size={13} strokeWidth={2} className="text-[var(--k-primary-text)]" />}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function KanbanCard({
-  job,
-  draggableCard,
-  isDragging,
-  onDragStart,
-  onDragEnd,
-  onSelect,
-  onMoveStatus,
-}: {
-  job: Job;
-  draggableCard: boolean;
-  isDragging: boolean;
-  onDragStart?: (e: DragEvent<HTMLDivElement>) => void;
-  onDragEnd?: () => void;
-  onSelect: () => void;
-  onMoveStatus: (status: JobStatus) => void;
-}) {
-  const pct = Math.max(0, Math.min(100, Math.round(job.match_score || 0)));
-  const place = modalityLabel(job.modality, job.location);
-
-  return (
-    <div
-      data-job-card={job.id}
-      draggable={draggableCard}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      className={`rounded-xl p-3.5 space-y-2.5 bg-[var(--k-surface)] border border-[var(--k-border-subtle)] hover:border-[var(--k-border-strong)] transition-colors ${
-        draggableCard ? "cursor-grab active:cursor-grabbing" : ""
-      } ${isDragging ? "opacity-50" : ""}`}
-    >
-      <button
-        type="button"
-        onClick={onSelect}
-        className="w-full text-left bg-transparent border-0 p-0 cursor-pointer space-y-1.5 block"
-      >
-        <span className="flex items-center justify-between gap-2">
-          <span className="text-xs font-bold truncate text-[var(--k-primary-text)]">
-            {job.company}
-          </span>
-          <span className="flex items-center gap-1 shrink-0">
-            <AnalysisOriginBadge source={job.analysis_source} compact />
-            <span className="k-mono text-xs font-bold px-1.5 py-0.5 rounded-md bg-[var(--k-primary-soft)] text-[var(--k-primary-text)]">
-              {pct}%
-            </span>
-          </span>
-        </span>
-        <span className="block text-sm font-semibold leading-snug text-[var(--k-ink)]">
-          {job.title}
-        </span>
-        <span className="block text-xs text-[var(--k-ink-muted)] truncate">
-          {[place !== "Não informado" ? place : "", job.salary?.trim()]
-            .filter(Boolean)
-            .join(" · ") || SOURCE_LABELS[job.source] || job.source}
-        </span>
-      </button>
-
-      <div className="pt-2 border-t border-[var(--k-border-subtle)] flex items-center justify-between gap-2">
-        <span className="text-[11px] text-[var(--k-ink-muted)]">
-          {formatRelativeDate(job.published_at || job.created_at)}
-        </span>
-        <StageMoveMenu
-          currentStatus={job.status}
-          onMove={(nextStatus) => onMoveStatus(nextStatus)}
-        />
-      </div>
-    </div>
-  );
-}
-
 interface JobsScreenProps {
   k: KarreiraState;
   profile: Profile | null;
@@ -298,10 +141,6 @@ interface JobsScreenProps {
 }
 
 export function JobsScreen({ k, profile }: JobsScreenProps) {
-  const [draggedJobId, setDraggedJobId] = useState<number | null>(null);
-  const [dragOverCol, setDragOverCol] = useState<JobStatus | null>(null);
-  const [mobileKanbanCol, setMobileKanbanCol] = useState<JobStatus>("nova");
-
   const isDesktop = useMediaQuery("(min-width: 1024px)", true);
   const isTabletOrUp = useMediaQuery("(min-width: 768px)", true);
 
@@ -346,18 +185,6 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
     void k.handleChangeJobStatus(job.id, "ignorada");
   };
 
-  const handleDropOnColumn = (e: DragEvent<HTMLElement>, status: JobStatus) => {
-    e.preventDefault();
-    setDragOverCol(null);
-    if (draggedJobId !== null) {
-      const dragged = k.jobs.find((j) => j.id === draggedJobId);
-      if (dragged && dragged.status !== status) {
-        void k.handleChangeJobStatus(draggedJobId, status);
-      }
-      setDraggedJobId(null);
-    }
-  };
-
   const emptyPrimaryBtnClass =
     "k-press min-h-11 sm:min-h-10 px-5 py-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-65";
   const emptySecondaryBtnClass =
@@ -367,10 +194,10 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
     <div className="space-y-3">
       {showCapyGuide && <CapyGuide k={k} />}
 
-      {/* Barra Unificada de Etapas + Filtros Ortogonais */}
-      <div className="k-panel p-3 sm:px-4 sm:py-3 space-y-2.5">
+      {/* Barra Unificada de Etapas + Filtros Ortogonais (compacta para priorizar a lista) */}
+      <div className="k-panel px-3 py-2.5 sm:px-4 space-y-2">
         {/* Linha 1: Abas de Etapa (Split) ou Título do Funil (Kanban) + Alternador de Modo */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           {k.viewMode === "split" ? (
             <div
               role="tablist"
@@ -400,7 +227,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                       />
                     )}
                     <span>{tab.label}</span>
-                    <span className="k-mono text-[11px] px-1.5 py-0.2 rounded-full bg-[var(--k-surface-2)] text-[var(--k-ink-muted)]">
+                    <span className="k-mono text-[0.6875rem] px-1.5 py-0.2 rounded-full bg-[var(--k-surface-2)] text-[var(--k-ink-muted)]">
                       {tab.count}
                     </span>
                   </button>
@@ -464,7 +291,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
         </div>
 
         {/* Linha 2: Filtros Combináveis Independentes (nunca resetam a etapa ativa) */}
-        <div className="pt-2 border-t border-[var(--k-border-subtle)] flex flex-wrap items-center justify-between gap-2">
+        <div className="pt-2 border-t border-[var(--k-border-subtle)] flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 flex-wrap">
             {k.viewMode === "split" && (
               <h1 className="sr-only">
@@ -660,11 +487,11 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
           </section>
         )
       ) : k.viewMode === "split" ? (
-        /* MODO 1: LISTA + FICHA (SPLIT-VIEW) */
-        <div className="k-panel overflow-hidden grid grid-cols-1 lg:grid-cols-12 lg:h-[calc(100dvh-10.5rem)] lg:min-h-[540px]">
+        /* MODO 1: LISTA + FICHA EM DOIS PAINÉIS SEPARADOS (Pedra & Areia) */
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(320px,38%)_1fr] 2xl:grid-cols-[minmax(380px,36%)_1fr] gap-3.5 lg:gap-4 lg:h-[calc(100dvh-9.5rem)] lg:min-h-[34rem]">
           <section
             aria-label="Lista de vagas"
-            className="lg:col-span-5 lg:h-full lg:overflow-y-auto k-scroll border-b lg:border-b-0 lg:border-r border-[var(--k-border-subtle)]"
+            className="k-panel overflow-hidden lg:h-full lg:overflow-y-auto k-scroll divide-y divide-[var(--k-border-subtle)]"
           >
             {k.jobs.map((job) => (
               <JobRow
@@ -679,7 +506,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
             ))}
           </section>
 
-          <div className="hidden lg:block lg:col-span-7 lg:h-full lg:overflow-y-auto k-scroll p-6">
+          <div className="hidden lg:block k-panel lg:h-full lg:overflow-y-auto k-scroll p-6 xl:p-7">
             {k.selectedJob ? (
               <JobDetail
                 job={k.selectedJob}
@@ -703,151 +530,16 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
             )}
           </div>
         </div>
-      ) : isTabletOrUp ? (
-        /* MODO 2A: KANBAN DESKTOP/TABLET (Drag-and-drop + Menu acessível por teclado/toque) */
-        <div className="space-y-2">
-          <p className="text-xs text-[var(--k-ink-muted)] m-0 px-1">
-            Arraste os cards entre as colunas ou use o botão Mover etapa em cada vaga.
-          </p>
-          <div className="overflow-x-auto k-scroll pb-2">
-            <div className="grid grid-cols-5 gap-3 min-w-[980px]">
-              {STATUS_ORDER.map((colKey) => {
-                const colJobs = k.jobs.filter((j) => j.status === colKey);
-                const avg = colJobs.length
-                  ? Math.round(
-                      colJobs.reduce((acc, j) => acc + (j.match_score || 0), 0) / colJobs.length
-                    )
-                  : 0;
-                const isOver = dragOverCol === colKey;
-
-                return (
-                  <section
-                    key={colKey}
-                    aria-label={`Coluna ${STATUS_LABELS[colKey]}`}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      if (dragOverCol !== colKey) setDragOverCol(colKey);
-                    }}
-                    onDragLeave={() => {
-                      if (dragOverCol === colKey) setDragOverCol(null);
-                    }}
-                    onDrop={(e) => handleDropOnColumn(e, colKey)}
-                    className={`rounded-2xl p-3 flex flex-col gap-2.5 min-h-[480px] border transition-colors ${
-                      isOver
-                        ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)]"
-                        : "bg-[var(--k-surface-2)] border-[var(--k-border-subtle)]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between px-1 pb-2.5 border-b border-[var(--k-border-subtle)]">
-                      <h2 className="text-xs font-bold text-[var(--k-ink)] m-0 flex items-center gap-2">
-                        <span
-                          aria-hidden="true"
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: STATUS_COLOR_TOKEN[colKey] }}
-                        />
-                        <span>{STATUS_LABELS[colKey]}</span>
-                      </h2>
-                      <div className="flex items-center gap-1.5">
-                        {colJobs.length > 0 && (
-                          <span className="k-mono text-[11px] text-[var(--k-ink-muted)]">
-                            {avg}% méd.
-                          </span>
-                        )}
-                        <span className="k-mono text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--k-surface)] text-[var(--k-ink)]">
-                          {colJobs.length}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2.5 flex-1">
-                      {colJobs.length === 0 ? (
-                        <div className="rounded-xl p-6 text-center text-xs border border-dashed border-[var(--k-border-control)] text-[var(--k-ink-muted)]">
-                          Nenhuma vaga nesta etapa
-                        </div>
-                      ) : (
-                        colJobs.map((job) => (
-                          <KanbanCard
-                            key={job.id}
-                            job={job}
-                            draggableCard
-                            isDragging={draggedJobId === job.id}
-                            onDragStart={(e) => {
-                              setDraggedJobId(job.id);
-                              e.dataTransfer.effectAllowed = "move";
-                            }}
-                            onDragEnd={() => {
-                              setDraggedJobId(null);
-                              setDragOverCol(null);
-                            }}
-                            onSelect={() => void k.handleSelectJob(job.id)}
-                            onMoveStatus={(st) => void k.handleChangeJobStatus(job.id, st)}
-                          />
-                        ))
-                      )}
-                    </div>
-                  </section>
-                );
-              })}
-            </div>
-          </div>
-        </div>
       ) : (
-        /* MODO 2B: KANBAN MOBILE (< 768px — Seletor de coluna em largura total, sem drag HTML5 quebrado) */
-        <div className="space-y-3">
-          <div
-            role="tablist"
-            aria-label="Colunas do funil"
-            className="flex items-center gap-1.5 overflow-x-auto k-scroll pb-1"
-          >
-            {STATUS_ORDER.map((colKey) => {
-              const count = k.jobs.filter((j) => j.status === colKey).length;
-              const active = mobileKanbanCol === colKey;
-              return (
-                <button
-                  key={colKey}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setMobileKanbanCol(colKey)}
-                  className={`k-press min-h-10 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer border ${
-                    active
-                      ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-ink)]"
-                      : "bg-[var(--k-surface)] border-[var(--k-border-control)] text-[var(--k-ink-2)]"
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="w-2 h-2 rounded-full"
-                    style={{ backgroundColor: STATUS_COLOR_TOKEN[colKey] }}
-                  />
-                  <span>{STATUS_LABELS[colKey]}</span>
-                  <span className="k-mono text-[11px] text-[var(--k-ink-muted)]">{count}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <section aria-label={`Coluna ${STATUS_LABELS[mobileKanbanCol]}`} className="space-y-2.5">
-            {k.jobs.filter((j) => j.status === mobileKanbanCol).length === 0 ? (
-              <div className="k-panel p-8 text-center text-xs text-[var(--k-ink-muted)]">
-                Nenhuma vaga na etapa {STATUS_LABELS[mobileKanbanCol]}.
-              </div>
-            ) : (
-              k.jobs
-                .filter((j) => j.status === mobileKanbanCol)
-                .map((job) => (
-                  <KanbanCard
-                    key={job.id}
-                    job={job}
-                    draggableCard={false}
-                    isDragging={false}
-                    onSelect={() => void k.handleSelectJob(job.id)}
-                    onMoveStatus={(st) => void k.handleChangeJobStatus(job.id, st)}
-                  />
-                ))
-            )}
-          </section>
-        </div>
+        <KanbanBoard
+          jobs={k.jobs}
+          isTabletOrUp={isTabletOrUp}
+          onSelectJob={(id) => void k.handleSelectJob(id)}
+          onMoveStatus={(id, st) => void k.handleChangeJobStatus(id, st)}
+          onReorderKanban={(id, st, orderedIds) =>
+            void k.handleReorderKanban(id, st, orderedIds)
+          }
+        />
       )}
 
       {/* SlideDrawer acessível (no Kanban ou abaixo de 1024px) */}

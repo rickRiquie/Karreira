@@ -1,6 +1,6 @@
 /** Paleta de avatares das empresas e tons de nota. As capivaras ficam em `capyPoses.ts`. */
 
-/** Avatares neutros: a cor fica reservada para o acento sálvia. */
+/** Avatares neutros em pedra: o acento fica reservado ao fio areia/bronze e às etapas. */
 const AVATARS = [{ bg: "var(--k-surface-2)", fg: "var(--k-ink-2)" }];
 
 export function avatarFor(company: string): { initials: string; bg: string; fg: string } {

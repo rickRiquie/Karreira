@@ -110,13 +110,13 @@ export function AppSidebar({
     <aside
       aria-label="Barra lateral"
       className={`hidden lg:flex flex-col shrink-0 sticky top-0 h-dvh border-r k-rail-surface select-none transition-[width] duration-200 ease-out ${
-        collapsed ? "w-[68px]" : "w-[232px]"
+        collapsed ? "w-[4.5rem]" : "w-[15rem]"
       }`}
     >
       {/* Topo: Marca + Recolher */}
       <div
-        className={`h-15 px-3.5 flex items-center border-b border-[var(--k-border-subtle)] ${
-          collapsed ? "justify-center" : "justify-between gap-2"
+        className={`h-15 flex items-center border-b border-[var(--k-border-subtle)] ${
+          collapsed ? "justify-center px-2" : "justify-between gap-2 px-3.5"
         }`}
       >
         <button
@@ -127,7 +127,7 @@ export function AppSidebar({
         >
           <LogoMark className="h-7 w-auto" />
           {!collapsed && (
-            <span className="font-extrabold text-[15px] tracking-[0.06em] text-[var(--k-ink)] truncate">
+            <span className="font-extrabold text-[0.9375rem] tracking-[0.06em] text-[var(--k-ink)] truncate">
               KARREIRA
             </span>
           )}
@@ -147,14 +147,15 @@ export function AppSidebar({
       </div>
 
       {/* Ação Primária + Busca/Comandos */}
-      <div className="p-3 space-y-2">
+      <div className={collapsed ? "px-2 py-3 space-y-2 flex flex-col items-center" : "p-3 space-y-2"}>
         <button
           type="button"
           onClick={onStartSearch}
           disabled={searchRunning}
+          aria-label={collapsed ? (searchRunning ? "Busca em andamento" : "Buscar vagas") : undefined}
           title={searchRunning ? "Busca em andamento" : "Buscar vagas"}
-          className={`k-press w-full min-h-10 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-65 ${
-            collapsed ? "px-0" : "px-3.5"
+          className={`k-press rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-65 ${
+            collapsed ? "w-10 h-10 mx-auto px-0" : "w-full min-h-10 px-3.5"
           }`}
         >
           <Search size={15} strokeWidth={1.9} aria-hidden="true" />
@@ -166,8 +167,8 @@ export function AppSidebar({
           onClick={onOpenCommand}
           aria-label="Buscar vagas ou comandos"
           title={`Buscar vagas ou comandos (${shortcut})`}
-          className={`k-press w-full min-h-9 rounded-xl text-xs flex items-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink-muted)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-strong)] ${
-            collapsed ? "justify-center px-0" : "justify-between gap-2 px-3"
+          className={`k-press rounded-xl text-xs flex items-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink-muted)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-strong)] ${
+            collapsed ? "w-10 h-10 mx-auto justify-center px-0" : "w-full min-h-9 justify-between gap-2 px-3"
           }`}
         >
           <span className="flex items-center gap-2 min-w-0 truncate">
@@ -177,7 +178,7 @@ export function AppSidebar({
             )}
           </span>
           {!collapsed && (
-            <kbd className="k-mono px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]">
+            <kbd className="k-mono px-1.5 py-0.5 rounded text-[0.625rem] font-semibold shrink-0 bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]">
               {shortcut}
             </kbd>
           )}
@@ -185,7 +186,10 @@ export function AppSidebar({
       </div>
 
       {/* Navegação Principal */}
-      <nav aria-label="Navegação principal" className="px-2.5 py-1 space-y-1 flex-1">
+      <nav
+        aria-label="Navegação principal"
+        className={collapsed ? "px-2 py-1 space-y-1 flex-1 flex flex-col items-center" : "px-2.5 py-1 space-y-1 flex-1"}
+      >
         {ITEMS.map(({ key, label, Icon }) => {
           const isActive = active === key;
           return (
@@ -193,10 +197,11 @@ export function AppSidebar({
               key={key}
               type="button"
               aria-current={isActive ? "page" : undefined}
+              aria-label={collapsed ? (key === "jobs" && newCount > 0 ? `${label} (${newCount} novas)` : label) : undefined}
               title={collapsed ? label : undefined}
               onClick={() => onNavigate(key)}
-              className={`k-press w-full min-h-10 rounded-xl text-[13px] flex items-center cursor-pointer border transition-colors ${
-                collapsed ? "justify-center px-0" : "justify-between px-3"
+              className={`k-press rounded-xl text-[0.8125rem] flex items-center cursor-pointer border transition-colors ${
+                collapsed ? "w-10 h-10 mx-auto justify-center px-0" : "w-full min-h-10 justify-between px-3"
               } ${
                 isActive
                   ? "bg-[var(--k-surface-2)] border-[var(--k-border)] text-[var(--k-ink)] font-semibold"
@@ -222,7 +227,7 @@ export function AppSidebar({
               </span>
 
               {!collapsed && key === "jobs" && newCount > 0 && (
-                <span className="k-mono px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-[var(--k-primary-soft)] text-[var(--k-primary-text)]">
+                <span className="k-mono px-1.5 py-0.5 rounded-full text-[0.6875rem] font-bold bg-[var(--k-primary-soft)] text-[var(--k-primary-text)]">
                   {newCount}
                 </span>
               )}
@@ -235,29 +240,42 @@ export function AppSidebar({
       </nav>
 
       {/* Rodapé Operacional da Sidebar */}
-      <div className="p-3 border-t border-[var(--k-border-subtle)] space-y-2.5">
+      <div
+        className={
+          collapsed
+            ? "px-2 py-3 border-t border-[var(--k-border-subtle)] space-y-2 flex flex-col items-center"
+            : "p-3 border-t border-[var(--k-border-subtle)] space-y-2.5"
+        }
+      >
         {!collapsed && (
           <div className="px-2.5 py-2 rounded-xl bg-[var(--k-surface)] border border-[var(--k-border-subtle)]">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-bold text-[var(--k-ink)] m-0 truncate">{profileTitle}</p>
-              <span className="k-mono text-[11px] font-semibold text-[var(--k-primary-text)] shrink-0">
+              <span className="k-mono text-[0.6875rem] font-semibold text-[var(--k-primary-text)] shrink-0">
                 {advancedCount}/{totalJobs}
               </span>
             </div>
-            <p className="text-[11px] text-[var(--k-ink-muted)] m-0 mt-0.5 truncate">{profileSub}</p>
+            <p className="text-[0.6875rem] text-[var(--k-ink-muted)] m-0 mt-0.5 truncate">{profileSub}</p>
           </div>
         )}
 
         <button
           type="button"
           onClick={() => onNavigate("settings")}
+          aria-label={
+            collapsed
+              ? geminiOn
+                ? "Gemini ativo — abrir configurações"
+                : "Modo local — abrir configurações"
+              : undefined
+          }
           title={
             geminiOn
               ? "Gemini conectado — abrir configurações"
               : "Modo local ativo — configurar chave Gemini opcional"
           }
-          className={`k-press w-full min-h-9 rounded-xl text-xs font-semibold flex items-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-control)] ${
-            collapsed ? "justify-center px-0" : "justify-between px-3"
+          className={`k-press rounded-xl text-xs font-semibold flex items-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-control)] ${
+            collapsed ? "w-10 h-10 mx-auto justify-center px-0" : "w-full min-h-9 justify-between px-3"
           }`}
         >
           <span className="flex items-center gap-2 truncate">
@@ -278,14 +296,14 @@ export function AppSidebar({
           )}
         </button>
 
-        <div className={`flex items-center gap-1.5 ${collapsed ? "flex-col" : ""}`}>
+        <div className={`flex items-center ${collapsed ? "flex-col gap-2" : "gap-1.5"}`}>
           <button
             type="button"
             onClick={onManual}
             aria-label="Adicionar vaga manual"
             title="Adicionar vaga manual"
-            className={`k-press min-h-9 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] ${
-              collapsed ? "w-full px-0" : "flex-1 px-2.5"
+            className={`k-press rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] ${
+              collapsed ? "w-10 h-10 mx-auto px-0" : "flex-1 min-h-9 px-2.5"
             }`}
           >
             <Plus size={14} strokeWidth={1.9} aria-hidden="true" />
@@ -297,8 +315,8 @@ export function AppSidebar({
             onClick={onToggleTheme}
             aria-label={`Alternar tema (atual: ${THEME_LABEL[themeChoice]})`}
             title={`Tema: ${THEME_LABEL[themeChoice]} (clique para alternar)`}
-            className={`k-press min-w-9 min-h-9 rounded-xl inline-flex items-center justify-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] ${
-              collapsed ? "w-full" : "px-2.5"
+            className={`k-press rounded-xl inline-flex items-center justify-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] ${
+              collapsed ? "w-10 h-10 mx-auto px-0" : "min-w-9 min-h-9 px-2.5"
             }`}
           >
             <ThemeIcon size={15} strokeWidth={1.85} aria-hidden="true" />
@@ -310,7 +328,7 @@ export function AppSidebar({
               onClick={toggleCollapsed}
               aria-label="Expandir barra lateral"
               title="Expandir barra lateral"
-              className="k-press w-full min-h-9 rounded-xl inline-flex items-center justify-center cursor-pointer bg-transparent border border-transparent text-[var(--k-ink-muted)] hover:text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)]"
+              className="k-press w-10 h-10 mx-auto rounded-xl inline-flex items-center justify-center cursor-pointer bg-transparent border border-transparent text-[var(--k-ink-muted)] hover:text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)]"
             >
               <PanelLeftOpen size={16} strokeWidth={1.85} aria-hidden="true" />
             </button>
@@ -345,7 +363,7 @@ export function TopNav({
             className="flex items-center gap-2 shrink-0 cursor-pointer bg-transparent border-0 p-1 min-h-11"
           >
             <LogoMark className="h-6 sm:h-7 w-auto" />
-            <span className="font-extrabold text-[15px] tracking-[0.06em] text-[var(--k-ink)]">
+            <span className="font-extrabold text-[0.9375rem] tracking-[0.06em] text-[var(--k-ink)]">
               KARREIRA
             </span>
           </button>
@@ -354,7 +372,7 @@ export function TopNav({
             type="button"
             onClick={() => onNavigate("settings")}
             aria-label={geminiOn ? "Status da IA: Gemini ativo" : "Status da IA: Modo local"}
-            className="k-press hidden sm:inline-flex items-center gap-1.5 min-h-8 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]"
+            className="k-press hidden sm:inline-flex items-center gap-1.5 min-h-8 px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]"
           >
             {geminiOn ? (
               <Sparkles size={12} strokeWidth={1.85} className="text-[var(--k-primary-text)]" aria-hidden="true" />
@@ -384,7 +402,7 @@ export function TopNav({
                 <Icon size={15} strokeWidth={1.85} aria-hidden="true" />
                 <span>{label}</span>
                 {key === "jobs" && newCount > 0 && (
-                  <span className="k-mono px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[var(--k-primary)] text-[var(--k-on-primary)]">
+                  <span className="k-mono px-1.5 py-0.2 rounded-full text-[0.625rem] font-bold bg-[var(--k-primary)] text-[var(--k-on-primary)]">
                     {newCount}
                   </span>
                 )}
@@ -463,14 +481,14 @@ export function BottomNav({
               type="button"
               aria-current={isActive ? "page" : undefined}
               onClick={() => onNavigate(key)}
-              className={`k-press relative min-h-11 flex flex-col items-center justify-center gap-0.5 text-[11px] bg-transparent border-0 cursor-pointer transition-colors ${
+              className={`k-press relative min-h-11 flex flex-col items-center justify-center gap-0.5 text-[0.6875rem] bg-transparent border-0 cursor-pointer transition-colors ${
                 isActive ? "text-[var(--k-primary-text)] font-bold" : "text-[var(--k-ink-muted)] font-medium"
               }`}
             >
               <span className="relative inline-flex items-center justify-center">
                 <Icon size={19} strokeWidth={isActive ? 2.1 : 1.85} aria-hidden="true" />
                 {key === "jobs" && newCount > 0 && (
-                  <span className="k-mono absolute -top-1.5 left-3.5 min-w-[16px] h-4 px-1 rounded-full text-[10px] leading-none font-bold flex items-center justify-center bg-[var(--k-primary)] text-[var(--k-on-primary)] ring-2 ring-[var(--k-rail)]">
+                  <span className="k-mono absolute -top-1.5 left-3.5 min-w-[16px] h-4 px-1 rounded-full text-[0.625rem] leading-none font-bold flex items-center justify-center bg-[var(--k-primary)] text-[var(--k-on-primary)] ring-2 ring-[var(--k-rail)]">
                     {newCount > 99 ? "99+" : newCount}
                   </span>
                 )}

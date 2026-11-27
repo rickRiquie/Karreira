@@ -8,7 +8,7 @@ import { JobRow, JobsScreen } from "../JobsScreen";
 import { ProfileScreen } from "../ProfileScreen";
 import { SearchScreen } from "../SearchScreen";
 import { AppSidebar, BottomNav } from "../Shell";
-import { job, makeKarreiraState, profile, tracks } from "./fixtures";
+import { geminiSalaryInfo, job, localRadarSalaryInfo, makeKarreiraState, profile, reportedSalaryInfo, tracks } from "./fixtures";
 
 describe("navegação", () => {
   it("Sidebar marca a página atual, navega, anuncia o tema ativo e mantém logo sem hover scale", () => {
@@ -54,7 +54,7 @@ describe("card de vaga, filtros ortogonais e modos de visualização", () => {
     );
     expect(screen.getByRole("img", { name: "Nota 86 de 100" })).toBeInTheDocument();
     expect(screen.getByText("IA")).toBeInTheDocument();
-    expect(screen.getByText("nova")).toBeInTheDocument();
+    expect(screen.getByText("Nova")).toBeInTheDocument();
     expect(screen.queryByText("Não informado")).toBeNull();
     expect(screen.queryByText(/R\$/)).toBeNull();
 
@@ -62,6 +62,34 @@ describe("card de vaga, filtros ortogonais e modos de visualização", () => {
       <JobRow job={{ ...job, analysis_source: "heuristic" }} selected={false} onSelect={vi.fn()} />
     );
     expect(screen.getByText("Local")).toBeInTheDocument();
+  });
+
+  it("exibe estimativa salarial diferenciada na JobRow sem confundir com salário informado", () => {
+    const { rerender } = render(
+      <JobRow
+        job={{ ...job, salary: "", salary_info: localRadarSalaryInfo }}
+        selected={false}
+        onSelect={vi.fn()}
+      />
+    );
+    const estBadge = document.querySelector('[data-salary-badge="compact"]');
+    expect(estBadge).not.toBeNull();
+    expect(estBadge).toHaveClass("border-dashed");
+    expect(estBadge).toHaveTextContent("~R$ 4.500 – R$ 6.500");
+    expect(estBadge).toHaveTextContent("Est. local");
+
+    rerender(
+      <JobRow
+        job={{ ...job, salary: "R$ 7.000 – R$ 9.000", salary_info: reportedSalaryInfo }}
+        selected={false}
+        onSelect={vi.fn()}
+      />
+    );
+    const repBadge = document.querySelector('[data-salary-badge="compact"]');
+    expect(repBadge).not.toBeNull();
+    expect(repBadge).not.toHaveClass("border-dashed");
+    expect(repBadge).toHaveTextContent("R$ 7.000 – R$ 9.000");
+    expect(repBadge?.textContent).not.toContain("~");
   });
 
   it("combina etapa e filtro de alto match sem resetar o status ativo", () => {
@@ -321,6 +349,20 @@ describe("detalhe da vaga", () => {
       const trailSaveStep = within(trail).getByRole("button", { name: "Salva" });
       expect(screen.getAllByRole("button", { name: /^(Salvar|Salva)$/ })).toEqual([trailSaveStep]);
     }
+  });
+
+  it("exibe SalaryBadge detalhado na ficha com explicação honesta da estimativa Gemini", () => {
+    renderDetail({
+      job: { ...job, salary: "", salary_info: geminiSalaryInfo },
+    });
+    const detailBadge = document.querySelector('[data-salary-badge="detailed"]');
+    expect(detailBadge).not.toBeNull();
+    expect(detailBadge).toHaveTextContent("~R$ 8.000 – R$ 11.000");
+    expect(detailBadge).toHaveTextContent("PJ");
+    expect(detailBadge).toHaveTextContent("Est. Gemini");
+    expect(
+      screen.getByText("Estimativa baseada no escopo de RAG, LLMs e senioridade Pleno.")
+    ).toBeInTheDocument();
   });
 
   it("fecha no botão Fechar", () => {

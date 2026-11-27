@@ -263,7 +263,9 @@ class JobSearchPipeline:
         if modality not in VALID_MODALITIES:
             modality = "nao_informado"
         seniority = str(payload.get("seniority") or "junior").strip()
-        salary = str(payload.get("salary") or "").strip() or extract_salary(description)
+        salary = str(payload.get("salary") or "").strip() or extract_salary(
+            description, require_context=True
+        )
         tracks = resolve_tracks(resolve_preferences(self.profile.get("preferences")).tracks)
         tags = extract_tags(f"{title}\n{description}", tracks)
 

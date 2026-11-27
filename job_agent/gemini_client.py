@@ -20,6 +20,7 @@ from job_agent.http_security import (
 )
 from job_agent.models import LEVEL_LABELS, JobAnalysis, RawJob
 from job_agent.profile_prefs import resolve_preferences
+from job_agent.salary_estimator import sanitize_gemini_salary_estimate
 from job_agent.search_plan import SearchPlan, build_search_plan
 from job_agent.tracks import get_tracks, resolve_tracks
 
@@ -455,7 +456,10 @@ class GeminiClient:
             "- strengths: até 6 pontos fortes do candidato para esta vaga.\n"
             "- gaps: até 5 lacunas ou requisitos da vaga acima do nível atual dele.\n"
             "- cv_tips: até 4 dicas práticas para adaptar o currículo ou portfólio antes de aplicar.\n"
-            "- pitch: mensagem curta (3 a 4 frases, pronta para LinkedIn/Gupy/e-mail) apresentando o candidato para o recrutador desta vaga."
+            "- pitch: mensagem curta (3 a 4 frases, pronta para LinkedIn/Gupy/e-mail) apresentando o candidato para o recrutador desta vaga.\n"
+            "- salary_estimate (opcional): se a vaga não informar salário explícito, estime uma faixa mensal realista "
+            "(min, max inteiros com max > min, currency em BRL/USD/EUR, regime em clt/pj/estagio/nao_informado e rationale curto em 1 frase em PT-BR). "
+            "Ignore benefícios como VR/VA e não invente valores absurdos."
         )
 
         user_prompt = (
@@ -497,6 +501,16 @@ class GeminiClient:
                             "items": {"type": "STRING"},
                         },
                         "pitch": {"type": "STRING"},
+                        "salary_estimate": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "min": {"type": "INTEGER"},
+                                "max": {"type": "INTEGER"},
+                                "currency": {"type": "STRING"},
+                                "regime": {"type": "STRING"},
+                                "rationale": {"type": "STRING"},
+                            },
+                        },
                     },
                     "required": [
                         "match_score",
@@ -527,6 +541,7 @@ class GeminiClient:
             gaps=_clean_model_list(parsed.get("gaps"), 5),
             cv_tips=_clean_model_list(parsed.get("cv_tips"), 4),
             pitch=_clean_model_text(parsed.get("pitch"), 1500),
+            salary_estimate=sanitize_gemini_salary_estimate(parsed.get("salary_estimate")),
         )
 
     def extract_profile(

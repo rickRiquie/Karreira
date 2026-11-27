@@ -178,11 +178,17 @@ class TestJobDatabase(unittest.TestCase):
         self.assertEqual(jobs["fp1"]["status"], "aplicada")
         self.assertEqual(jobs["fp1"]["notes"], "minha nota")
         self.assertEqual(jobs["fp1"]["track"], "")
+        self.assertEqual(jobs["fp1"]["position"], 0)
         self.assertEqual(jobs["fp2"]["modality"], "presencial")
+        self.assertEqual(jobs["fp2"]["position"], 0)
         conn = sqlite3.connect(legacy_path)
         columns = [row[1] for row in conn.execute("PRAGMA table_info(jobs)")]
+        indexes = {row[1] for row in conn.execute("PRAGMA index_list(jobs)")}
         conn.close()
         self.assertEqual(columns.count("track"), 1)
+        self.assertEqual(columns.count("position"), 1)
+        self.assertEqual(columns.count("ai_salary_json"), 1)
+        self.assertIn("idx_jobs_status_pos", indexes)
 
     def test_list_jobs_filters_by_track(self) -> None:
         self.db.upsert_job({"source": "gupy", "title": "A", "company": "X", "url": "https://a.io/1", "track": "backend-node"})
@@ -210,6 +216,164 @@ class TestJobDatabase(unittest.TestCase):
         md = export_markdown([{"title": "Dev", "company": "X", "modality": "hibrido", "location": "Recife - PE"}], {})
         self.assertIn("Híbrido · Recife - PE", md)
         self.assertNotIn("Santos", md)
+
+    def _insert_sample_job(self, idx: int, score: int, status: str = "nova") -> int:
+        job_id, _ = self.db.upsert_job(
+            {
+                "source": "gupy",
+                "title": f"Vaga {idx}",
+                "company": f"Empresa {idx}",
+                "url": f"https://empresa{idx}.gupy.io/jobs/{idx}",
+                "match_score": score,
+            }
+        )
+        if status != "nova":
+            self.db.update_job_user_fields(job_id, status=status)
+        return job_id
+
+    def test_manual_sort_and_intra_column_reorder(self) -> None:
+        id_low = self._insert_sample_job(1, score=50)
+        id_mid = self._insert_sample_job(2, score=75)
+        id_high = self._insert_sample_job(3, score=95)
+
+        # Sem posição manual, sort="manual" cai para match_score DESC
+        initial = [j["id"] for j in self.db.list_jobs(status="nova", sort="manual")]
+        self.assertEqual(initial, [id_high, id_mid, id_low])
+
+        # Reordenação intra-coluna coloca id_low primeiro e id_high por último
+        updated = self.db.reorder_jobs(id_low, "nova", [id_low, id_mid, id_high])
+        assert updated is not None
+        self.assertEqual(updated["position"], 1)
+        self.assertEqual(updated["status"], "nova")
+
+        reordered = self.db.list_jobs(status="nova", sort="manual")
+        self.assertEqual([j["id"] for j in reordered], [id_low, id_mid, id_high])
+        self.assertEqual([j["position"] for j in reordered], [1, 2, 3])
+
+        # Nova vaga sem posição (position=0) aparece depois das posicionadas (>0)
+        id_fresh = self._insert_sample_job(4, score=100)
+        with_fresh = [j["id"] for j in self.db.list_jobs(status="nova", sort="manual")]
+        self.assertEqual(with_fresh, [id_low, id_mid, id_high, id_fresh])
+
+    def test_reorder_cross_column_exact_position_and_ignores_foreign_ids(self) -> None:
+        s1 = self._insert_sample_job(1, score=90, status="salva")
+        s2 = self._insert_sample_job(2, score=80, status="salva")
+        moved = self._insert_sample_job(3, score=70, status="nova")
+        other_nova = self._insert_sample_job(4, score=60, status="nova")
+
+        # Envia other_nova (que pertence a "nova") na lista de "salva": não pode alterar status dele
+        updated = self.db.reorder_jobs(moved, "salva", [s1, moved, other_nova, s2])
+        assert updated is not None
+        self.assertEqual(updated["status"], "salva")
+        self.assertEqual(updated["position"], 2)
+
+        salvas = self.db.list_jobs(status="salva", sort="manual")
+        self.assertEqual([j["id"] for j in salvas], [s1, moved, s2])
+        self.assertEqual([j["position"] for j in salvas], [1, 2, 3])
+
+        untouched = self.db.get_job(other_nova)
+        assert untouched is not None
+        self.assertEqual(untouched["status"], "nova")
+        self.assertEqual(untouched["position"], 0)
+
+    def test_reorder_preserves_hidden_filtered_cards_relative_order(self) -> None:
+        a = self._insert_sample_job(1, score=90, status="salva")
+        b = self._insert_sample_job(2, score=80, status="salva")
+        c = self._insert_sample_job(3, score=70, status="salva")
+        d = self._insert_sample_job(4, score=60, status="salva")
+
+        # Simula Kanban filtrado exibindo apenas [a, c] e usuário movendo c antes de a
+        self.db.reorder_jobs(c, "salva", [c, a])
+        salvas = self.db.list_jobs(status="salva", sort="manual")
+        self.assertEqual([j["id"] for j in salvas], [c, a, b, d])
+        self.assertEqual([j["position"] for j in salvas], [1, 2, 3, 4])
+
+    def test_update_user_fields_resets_position_only_when_status_changes(self) -> None:
+        a = self._insert_sample_job(1, score=80, status="nova")
+        b = self._insert_sample_job(2, score=70, status="nova")
+        self.db.reorder_jobs(b, "nova", [b, a])
+        self.assertEqual(self.db.get_job(b)["position"], 1)
+
+        # Alterar apenas notes ou reenviar o mesmo status preserva position
+        same_status = self.db.update_job_user_fields(b, status="nova", notes="anotação")
+        assert same_status is not None
+        self.assertEqual(same_status["position"], 1)
+
+        only_notes = self.db.update_job_user_fields(b, notes="outra anotação")
+        assert only_notes is not None
+        self.assertEqual(only_notes["position"], 1)
+
+        # Trocar de status reseta position para 0
+        moved = self.db.update_job_user_fields(b, status="salva")
+        assert moved is not None
+        self.assertEqual(moved["status"], "salva")
+        self.assertEqual(moved["position"], 0)
+
+    def test_reorder_jobs_validation_and_missing_id(self) -> None:
+        j1 = self._insert_sample_job(1, score=80)
+        self.assertIsNone(self.db.reorder_jobs(99999, "nova", [99999]))
+        with self.assertRaises(ValueError):
+            self.db.reorder_jobs(j1, "status_invalido", [j1])
+        with self.assertRaises(ValueError):
+            self.db.reorder_jobs(True, "nova", [1])  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            self.db.reorder_jobs(j1, "nova", [])
+        with self.assertRaises(ValueError):
+            self.db.reorder_jobs(j1, "nova", [j1, j1])
+        with self.assertRaises(ValueError):
+            self.db.reorder_jobs(j1, "nova", [j1, True])  # type: ignore[list-item]
+        with self.assertRaises(ValueError):
+            self.db.reorder_jobs(j1, "nova", [j1 + 1])
+        with self.assertRaises(ValueError):
+            self.db.reorder_jobs(j1, "nova", list(range(1, 1002)))
+
+    def test_ai_salary_json_persisted_preserved_and_samples_listed(self) -> None:
+        job_id, _ = self.db.upsert_job(
+            {
+                "source": "gupy",
+                "title": "Dev Python Pleno",
+                "company": "Alpha",
+                "url": "https://alpha.gupy.io/jobs/77",
+                "salary": "R$ 8.000 - R$ 10.000",
+                "track": "backend-python",
+                "seniority": "pleno",
+                "modality": "remoto",
+            }
+        )
+        est = {"min": 8500, "max": 11000, "currency": "BRL", "regime": "clt", "rationale": "Faixa de mercado."}
+        self.db.update_job_analysis(
+            job_id,
+            JobAnalysis(
+                match_score=88,
+                analysis_source="gemini",
+                summary="Bom alinhamento",
+                salary_estimate=est,
+            ),
+        )
+        saved = self.db.get_job(job_id)
+        assert saved is not None
+        self.assertIn("8500", saved["ai_salary_json"])
+
+        # Re-upsert heurístico não pode apagar ai_salary_json do Gemini
+        self.db.upsert_job(
+            {
+                "source": "gupy",
+                "title": "Dev Python Pleno",
+                "company": "Alpha",
+                "url": "https://alpha.gupy.io/jobs/77/",
+                "analysis_source": "heuristic",
+                "ai_salary_json": "",
+            }
+        )
+        after = self.db.get_job(job_id)
+        assert after is not None
+        self.assertIn("8500", after["ai_salary_json"])
+
+        # list_salary_samples retorna apenas vagas com salary não vazio
+        self.db.upsert_job({"source": "gupy", "title": "Sem Salário", "company": "Beta", "url": "https://b.io/1", "salary": ""})
+        samples = self.db.list_salary_samples()
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(samples[0]["salary"], "R$ 8.000 - R$ 10.000")
 
 
 if __name__ == "__main__":

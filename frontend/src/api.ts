@@ -90,6 +90,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  reorderJobs: (payload: { job_id: number; status: JobStatus; ordered_ids: number[] }) =>
+    apiFetch<{ job: Job; stats: Stats }>("/api/jobs/reorder", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   deleteJob: (id: number) =>
     apiFetch<{ deleted: boolean; stats: Stats }>(`/api/jobs/${id}`, {
       method: "DELETE",

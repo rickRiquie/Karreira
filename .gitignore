@@ -29,3 +29,8 @@ build/
 *.egg-info/
 frontend/node_modules/
 frontend/dist/
+
+# Currículos e qualquer arquivo pessoal local (nunca versionar)
+data/*
+!data/.gitkeep
+/*.docx

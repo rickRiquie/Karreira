@@ -21,6 +21,7 @@ import {
 } from "../utils";
 import { avatarFor, FIT_TEXT, scoreTone } from "./brand";
 import { CandidacyTrail } from "./CandidacyTrail";
+import { SalaryBadge } from "./SalaryBadge";
 import { AnalysisOriginBadge, ScoreRing } from "./ScoreRing";
 
 type CopilotTab = "summary" | "gaps" | "cv" | "pitch";
@@ -205,19 +206,19 @@ export function JobDetail({
 
   return (
     <section aria-label="Detalhe da vaga" className="space-y-5">
-      {/* Cabeçalho da Ficha */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      {/* Cabeçalho de decisão */}
+      <div className="flex flex-wrap items-start justify-between gap-3.5">
         <div className="flex items-start gap-3.5 min-w-0 flex-1">
           <span
             aria-hidden="true"
-            className="w-12 h-12 rounded-xl flex items-center justify-center font-extrabold text-sm shrink-0"
+            className="w-11 h-11 rounded-xl border border-[var(--k-border-subtle)] flex items-center justify-center font-bold text-xs shrink-0"
             style={{ backgroundColor: avatar.bg, color: avatar.fg }}
           >
             {avatar.initials}
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
-              <span className="font-bold text-[var(--k-primary-text)]">{job.company}</span>
+              <span className="font-semibold text-[var(--k-ink-2)]">{job.company}</span>
               <span className="text-[var(--k-ink-muted)]">
                 {[place !== "Não informado" ? place : "", sourceLabel, postedLabel]
                   .filter(Boolean)
@@ -225,16 +226,11 @@ export function JobDetail({
                   .join(" ")}
               </span>
             </div>
-            <h2 className="text-lg sm:text-[21px] font-bold leading-snug text-[var(--k-ink)] mt-0.5 mb-0">
+            <h2 className="text-xl sm:text-[1.375rem] font-bold leading-snug tracking-[-0.02em] text-[var(--k-ink)] mt-1 mb-0">
               {job.title}
             </h2>
-            <div className="flex flex-wrap items-center gap-1.5 mt-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 mt-2.5 text-xs">
               <AnalysisOriginBadge source={job.analysis_source} />
-              {job.salary?.trim() && (
-                <span className="px-2.5 py-0.5 rounded-full font-semibold bg-[var(--k-warm-soft)] text-[var(--k-warm-text)]">
-                  {job.salary.trim()}
-                </span>
-              )}
               {level && (
                 <span className="px-2.5 py-0.5 rounded-full bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]">
                   {level}
@@ -246,6 +242,15 @@ export function JobDetail({
                 </span>
               )}
             </div>
+            {(job.salary_info?.display?.trim() || job.salary?.trim()) && (
+              <div className="mt-2.5">
+                <SalaryBadge
+                  salaryInfo={job.salary_info}
+                  fallbackSalary={job.salary}
+                  variant="detailed"
+                />
+              </div>
+            )}
           </div>
         </div>
 
@@ -254,7 +259,7 @@ export function JobDetail({
             <button
               type="button"
               onClick={() => onChangeStatus(job.id, job.status === "salva" ? "nova" : "salva")}
-              className={`k-press min-h-10 px-3.5 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border ${
+              className={`k-press min-h-11 sm:min-h-10 px-3.5 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border ${
                 job.status === "salva"
                   ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
                   : "bg-[var(--k-surface-2)] border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)]"
@@ -275,7 +280,7 @@ export function JobDetail({
               href={link}
               target="_blank"
               rel="noopener noreferrer"
-              className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] no-underline"
+              className="k-press min-h-11 sm:min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] no-underline"
             >
               Ver vaga <ExternalLink size={14} strokeWidth={1.9} aria-hidden="true" />
             </a>
@@ -287,7 +292,7 @@ export function JobDetail({
             onClick={onClose}
             className={`k-press ${
               inDrawer ? "inline-flex" : "inline-flex lg:hidden"
-            } min-w-10 min-h-10 rounded-full items-center justify-center cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)]`}
+            } min-w-11 min-h-11 sm:min-w-10 sm:min-h-10 rounded-full items-center justify-center cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)]`}
           >
             <X size={16} strokeWidth={1.9} aria-hidden="true" />
           </button>
@@ -346,7 +351,7 @@ export function JobDetail({
                   {FIT_TEXT[tone]}
                 </span>
                 {!isGemini && (
-                  <span className="text-[11px] sm:text-center text-[var(--k-ink-muted)] leading-snug">
+                  <span className="text-[0.6875rem] sm:text-center text-[var(--k-ink-muted)] leading-snug">
                     Leitura local (sem IA)
                   </span>
                 )}
@@ -590,14 +595,14 @@ export function JobDetail({
       )}
 
       {/* Sobre a vaga & Anotações com Auto-save */}
-      <div className={`grid grid-cols-1 ${inDrawer ? "" : "lg:grid-cols-12"} gap-5 pt-1`}>
+      <div className={`grid grid-cols-1 ${inDrawer ? "" : "lg:grid-cols-12"} gap-5 pt-5 border-t border-[var(--k-border-subtle)]`}>
         {job.description && (
-          <div className={`${inDrawer ? "" : "lg:col-span-7"} space-y-2`}>
+          <div className={`${inDrawer ? "" : "lg:col-span-7"} space-y-2.5`}>
             <h3 className="text-xs font-bold text-[var(--k-ink-2)] m-0">
               Sobre a vaga
             </h3>
             <p
-              className={`text-sm leading-relaxed text-[var(--k-ink-2)] whitespace-pre-line m-0 max-w-[68ch] ${
+              className={`text-sm leading-relaxed text-[var(--k-ink-2)] whitespace-pre-line m-0 max-w-[65ch] ${
                 descExpanded ? "" : "line-clamp-8"
               }`}
             >
@@ -615,12 +620,12 @@ export function JobDetail({
           </div>
         )}
 
-        <div className={`${job.description && !inDrawer ? "lg:col-span-5" : "lg:col-span-12"} space-y-2.5`}>
+        <div className={`${job.description && !inDrawer ? "lg:col-span-5" : "lg:col-span-12"} rounded-2xl p-4 bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] space-y-2.5 self-start`}>
           <div className="flex items-center justify-between gap-2">
             <label htmlFor={`${tabsBaseId}-notes`} className="text-xs font-bold text-[var(--k-ink-2)]">
               Suas anotações
             </label>
-            <span className="text-[11px] text-[var(--k-ink-muted)]" aria-live="polite">
+            <span className="text-[0.6875rem] text-[var(--k-ink-muted)]" aria-live="polite">
               {noteState === "saving"
                 ? "Salvando..."
                 : noteState === "saved"

@@ -468,25 +468,227 @@ def extract_tags(text: str, tracks: list[Track] | tuple[Track, ...] | None = Non
     return tags
 
 
-_AMOUNT = r"\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})?(?:\s*[kK])?"
-_SALARY_PATTERNS = (
+# Quantificadores limitados + bordas (?<!\d)/(?!\d): evita varredura quadrática (ReDoS) em
+# sequências longas de dígitos vindas de descrições raspadas.
+_AMOUNT = r"(?<!\d)(?:\d{1,3}(?:[.,]\d{3}){1,4}(?:[.,]\d{1,2})?|\d{1,9}(?:[.,]\d{1,2})?)(?!\d)(?:\s*[kK])?"
+SALARY_MAX_PARSE_CHARS = 20000
+_SALARY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # R$ 4.000 | R$ 4.000 - R$ 6.000 | R$ 5k
-    rf"R\$\s*{_AMOUNT}(?:\s*(?:-|a|até)\s*R?\$?\s*{_AMOUNT})?",
-    # US$ 5,000 | USD 4k - 6k | $4k-$6k | € 3.500 | EUR 3500 | 3.500 €
-    rf"(?:US\$|USD|EUR|€|\$)\s*{_AMOUNT}(?:\s*(?:-|a|até|to)\s*(?:US\$|USD|EUR|€|\$)?\s*{_AMOUNT})?",
-    rf"{_AMOUNT}\s*(?:€|\bEUR\b|\bUSD\b)",
-    r"\b\d{1,2}\s*[kK]\s*(?:-|a|até)\s*\d{1,2}\s*[kK]\b",
+    (
+        "BRL",
+        re.compile(
+            rf"R\$\s*(?P<v1>{_AMOUNT})(?:\s*(?:-|–|—|a|até|ate)\s*R?\$?\s*(?P<v2>{_AMOUNT}))?",
+            re.IGNORECASE,
+        ),
+    ),
+    # € 3.500 | EUR 3500
+    (
+        "EUR",
+        re.compile(
+            rf"(?:EUR|€)\s*(?P<v1>{_AMOUNT})(?:\s*(?:-|–|—|a|até|ate|to)\s*(?:EUR|€)?\s*(?P<v2>{_AMOUNT}))?",
+            re.IGNORECASE,
+        ),
+    ),
+    # 3.500 € | 3500 EUR
+    (
+        "EUR",
+        re.compile(
+            rf"(?P<v1>{_AMOUNT})(?:\s*(?:-|–|—|a|até|ate|to)\s*(?P<v2>{_AMOUNT}))?\s*(?:€|\bEUR\b)",
+            re.IGNORECASE,
+        ),
+    ),
+    # US$ 5,000 | USD 4k - 6k | $4k-$6k (sem casar o '$' dentro de 'R$')
+    (
+        "USD",
+        re.compile(
+            rf"(?:US\$|\bUSD\b|(?<![A-Za-z])\$)\s*(?P<v1>{_AMOUNT})(?:\s*(?:-|–|—|a|até|ate|to)\s*(?:US\$|\bUSD\b|(?<![A-Za-z])\$)?\s*(?P<v2>{_AMOUNT}))?",
+            re.IGNORECASE,
+        ),
+    ),
+    # 5000 USD
+    (
+        "USD",
+        re.compile(
+            rf"(?P<v1>{_AMOUNT})(?:\s*(?:-|–|—|a|até|ate|to)\s*(?P<v2>{_AMOUNT}))?\s*\bUSD\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # 4k - 6k
+    (
+        "BRL",
+        re.compile(
+            r"\b(?P<v1>\d{1,2}(?:[.,]\d)?\s*[kK])\s*(?:-|–|—|a|até|ate)\s*(?P<v2>\d{1,2}(?:[.,]\d)?\s*[kK])\b"
+        ),
+    ),
 )
 
+_SALARY_BENEFIT_CONTEXT_RE = re.compile(
+    r"\b(?:va|vr|vt|vale[\s-]*(?:refeicao|alimentacao|transporte|cultura|home)|"
+    r"auxilio|ajuda\s+de\s+custo|gympass|wellhub|totalpass|plano\s+(?:de\s+)?(?:saude|odonto)|"
+    r"plano\s+odontologico|convenio|desconto|bonus|plr|ppr|reembolso|beneficio|beneficios|"
+    r"cesta\s+basica|creche|voucher|cartao\s+(?:caju|flash|swile|beneficio)|caju|flash|swile|"
+    r"ifood\s+beneficios|home\s+office|teletrabalho|diaria|estacionamento|combustivel|"
+    r"seguro\s+de\s+vida|cashback|taxa|multa|assinatura|mensalidade|ingresso|"
+    r"ticket|alelo|sodexo|pluxee|vr\s+beneficios)\b"
+)
+_SALARY_POSITIVE_CONTEXT_RE = re.compile(
+    r"\b(?:salario|remuneracao|faixa\s+salarial|pretensao|bolsa(?:[\s-]*auxilio)?|"
+    r"vencimento|compensation|salary|pay(?:\s+range)?|base\s+pay|ganhos)\b"
+)
+# Contexto exigido para aceitar um valor solto em texto livre (descrição) como salário.
+_SALARY_DESC_CONTEXT_BEFORE_RE = re.compile(
+    r"\b(?:salario|salarial|remuneracao|pretensao|bolsa|vencimento|compensation|salary|"
+    r"pay(?:\s+range)?|base\s+pay|ganhos?|proventos|honorarios|"
+    r"valor\s+(?:de\s+referencia|hora|mensal|bruto|da\s+hora)|ctc|ote)\b"
+)
+_SALARY_DESC_CONTEXT_AFTER_RE = re.compile(
+    r"^[^.;|\n]{0,40}?\b(?:salario|bruto|liquido|clt|pj|salary|gross|compensation)\b"
+)
+_SALARY_HOURLY_RE = re.compile(
+    r"^\s*(?:/\s*(?:h|hr|hora|hour)\b|(?:por|p/)\s*hora\b|per\s+hour\b|hourly\b)",
+    re.IGNORECASE,
+)
+_SALARY_DAILY_RE = re.compile(
+    r"^\s*(?:/\s*(?:dia|day|d)\b|(?:por|ao|p/)\s*dia\b|diari[ao]\b|per\s+day\b|daily\b)",
+    re.IGNORECASE,
+)
+_SALARY_MAGNITUDE_RE = re.compile(
+    r"^(?:[mMbBtT]\b|MM\b|\s*(?:mi(?:lh(?:ão|ao|ões|oes))?|bi(?:lh(?:ão|ao|ões|oes))?|million|billion)\b)",
+    re.IGNORECASE,
+)
+_SALARY_ESTAGIO_RE = re.compile(r"\b(?:estagio|estagiari[oa]|bolsa[\s-]*auxilio|intern(?:ship)?)\b")
 
-def extract_salary(text: str) -> str:
-    """Extrai faixa salarial em reais, dólares ou euros, se presente."""
+
+def _parse_salary_amount(token: str) -> float | None:
+    raw = (token or "").strip().replace(" ", "")
+    if not raw:
+        return None
+    mult = 1000.0 if raw[-1] in ("k", "K") else 1.0
+    if mult > 1.0:
+        raw = raw[:-1].strip()
+    if not raw:
+        return None
+    if "." in raw and "," in raw:
+        ld, lc = raw.rfind("."), raw.rfind(",")
+        if lc > ld:
+            dec = raw[lc + 1 :]
+            if not (1 <= len(dec) <= 2 and dec.isdigit()):
+                return None
+            norm = raw[:lc].replace(".", "") + "." + dec
+        else:
+            dec = raw[ld + 1 :]
+            if not (1 <= len(dec) <= 2 and dec.isdigit()):
+                return None
+            norm = raw[:ld].replace(",", "") + "." + dec
+    elif "," in raw:
+        if re.fullmatch(r"\d{1,3}(?:,\d{3})+", raw):
+            norm = raw.replace(",", "")
+        elif re.fullmatch(r"\d+,\d{1,2}", raw):
+            norm = raw.replace(",", ".")
+        else:
+            return None
+    elif "." in raw:
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw):
+            norm = raw.replace(".", "")
+        elif re.fullmatch(r"\d+\.\d{1,2}", raw):
+            norm = raw
+        else:
+            return None
+    elif raw.isdigit():
+        norm = raw
+    else:
+        return None
+    try:
+        val = float(norm) * mult
+    except ValueError:
+        return None
+    return val if val > 0 else None
+
+
+def _preceded_by_benefit(text: str, start: int) -> bool:
+    window = text[max(0, start - 55) : start]
+    for sep in ("\n", "•", "|", ";"):
+        if sep in window:
+            window = window.rsplit(sep, 1)[-1]
+    norm = normalize_text(window)
+    benefits = list(_SALARY_BENEFIT_CONTEXT_RE.finditer(norm))
+    if not benefits:
+        return False
+    salaries = list(_SALARY_POSITIVE_CONTEXT_RE.finditer(norm))
+    # `end >= benefício` cobre "bolsa auxílio" (o termo de salário contém o "auxílio").
+    return not (salaries and salaries[-1].end() >= benefits[-1].end())
+
+
+def has_salary_context(text: str, start: int, end: int) -> bool:
+    """Palavra de salário antes do valor (mesma frase) ou logo depois; valor por hora também conta."""
+    window = text[max(0, start - 120) : start]
+    before = window
+    for sep in (". ", ";", "|", "•"):
+        if sep in before:
+            before = before.rsplit(sep, 1)[-1]
+    if _SALARY_DESC_CONTEXT_BEFORE_RE.search(normalize_text(before)):
+        return True
+    # Valor no começo da linha/item ("Remuneração e benefícios:\n• R$ 6.000"): vale o título da
+    # linha anterior só se for cabeçalho de seção (termina em ":" ou começa com "#").
+    *previous_lines, current_line = window.split("\n")
+    if not current_line.strip(" \t-*•–"):
+        filled = [line.strip() for line in previous_lines if line.strip()]
+        heading = filled[-1] if filled else ""
+        is_heading = heading.endswith(":") or heading.startswith("#")
+        if is_heading and _SALARY_DESC_CONTEXT_BEFORE_RE.search(normalize_text(heading)):
+            return True
+    after = text[end : end + 60]
+    if _SALARY_HOURLY_RE.search(after):
+        return True
+    return bool(_SALARY_DESC_CONTEXT_AFTER_RE.search(normalize_text(after)))
+
+
+def extract_salary(text: str, *, require_context: bool = False) -> str:
+    """Extrai faixa salarial plausível em reais, dólares ou euros, ignorando benefícios e ruído.
+
+    `require_context=True` é para texto livre (descrição): exige palavra de salário por perto e
+    ignora o padrão sem moeda (`20k-40k`), que costuma ser número de usuários ou faturamento.
+    """
     if not text:
         return ""
-    for pattern in _SALARY_PATTERNS:
-        match = re.search(pattern, text)
-        if match:
-            return " ".join(match.group(0).split())
+    text = text[:SALARY_MAX_PARSE_CHARS]
+    is_estagio = bool(_SALARY_ESTAGIO_RE.search(normalize_text(text)))
+    candidates: list[tuple[int, str, re.Match[str]]] = []
+    for index, (currency, pattern) in enumerate(_SALARY_PATTERNS):
+        if require_context and index == len(_SALARY_PATTERNS) - 1:
+            continue  # padrão `4k - 6k` sem moeda
+        for match in pattern.finditer(text):
+            candidates.append((match.start(), currency, match))
+    candidates.sort(key=lambda item: item[0])
+
+    for start, currency, match in candidates:
+        if _preceded_by_benefit(text, start):
+            continue
+        if require_context and not has_salary_context(text, start, match.end()):
+            continue
+        suffix = text[match.end() : match.end() + 24]
+        if _SALARY_DAILY_RE.search(suffix) or _SALARY_MAGNITUDE_RE.search(suffix):
+            continue
+        v1 = _parse_salary_amount(match.group("v1"))
+        if v1 is None:
+            continue
+        v2_raw = match.group("v2")
+        v2 = _parse_salary_amount(v2_raw) if v2_raw else v1
+        if v2 is None:
+            continue
+        low, high = (v1, v2) if v1 <= v2 else (v2, v1)
+
+        hourly_match = _SALARY_HOURLY_RE.search(suffix)
+        if hourly_match:
+            h_min, h_max = (15.0, 600.0) if currency == "BRL" else (8.0, 250.0)
+            if not (h_min <= low <= h_max and h_min <= high <= h_max):
+                continue
+            return " ".join((match.group(0) + hourly_match.group(0)).split())
+
+        floor = (600.0 if is_estagio else 1500.0) if currency == "BRL" else 500.0
+        if low < floor:
+            continue
+        return " ".join(match.group(0).split())
     return ""
 
 
@@ -567,7 +769,7 @@ def evaluate_filters(
     if modality is None:
         return False, reason, {}
 
-    salary = raw_job.salary.strip() or extract_salary(raw_job.description)
+    salary = raw_job.salary.strip() or extract_salary(raw_job.description, require_context=True)
     location = raw_job.location.strip() or location_label
 
     metadata = {

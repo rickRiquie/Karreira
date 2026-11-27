@@ -91,7 +91,7 @@ export function SettingsScreen({ settings, onSave, onTest, onClearKey }: Setting
     <div className="space-y-5 max-w-3xl mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-[22px] font-bold text-[var(--k-ink)] m-0">
+          <h1 className="text-xl sm:text-[1.375rem] font-bold text-[var(--k-ink)] m-0">
             Ajustes e integrações
           </h1>
           <p className="text-xs text-[var(--k-ink-muted)] mt-1 mb-0">

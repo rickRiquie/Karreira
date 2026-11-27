@@ -67,7 +67,7 @@ export function CandidacyTrail({
           <button
             type="button"
             onClick={() => onChangeStatus(job.id, ignored ? "nova" : "ignorada")}
-            className="k-press min-h-8 px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-strong)] whitespace-nowrap"
+            className="k-press min-h-10 sm:min-h-8 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-strong)] whitespace-nowrap"
           >
             {ignored ? "Reativar vaga" : "Ignorar vaga"}
           </button>
@@ -119,7 +119,7 @@ export function CandidacyTrail({
                   )}
                 </span>
                 <span
-                  className={`text-[11px] sm:text-xs leading-tight text-center ${
+                  className={`text-[0.6875rem] sm:text-xs leading-tight text-center ${
                     current
                       ? "font-bold"
                       : reached

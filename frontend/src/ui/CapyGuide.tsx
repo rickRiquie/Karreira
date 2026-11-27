@@ -153,10 +153,10 @@ export function CapyGuide({ k }: { k: KarreiraState }) {
     <section
       aria-label="Capivara guia"
       data-mood={effectiveMood}
-      className="k-panel px-3 sm:px-4 py-2 flex items-center gap-3 overflow-hidden"
+      className="k-panel px-3.5 py-2 flex items-center gap-3 overflow-hidden"
     >
-      <div className="w-15 h-15 sm:w-[68px] sm:h-[68px] shrink-0 rounded-xl bg-[var(--k-surface-2)] flex items-center justify-center overflow-hidden">
-        <CapyMascot pose={pose} alt={ALT[effectiveMood]} size={68} className="!w-full !h-full" />
+      <div className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-xl bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] flex items-center justify-center overflow-hidden">
+        <CapyMascot pose={pose} alt={ALT[effectiveMood]} size={56} className="!w-full !h-full" />
       </div>
 
       <div className="flex-1 min-w-0" role="status" aria-live="polite">

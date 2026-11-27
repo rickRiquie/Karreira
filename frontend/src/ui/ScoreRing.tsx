@@ -19,7 +19,7 @@ export function ScoreRing({
       <span
         role="img"
         aria-label={`Nota ${value} de 100`}
-        className={`k-mono text-[15px] leading-none font-semibold tabular-nums ${
+        className={`k-mono text-[0.9375rem] leading-none font-semibold tabular-nums ${
           hot ? "text-[var(--k-primary-text)]" : "text-[var(--k-ink-2)]"
         }`}
       >
@@ -58,7 +58,7 @@ export function ScoreRing({
       <span
         aria-hidden="true"
         className="k-mono absolute inset-0 flex flex-col items-center justify-center leading-none font-bold text-[var(--k-ink)]"
-        style={{ fontSize: size >= 70 ? 19 : size >= 50 ? 14 : 12 }}
+        style={{ fontSize: size >= 70 ? "1.1875rem" : size >= 50 ? "0.875rem" : "0.75rem" }}
       >
         {value}
       </span>
@@ -83,7 +83,7 @@ export function AnalysisOriginBadge({
           : "Nota calculada localmente pelas tecnologias da trilha"
       }
       className={`inline-flex items-center gap-1 whitespace-nowrap text-[var(--k-ink-muted)] ${
-        compact ? "text-[10px]" : "text-[11px] font-medium"
+        compact ? "text-[0.625rem]" : "text-[0.6875rem] font-medium"
       }`}
     >
       {isAi ? (

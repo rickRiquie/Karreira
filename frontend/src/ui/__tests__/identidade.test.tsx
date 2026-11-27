@@ -143,8 +143,16 @@ describe("carimbos", () => {
     expect(screen.getByText("22 nov 2026")).toBeInTheDocument();
   });
 
-  it("card da lista mostra o carimbo pequeno do andamento", () => {
-    render(<JobRow job={{ ...job, status: "entrevista" }} selected={false} index={0} onSelect={vi.fn()} />);
+  it("card da lista mostra o carimbo pequeno do andamento inclusive para Nova", () => {
+    const { rerender } = render(
+      <JobRow job={{ ...job, status: "nova" }} selected={false} index={0} onSelect={vi.fn()} />
+    );
+    const novaStamp = screen.getByLabelText("Carimbo: Nova");
+    expect(novaStamp).toHaveClass("k-stamp", "k-stamp-sm");
+    expect(novaStamp).toHaveAttribute("data-status", "nova");
+    expect(within(novaStamp).getByText("Nova")).toBeInTheDocument();
+
+    rerender(<JobRow job={{ ...job, status: "entrevista" }} selected={false} index={0} onSelect={vi.fn()} />);
     expect(screen.getByText("Entrevista")).toBeInTheDocument();
   });
 });

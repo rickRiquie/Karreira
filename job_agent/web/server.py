@@ -31,10 +31,11 @@ from job_agent.config import (
 from job_agent.db import JobDatabase, normalize_url, utc_now_iso
 from job_agent.exporter import export_csv, export_markdown
 from job_agent.gemini_client import GeminiAPIError, GeminiClient
-from job_agent.models import VALID_SOURCES
+from job_agent.models import VALID_SOURCES, VALID_STATUSES
 from job_agent.pipeline import JobSearchPipeline
 from job_agent.profile_prefs import apply_preference_defaults
 from job_agent.resume_import import ResumeImportError, import_resume
+from job_agent.salary_estimator import build_radar_index, estimate_salary
 from job_agent.sources import SOURCE_REGISTRY
 from job_agent.sources.base import JobSource
 from job_agent.tracks import get_tracks
@@ -68,6 +69,52 @@ CONTENT_SECURITY_POLICY = (
 
 class _UnsupportedMediaTypeError(ValueError):
     """Content-Type não corresponde a application/json."""
+
+
+def _enrich_job_salary(db: JobDatabase, job: dict[str, Any]) -> dict[str, Any]:
+    """Anexa `salary_info` a uma única vaga usando o radar salarial local."""
+    radar = build_radar_index(db.list_salary_samples())
+    return {**job, "salary_info": estimate_salary(job, radar=radar)}
+
+
+def _enrich_jobs_salary(db: JobDatabase, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Anexa `salary_info` a uma lista de vagas carregando o radar local apenas uma vez."""
+    if not jobs:
+        return jobs
+    radar = build_radar_index(db.list_salary_samples())
+    return [{**job, "salary_info": estimate_salary(job, radar=radar)} for job in jobs]
+
+
+def _parse_reorder_payload(body: dict[str, Any]) -> tuple[int, str, list[int]]:
+    """Valida e extrai (job_id, status, ordered_ids) do payload de POST /api/jobs/reorder."""
+    job_id = body.get("job_id")
+    if isinstance(job_id, bool) or not isinstance(job_id, int) or job_id <= 0:
+        raise ValueError("'job_id' deve ser um inteiro positivo.")
+
+    status = body.get("status")
+    if not isinstance(status, str) or status not in VALID_STATUSES:
+        raise ValueError(
+            f"Status inválido '{status}'. Valores válidos: {', '.join(VALID_STATUSES)}"
+        )
+
+    ordered_ids = body.get("ordered_ids")
+    if not isinstance(ordered_ids, list) or not ordered_ids:
+        raise ValueError("'ordered_ids' deve ser uma lista não vazia de inteiros positivos.")
+    if len(ordered_ids) > 1000:
+        raise ValueError("'ordered_ids' excede o limite máximo de 1000 itens.")
+
+    seen: set[int] = set()
+    for item in ordered_ids:
+        if isinstance(item, bool) or not isinstance(item, int) or item <= 0:
+            raise ValueError("'ordered_ids' deve conter apenas inteiros positivos.")
+        if item in seen:
+            raise ValueError("'ordered_ids' não pode conter IDs duplicados.")
+        seen.add(item)
+
+    if job_id not in seen:
+        raise ValueError("'ordered_ids' deve conter o 'job_id' informado.")
+
+    return job_id, status, ordered_ids
 
 
 class _PayloadTooLargeError(ValueError):
@@ -709,7 +756,8 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 except ValueError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
-                self._send_json(HTTPStatus.OK, {"jobs": jobs, "stats": ctx.db.get_stats()})
+                enriched = _enrich_jobs_salary(ctx.db, jobs)
+                self._send_json(HTTPStatus.OK, {"jobs": enriched, "stats": ctx.db.get_stats()})
                 return
 
             if path.startswith("/api/jobs/"):
@@ -721,7 +769,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 if not job:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
                     return
-                self._send_json(HTTPStatus.OK, {"job": job})
+                self._send_json(HTTPStatus.OK, {"job": _enrich_job_salary(ctx.db, job)})
                 return
 
             if path == "/api/search/status":
@@ -890,6 +938,22 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.ACCEPTED, {"started": True, "search": status_data})
                 return
 
+            if path == "/api/jobs/reorder":
+                try:
+                    job_id, status, ordered_ids = _parse_reorder_payload(body)
+                    updated_job = ctx.db.reorder_jobs(job_id, status, ordered_ids)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                if not updated_job:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
+                    return
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"job": _enrich_job_salary(ctx.db, updated_job), "stats": ctx.db.get_stats()},
+                )
+                return
+
             if path == "/api/jobs/prune":
                 settings = load_settings(ctx.env_path)
                 profile = load_profile(ctx.profile_path)
@@ -934,7 +998,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 self._send_json(
                     HTTPStatus.CREATED,
                     {
-                        "job": res["job"],
+                        "job": _enrich_job_salary(ctx.db, res["job"]),
                         "ai_error": res["ai_error"],
                         "stats": ctx.db.get_stats(),
                     },
@@ -965,7 +1029,10 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     safe_err = redact_secrets(str(exc), settings.gemini_api_key)
                     self._send_json(code, {"error": safe_err})
                     return
-                self._send_json(HTTPStatus.OK, {"job": job, "stats": ctx.db.get_stats()})
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"job": _enrich_job_salary(ctx.db, job), "stats": ctx.db.get_stats()},
+                )
                 return
 
             if path == "/api/settings/test-gemini":
@@ -1049,7 +1116,10 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
             if not updated:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
                 return
-            self._send_json(HTTPStatus.OK, {"job": updated, "stats": ctx.db.get_stats()})
+            self._send_json(
+                HTTPStatus.OK,
+                {"job": _enrich_job_salary(ctx.db, updated), "stats": ctx.db.get_stats()},
+            )
 
         def _handle_put(self) -> None:
             if not self._validate_mutation_request():

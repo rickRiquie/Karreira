@@ -2,6 +2,25 @@ export type JobStatus = "nova" | "salva" | "aplicada" | "entrevista" | "ignorada
 
 export type TabKey = "jobs" | "runs" | "profile" | "settings";
 
+export type SalarySource = "reported" | "gemini" | "local_radar" | "local_benchmark";
+export type SalaryCurrency = "BRL" | "USD" | "EUR";
+export type SalaryRegime = "clt" | "pj" | "estagio" | "nao_informado";
+
+export interface SalaryInfo {
+  source: SalarySource;
+  source_label: string;
+  is_estimate: boolean;
+  currency: SalaryCurrency;
+  period: "monthly";
+  min: number | null;
+  max: number | null;
+  display: string;
+  regime: SalaryRegime;
+  regime_label: string;
+  sample_size: number;
+  explanation: string;
+}
+
 export interface Job {
   id: number;
   fingerprint: string;
@@ -13,6 +32,7 @@ export interface Job {
   modality: string;
   seniority: string;
   salary: string;
+  salary_info?: SalaryInfo | null;
   description: string;
   tags: string[];
   match_score: number;
@@ -23,6 +43,7 @@ export interface Job {
   ai_cv_tips: string[];
   ai_pitch: string;
   status: JobStatus;
+  position?: number;
   notes: string;
   published_at: string;
   created_at: string;

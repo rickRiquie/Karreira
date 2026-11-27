@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { DIRECT_SEARCH_SOURCES, STATUS_LABELS } from "./utils";
+import { compareKanbanPosition, DIRECT_SEARCH_SOURCES, STATUS_LABELS } from "./utils";
 import type {
   HealthResponse,
   Job,
@@ -33,6 +33,54 @@ function saveViewMode(mode: ViewMode): void {
   } catch {
     // Armazenamento indisponível em navegação restrita
   }
+}
+
+/** Aplica otimisticamente a nova etapa e ordem 1-based (`1, 2, 3...`) de uma coluna do Kanban em `jobs`. */
+export function applyKanbanReorder(
+  jobs: Job[],
+  jobId: number,
+  targetStatus: JobStatus,
+  orderedIds: number[]
+): Job[] {
+  const posById = new Map<number, number>();
+  orderedIds.forEach((id, idx) => posById.set(id, idx + 1));
+
+  const byId = new Map(jobs.map((j) => [j.id, j]));
+  const orderedTarget: Job[] = [];
+  const seen = new Set<number>();
+
+  for (const id of orderedIds) {
+    const item = byId.get(id);
+    if (!item) continue;
+    seen.add(id);
+    orderedTarget.push({
+      ...item,
+      status: id === jobId ? targetStatus : item.status,
+      position: posById.get(id),
+    });
+  }
+
+  let nextTrailingPos = orderedIds.length + 1;
+  const remaining: Job[] = [];
+  for (const item of jobs) {
+    if (seen.has(item.id)) continue;
+    if (item.id === jobId) {
+      remaining.push({
+        ...item,
+        status: targetStatus,
+        position: nextTrailingPos++,
+      });
+    } else if (item.status === targetStatus && item.position && item.position > 0) {
+      remaining.push({
+        ...item,
+        position: nextTrailingPos++,
+      });
+    } else {
+      remaining.push(item);
+    }
+  }
+
+  return [...orderedTarget, ...remaining];
 }
 
 /** Mensagem de conclusão da busca sem penalizar o modo local com "0 lidas pela IA". */
@@ -148,13 +196,14 @@ export function useKarreira() {
 
   const loadJobs = useCallback(async () => {
     const effectiveStatus = viewMode === "kanban" ? undefined : activeStatus || undefined;
+    const effectiveSort = viewMode === "kanban" ? "manual" : sort;
     const data = await api.listJobs({
       status: effectiveStatus,
       modality: modality || undefined,
       source: source || undefined,
       minScore,
       query: debouncedQuery,
-      sort,
+      sort: effectiveSort,
       track: track || undefined,
     });
     setJobs(data.jobs);
@@ -380,29 +429,192 @@ export function useKarreira() {
     }
   };
 
+  const applyOptimisticStatus = (
+    jobId: number,
+    nextStatus: JobStatus,
+    prevStatus?: JobStatus
+  ) => {
+    setJobs((prev) =>
+      prev.map((j) => (j.id === jobId ? { ...j, status: nextStatus } : j))
+    );
+    setSelectedJob((cur) =>
+      cur?.id === jobId ? { ...cur, status: nextStatus } : cur
+    );
+    if (prevStatus && prevStatus !== nextStatus) {
+      setStats((cur) => {
+        if (!cur) return cur;
+        return {
+          ...cur,
+          by_status: {
+            ...cur.by_status,
+            [prevStatus]: Math.max(0, (cur.by_status[prevStatus] ?? 0) - 1),
+            [nextStatus]: (cur.by_status[nextStatus] ?? 0) + 1,
+          },
+        };
+      });
+    }
+  };
+
   const handleChangeJobStatus = async (jobId: number, status: JobStatus) => {
-    const previous = jobs.find((j) => j.id === jobId)?.status ?? selectedJob?.status;
+    const prevJob =
+      jobs.find((j) => j.id === jobId) ??
+      (selectedJob?.id === jobId ? selectedJob : null);
+    const previous = prevJob?.status;
+    if (previous === status) return;
+    const prevStats = stats;
+
+    // Atualização otimista imediata para o FLIP do Kanban deslizar sem atraso
+    applyOptimisticStatus(jobId, status, previous);
+
     try {
       const res = await api.patchJob(jobId, { status });
       setStats(res.stats);
       setSelectedJob((cur) => (cur?.id === jobId ? res.job : cur));
-      await loadJobs();
+      setJobs((prev) => prev.map((j) => (j.id === jobId ? res.job : j)));
+      if (viewMode !== "kanban") {
+        await loadJobs();
+      }
 
       if (status === "ignorada" && previous && previous !== "ignorada") {
         pushToast("Vaga marcada como ignorada.", "info", {
           label: "Desfazer",
           onClick: () => {
-            void api.patchJob(jobId, { status: previous }).then(async (restored) => {
-              setStats(restored.stats);
-              setSelectedJob((cur) => (cur?.id === jobId ? restored.job : cur));
-              await loadJobs();
-            });
+            const snapshotJob = res.job;
+            const snapshotStats = res.stats;
+            applyOptimisticStatus(jobId, previous, "ignorada");
+            void api
+              .patchJob(jobId, { status: previous })
+              .then(async (restored) => {
+                setStats(restored.stats);
+                setSelectedJob((cur) => (cur?.id === jobId ? restored.job : cur));
+                setJobs((prev) =>
+                  prev.map((j) => (j.id === jobId ? restored.job : j))
+                );
+                if (viewMode !== "kanban") {
+                  await loadJobs();
+                }
+              })
+              .catch((undoErr) => {
+                setJobs((prev) =>
+                  prev.map((j) => (j.id === jobId ? snapshotJob : j))
+                );
+                setSelectedJob((cur) =>
+                  cur?.id === jobId ? snapshotJob : cur
+                );
+                setStats(snapshotStats);
+                pushToast(
+                  undoErr instanceof Error ? undoErr.message : String(undoErr),
+                  "error"
+                );
+              });
           },
         });
       } else {
         pushToast(`Etapa alterada para ${STATUS_LABELS[status]}.`, "success");
       }
     } catch (err) {
+      if (prevJob) {
+        setJobs((prev) => prev.map((j) => (j.id === jobId ? prevJob : j)));
+        setSelectedJob((cur) => (cur?.id === jobId ? prevJob : cur));
+      }
+      setStats(prevStats);
+      pushToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  };
+
+  const handleReorderKanban = async (
+    jobId: number,
+    targetStatus: JobStatus,
+    orderedIds: number[]
+  ) => {
+    const prevJobs = jobs;
+    const prevStats = stats;
+    const prevSelected = selectedJob;
+    const prevJob =
+      prevJobs.find((j) => j.id === jobId) ??
+      (prevSelected?.id === jobId ? prevSelected : null);
+    const previousStatus = prevJob?.status;
+
+    const prevSourceOrderedIds = previousStatus
+      ? prevJobs
+          .map((j, index) => ({ job: j, index }))
+          .filter(({ job: j }) => j.status === previousStatus)
+          .sort((a, b) =>
+            compareKanbanPosition(a.job.position, b.job.position, a.index, b.index)
+          )
+          .map(({ job: j }) => j.id)
+      : [];
+
+    setJobs((prev) => applyKanbanReorder(prev, jobId, targetStatus, orderedIds));
+    const nextPos = orderedIds.indexOf(jobId);
+    setSelectedJob((cur) =>
+      cur?.id === jobId
+        ? { ...cur, status: targetStatus, position: nextPos >= 0 ? nextPos + 1 : cur.position }
+        : cur
+    );
+    if (previousStatus && previousStatus !== targetStatus) {
+      setStats((cur) => {
+        if (!cur) return cur;
+        return {
+          ...cur,
+          by_status: {
+            ...cur.by_status,
+            [previousStatus]: Math.max(0, (cur.by_status[previousStatus] ?? 0) - 1),
+            [targetStatus]: (cur.by_status[targetStatus] ?? 0) + 1,
+          },
+        };
+      });
+    }
+
+    try {
+      const res = await api.reorderJobs({
+        job_id: jobId,
+        status: targetStatus,
+        ordered_ids: orderedIds,
+      });
+      setStats(res.stats);
+      setSelectedJob((cur) => (cur?.id === jobId ? res.job : cur));
+      setJobs((prev) => prev.map((j) => (j.id === jobId ? res.job : j)));
+
+      if (targetStatus === "ignorada" && previousStatus && previousStatus !== "ignorada") {
+        pushToast("Vaga marcada como ignorada.", "info", {
+          label: "Desfazer",
+          onClick: () => {
+            const restoreIds = prevSourceOrderedIds.includes(jobId)
+              ? prevSourceOrderedIds
+              : [...prevSourceOrderedIds, jobId];
+            setJobs((prev) => applyKanbanReorder(prev, jobId, previousStatus, restoreIds));
+            setSelectedJob((cur) => (cur?.id === jobId ? { ...cur, status: previousStatus } : cur));
+            setStats(prevStats);
+            void api
+              .reorderJobs({
+                job_id: jobId,
+                status: previousStatus,
+                ordered_ids: restoreIds,
+              })
+              .then((restored) => {
+                setStats(restored.stats);
+                setSelectedJob((cur) => (cur?.id === jobId ? restored.job : cur));
+                setJobs((prev) => prev.map((j) => (j.id === jobId ? restored.job : j)));
+              })
+              .catch((undoErr) => {
+                setJobs((prev) => applyKanbanReorder(prev, jobId, targetStatus, orderedIds));
+                setSelectedJob((cur) => (cur?.id === jobId ? res.job : cur));
+                setStats(res.stats);
+                pushToast(
+                  undoErr instanceof Error ? undoErr.message : String(undoErr),
+                  "error"
+                );
+              });
+          },
+        });
+      } else if (previousStatus && previousStatus !== targetStatus) {
+        pushToast(`Etapa alterada para ${STATUS_LABELS[targetStatus]}.`, "success");
+      }
+    } catch (err) {
+      setJobs(prevJobs);
+      setSelectedJob(prevSelected);
+      setStats(prevStats);
       pushToast(err instanceof Error ? err.message : String(err), "error");
     }
   };
@@ -661,6 +873,7 @@ export function useKarreira() {
     handleSelectJob,
     handleStartSearch,
     handleChangeJobStatus,
+    handleReorderKanban,
     handleSaveNotes,
     handleAnalyzeAi,
     handleDeleteJob,

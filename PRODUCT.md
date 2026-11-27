@@ -35,12 +35,12 @@ Diferente de portais de vagas genéricos ou SaaS na nuvem que exigem cadastro e 
 
 - **Nome e voz:** Karreira — tom direto, acolhedor, brasileiro e encorajador, sem jargão corporativo artificial nem alarmismo nas lacunas (`"Você já tem"` / `"Vale estudar"`).
 - **Mascote e metáfora:** a capivara farejadora (ilustração 2D flat e macia, com uma pose própria em cada parte do app) e a linguagem de ficha de campo (carimbos datados, trilha de candidatura) são marcas registradas do produto, usadas com contenção funcional.
-- **Paleta raiz da marca (`Obsidian Monocromático`):** interface 100% monocromática de alto contraste estilo Vercel/Linear (Obsidian `#0B0C0E` / `#121417` + branco `#F4F5F7` no escuro; `#FAFAFA` / `#FFFFFF` + `#111214` no claro). A cor existe **exclusivamente nas etapas da candidatura** em tons orgânicos (sem azul/roxo de IA): `Nova` verde folha, `Salva` areia quente, `Aplicada` terracota e `Entrevista` ouro champanhe. Rejeita neon, azul/roxo genérico de IA e preto `#000000` puro.
+- **Paleta raiz da marca (`Pedra & Areia` — Estúdio Orgânico Monocromático, Dark-First):** neutros quentes de pedra (`#111110` / `#181816` / `#21211e` + `#f4f3ef` no escuro; papel quente `#f8f7f4` / `#ffffff` / `#f2f0ea` + `#161614` no claro) com botões primários 100% monocromáticos, **um único fio de areia/bronze** (`#c8b08a` no escuro / `#785d32` no claro) reservado para seleção, nota `>= 85`, requisitos atendidos e foco, e etapas da candidatura em tons orgânicos contidos (`Nova` verde folha, `Salva` pedra quente, `Aplicada` terracota, `Entrevista` ouro champanhe e `Ignorada` cinza pedra). Rejeita neon, azul/roxo genérico de IA, azulado frio e preto `#000000` puro.
 
 ## Evidence on Hand
 
 - Catálogo real de 12 trilhas em `job_agent/tracks/*.json`, pipeline funcional de coleta/filtragem/pontuação em `job_agent/`, importador de currículo `.docx`/`.pdf` em `job_agent/resume_import.py` e suíte de testes Python (`tests/`) e Vitest (`frontend/src/ui/__tests__/`).
-- Ativos de marca existentes em `frontend/public/brand/` (`favicon.svg` e 4 poses da capivara). Não há depoimentos comerciais, métricas públicas de usuários ou integrações de candidatura automática em portais fechados — nunca fabricá-los.
+- Ativos de marca existentes em `frontend/public/brand/` (`favicon.svg` e 8 poses da capivara). Não há depoimentos comerciais, métricas públicas de usuários ou integrações de candidatura automática em portais fechados — nunca fabricá-los.
 
 ## Product Principles
 

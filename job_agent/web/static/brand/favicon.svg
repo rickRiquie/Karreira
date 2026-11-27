@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
   <style>
-    .bg { fill: #FAFAFA; }
-    .ring { stroke: #111214; stroke-opacity: 0.14; }
-    .pillar { fill: #111214; }
-    .arm { fill: #464A54; }
-    .leg { fill: #7A808C; }
-    @media (prefers-color-scheme: dark) {
-      .bg { fill: #0B0C0E; }
-      .ring { stroke: #F4F5F7; stroke-opacity: 0.16; }
-      .pillar { fill: #F4F5F7; }
-      .arm { fill: #D4D8E2; }
-      .leg { fill: #7A808C; }
+    .bg { fill: #111110; }
+    .ring { stroke: #F4F3EF; stroke-opacity: 0.16; }
+    .pillar { fill: #F4F3EF; }
+    .arm { fill: #C8B08A; }
+    .leg { fill: #94928A; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #F8F7F4; }
+      .ring { stroke: #161614; stroke-opacity: 0.14; }
+      .pillar { fill: #161614; }
+      .arm { fill: #785D32; }
+      .leg { fill: #646159; }
     }
   </style>
-  <rect class="bg" width="64" height="64" rx="15" />
-  <rect class="ring" x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" stroke-width="1.5" />
+  <rect class="bg" width="64" height="64" rx="16" />
+  <rect class="ring" x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke-width="1.5" />
   <rect class="pillar" x="16" y="14" width="9.5" height="36" rx="2" />
   <path class="arm" d="M27.5 29L40.5 14H50.5L32.5 34.5L27.5 29Z" />
   <path class="leg" d="M32.5 34.5L50.5 50H39.5L27.5 39.5L32.5 34.5Z" />

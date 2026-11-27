@@ -287,6 +287,168 @@ class TestWebAPI(unittest.TestCase):
         )
         self.assertEqual(code, 415, raw)
 
+    def test_reorder_endpoint_flow_and_patch_reset(self) -> None:
+        j1, _ = self.db.upsert_job(
+            {"source": "gupy", "title": "Vaga 1", "company": "A", "url": "https://a.io/1", "match_score": 90}
+        )
+        j2, _ = self.db.upsert_job(
+            {"source": "gupy", "title": "Vaga 2", "company": "B", "url": "https://a.io/2", "match_score": 80}
+        )
+        j3, _ = self.db.upsert_job(
+            {"source": "gupy", "title": "Vaga 3", "company": "C", "url": "https://a.io/3", "match_score": 70}
+        )
+
+        # Reordenação intra-coluna em "nova"
+        code, raw, _ = self._request(
+            "POST", "/api/jobs/reorder", {"job_id": j3, "status": "nova", "ordered_ids": [j3, j1, j2]}
+        )
+        self.assertEqual(code, 200, raw)
+        payload = json.loads(raw)
+        self.assertEqual(payload["job"]["id"], j3)
+        self.assertEqual(payload["job"]["position"], 1)
+        self.assertEqual(payload["stats"]["by_status"]["nova"], 3)
+
+        # GET /api/jobs?sort=manual respeita a ordem manual persistida
+        code, raw, _ = self._request("GET", "/api/jobs?status=nova&sort=manual")
+        self.assertEqual(code, 200, raw)
+        self.assertEqual([j["id"] for j in json.loads(raw)["jobs"]], [j3, j1, j2])
+
+        # Troca de coluna via POST /api/jobs/reorder com posição exata
+        self.db.update_job_user_fields(j2, status="salva")
+        code, raw, _ = self._request(
+            "POST", "/api/jobs/reorder", {"job_id": j1, "status": "salva", "ordered_ids": [j2, j1]}
+        )
+        self.assertEqual(code, 200, raw)
+        moved = json.loads(raw)
+        self.assertEqual(moved["job"]["status"], "salva")
+        self.assertEqual(moved["job"]["position"], 2)
+        self.assertEqual(moved["stats"]["by_status"]["salva"], 2)
+        self.assertEqual(moved["stats"]["by_status"]["nova"], 1)
+
+        # PATCH mudando apenas notes preserva position; mudando status reseta para 0
+        code, raw, _ = self._request("PATCH", f"/api/jobs/{j1}", {"notes": "Boa vaga"})
+        self.assertEqual(code, 200, raw)
+        self.assertEqual(json.loads(raw)["job"]["position"], 2)
+
+        code, raw, _ = self._request("PATCH", f"/api/jobs/{j1}", {"status": "aplicada"})
+        self.assertEqual(code, 200, raw)
+        self.assertEqual(json.loads(raw)["job"]["position"], 0)
+
+    def test_reorder_endpoint_validation_404_and_csrf(self) -> None:
+        j1, _ = self.db.upsert_job(
+            {"source": "gupy", "title": "Vaga 1", "company": "A", "url": "https://a.io/1", "match_score": 85}
+        )
+
+        # Anti-CSRF: sem X-Karreira-Request retorna 403
+        raw_body = json.dumps({"job_id": j1, "status": "salva", "ordered_ids": [j1]}).encode("utf-8")
+        self.assertEqual(self._raw_post("/api/jobs/reorder", raw_body, with_header=False), 403)
+
+        # 404 para vaga inexistente
+        code, raw, _ = self._request(
+            "POST", "/api/jobs/reorder", {"job_id": 99999, "status": "salva", "ordered_ids": [99999]}
+        )
+        self.assertEqual(code, 404, raw)
+        self.assertEqual(json.loads(raw)["error"], "Vaga não encontrada")
+
+        # 400 para payloads inválidos (inclui booleans, duplicatas, >1000, job_id ausente, status inválido)
+        invalid_payloads = [
+            {"job_id": True, "status": "salva", "ordered_ids": [1]},
+            {"job_id": j1, "status": "salva", "ordered_ids": [j1, True]},
+            {"job_id": "1", "status": "salva", "ordered_ids": [j1]},
+            {"job_id": 0, "status": "salva", "ordered_ids": [0]},
+            {"job_id": j1, "status": "salva", "ordered_ids": []},
+            {"job_id": j1, "status": "salva", "ordered_ids": [j1, j1]},
+            {"job_id": j1, "status": "salva", "ordered_ids": [j1 + 1]},
+            {"job_id": j1, "status": "invalido", "ordered_ids": [j1]},
+            {"job_id": j1, "status": "salva", "ordered_ids": list(range(1, 1002))},
+        ]
+        for payload in invalid_payloads:
+            code, raw, _ = self._request("POST", "/api/jobs/reorder", payload)
+            self.assertEqual(code, 400, f"payload={payload!r} -> {raw}")
+            self.assertIn("error", json.loads(raw))
+
+    def test_salary_info_enriched_across_all_job_endpoints(self) -> None:
+        from unittest.mock import patch
+        from job_agent.models import JobAnalysis
+
+        # 1. POST /api/manual-job (sem salário -> estimativa local)
+        code, raw, _ = self._request(
+            "POST",
+            "/api/manual-job",
+            {
+                "title": "Dev Back-end Node.js Júnior",
+                "company": "Acme",
+                "url": "https://acme.gupy.io/jobs/101",
+                "modality": "remoto",
+                "seniority": "junior",
+                "description": "Node.js, TypeScript e PostgreSQL. Contratação CLT.",
+                "run_ai": False,
+            },
+        )
+        self.assertEqual(code, 201, raw)
+        manual_job = json.loads(raw)["job"]
+        job_id = manual_job["id"]
+        self.assertIn("salary_info", manual_job)
+        self.assertEqual(manual_job["salary_info"]["source"], "local_benchmark")
+        self.assertTrue(manual_job["salary_info"]["is_estimate"])
+
+        # 2. GET /api/jobs e GET /api/jobs/<id>
+        code, raw, _ = self._request("GET", "/api/jobs")
+        self.assertEqual(code, 200, raw)
+        self.assertIn("salary_info", json.loads(raw)["jobs"][0])
+
+        code, raw, _ = self._request("GET", f"/api/jobs/{job_id}")
+        self.assertEqual(code, 200, raw)
+        self.assertIn("salary_info", json.loads(raw)["job"])
+
+        # 3. PATCH /api/jobs/<id>
+        code, raw, _ = self._request("PATCH", f"/api/jobs/{job_id}", {"notes": "ok"})
+        self.assertEqual(code, 200, raw)
+        self.assertIn("salary_info", json.loads(raw)["job"])
+
+        # 4. POST /api/jobs/reorder
+        code, raw, _ = self._request(
+            "POST", "/api/jobs/reorder", {"job_id": job_id, "status": "salva", "ordered_ids": [job_id]}
+        )
+        self.assertEqual(code, 200, raw)
+        self.assertIn("salary_info", json.loads(raw)["job"])
+
+        # 5. POST /api/jobs/<id>/analyze com estimativa Gemini
+        self.env_path.write_text("GEMINI_API_KEY=AIzaFakeKey1234567890\n", encoding="utf-8")
+        fake_analysis = JobAnalysis(
+            match_score=90,
+            analysis_source="gemini",
+            summary="Ótimo fit.",
+            salary_estimate={"min": 5000, "max": 7000, "currency": "BRL", "regime": "clt", "rationale": "Faixa júnior BR."},
+        )
+        with patch("job_agent.pipeline.GeminiClient.evaluate_job", return_value=fake_analysis):
+            code, raw, _ = self._request("POST", f"/api/jobs/{job_id}/analyze", {})
+        self.assertEqual(code, 200, raw)
+        analyzed = json.loads(raw)["job"]
+        self.assertEqual(analyzed["salary_info"]["source"], "gemini")
+        self.assertEqual(analyzed["salary_info"]["source_label"], "Estimativa Gemini")
+        self.assertEqual((analyzed["salary_info"]["min"], analyzed["salary_info"]["max"]), (5000, 7000))
+
+        # 6. Lixo legado em job.salary permanece intacto mas não vira reported
+        noisy_id, _ = self.db.upsert_job(
+            {
+                "source": "gupy",
+                "title": "Dev Node Júnior",
+                "company": "Ruído Ltda",
+                "url": "https://ruido.gupy.io/jobs/202",
+                "salary": "R$ 14,00",
+                "track": "backend-node",
+                "seniority": "junior",
+                "modality": "remoto",
+            }
+        )
+        code, raw, _ = self._request("GET", f"/api/jobs/{noisy_id}")
+        self.assertEqual(code, 200, raw)
+        noisy_job = json.loads(raw)["job"]
+        self.assertEqual(noisy_job["salary"], "R$ 14,00")
+        self.assertEqual(noisy_job["salary_info"]["source"], "local_benchmark")
+        self.assertTrue(noisy_job["salary_info"]["is_estimate"])
+
 
 if __name__ == "__main__":
     unittest.main()

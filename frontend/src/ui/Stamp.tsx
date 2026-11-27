@@ -26,14 +26,17 @@ export function Stamp({
   date,
   size = "md",
   fresh = false,
+  showNova = false,
 }: {
   status: JobStatus;
   date?: string;
   size?: "sm" | "md";
   /** true quando o status acabou de mudar: o carimbo "cai" na ficha. */
   fresh?: boolean;
+  /** true para exibir carimbo também no status "nova" (ex.: lista de vagas). */
+  showNova?: boolean;
 }) {
-  const label = STAMP_LABELS[status];
+  const label = status === "nova" ? (showNova ? "Nova" : "") : STAMP_LABELS[status];
   if (!label) return null;
   const when = size === "md" ? stampDate(date) : "";
 
