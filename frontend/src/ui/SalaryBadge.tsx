@@ -61,11 +61,19 @@ function resolveSalary(
 }
 
 /** Frase lida pelo leitor de tela: origem, valor completo (sem truncar), regime e explicação. */
-export function spokenSalary(data: ResolvedSalary): string {
+export function spokenSalary(
+  data: ResolvedSalary,
+  { withExplanation = true }: { withExplanation?: boolean } = {}
+): string {
   const value = data.isEstimate ? `cerca de ${data.valueText.replace(/^~\s*/, "")}` : data.valueText;
   const regime = data.regimeLabel ? `, ${data.regimeLabel}` : "";
-  const explanation = data.explanation ? ` ${data.explanation}` : "";
+  const explanation = withExplanation && data.explanation ? ` ${data.explanation}` : "";
   return `${data.sourceLabel}: ${value}${regime}.${explanation}`;
+}
+
+/** Espaço inseparável entre símbolo e número: a quebra de linha só acontece entre os valores. */
+export function keepCurrencyTogether(value: string): string {
+  return value.replace(/(R\$|US\$|€)\s+/g, "$1 ");
 }
 
 /** Selo salarial transparente: distingue visualmente valor informado na vaga de estimativa local/Gemini. */
@@ -93,30 +101,27 @@ export function SalaryBadge({
         data-salary-source={data.source}
         data-salary-estimate={data.isEstimate ? "true" : "false"}
         title={tooltip}
-        className={`inline-flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 rounded-full text-[0.6875rem] leading-tight ${chipStyle}`}
+        className={`inline-flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 rounded-lg text-[0.6875rem] leading-tight ${chipStyle}`}
       >
+        {/* Compacto: o valor nunca é truncado. Estimativa é sinalizada por ícone, tracejado e `~`;
+            a origem por extenso fica na ficha (detailed), no title e no texto para leitor de tela. */}
         {data.isEstimate &&
           (isGeminiEstimate ? (
             <Sparkles size={11} strokeWidth={2} aria-hidden="true" className="shrink-0" />
           ) : (
             <Cpu size={11} strokeWidth={1.9} aria-hidden="true" className="shrink-0" />
           ))}
-        <span aria-hidden="true" data-salary-value className="k-mono font-semibold truncate min-w-0">
-          {data.valueText}
+        <span aria-hidden="true" data-salary-value className="k-mono font-semibold min-w-0 break-words">
+          {keepCurrencyTogether(data.valueText)}
         </span>
         {!data.isEstimate && data.regimeLabel && (
           <span aria-hidden="true" className="font-semibold shrink-0">
             {data.regimeLabel}
           </span>
         )}
-        {data.isEstimate && (
-          <span aria-hidden="true" className="text-[var(--k-ink-muted)] font-medium shrink-0">
-            · {data.shortOrigin}
-          </span>
-        )}
-        {/* `title` não funciona no toque nem em leitor de tela: texto completo só para leitores. */}
+        {/* Curto de propósito: entra no nome acessível da linha/card inteiro. */}
         <span className="sr-only" data-salary-spoken>
-          {spokenSalary(data)}
+          {spokenSalary(data, { withExplanation: false })}
         </span>
       </span>
     );

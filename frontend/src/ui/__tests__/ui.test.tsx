@@ -76,7 +76,7 @@ describe("card de vaga, filtros ortogonais e modos de visualização", () => {
     expect(estBadge).not.toBeNull();
     expect(estBadge).toHaveClass("border-dashed");
     expect(estBadge).toHaveTextContent("~R$ 4.500 – R$ 6.500");
-    expect(estBadge).toHaveTextContent("Est. local");
+    expect(estBadge).toHaveTextContent("Estimativa local");
 
     rerender(
       <JobRow

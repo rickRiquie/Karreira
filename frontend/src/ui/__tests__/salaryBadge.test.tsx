@@ -12,6 +12,8 @@ import {
   reportedSalaryInfo,
 } from "./fixtures";
 
+const norm = (text?: string | null) => (text ?? "").replace(/\s+/g, " ");
+
 describe("SalaryBadge (Modo Duplo: Informado vs. Estimativa)", () => {
   it("renderiza salário informado sem prefixo ~, sem border-dashed e com rótulo Informado na vaga", () => {
     const { rerender } = render(
@@ -89,7 +91,7 @@ describe("SalaryBadge (Modo Duplo: Informado vs. Estimativa)", () => {
     expect(badge).toHaveAttribute("data-salary-source", "reported");
     expect(badge).toHaveAttribute("data-salary-estimate", "false");
     expect(badge?.className).not.toContain("border-dashed");
-    expect(badge?.querySelector("[data-salary-value]")?.textContent).toBe("R$ 6.500 CLT");
+    expect(norm(badge?.querySelector("[data-salary-value]")?.textContent)).toBe("R$ 6.500 CLT");
     expect(badge?.querySelector("[data-salary-spoken]")?.textContent).toBe(
       "Informado na vaga: R$ 6.500 CLT."
     );
@@ -98,19 +100,22 @@ describe("SalaryBadge (Modo Duplo: Informado vs. Estimativa)", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("compact anuncia origem, faixa e explicação para leitor de tela (não só no title)", () => {
+  it("compact anuncia origem, faixa e regime para leitor de tela, sem a explicação longa", () => {
     const { rerender } = render(
       <SalaryBadge salaryInfo={localRadarSalaryInfo} variant="compact" />
     );
     const spoken = document.querySelector("[data-salary-spoken]");
     expect(spoken).not.toBeNull();
     expect(spoken?.className).toContain("sr-only");
-    expect(spoken?.textContent).toBe(
-      "Estimativa local: cerca de R$ 4.500 – R$ 6.500, CLT. Estimativa local baseada em 5 vagas similares no seu radar."
-    );
+    // A explicação entraria no nome acessível de cada linha/card; fica só na ficha (detailed).
+    expect(spoken?.textContent).toBe("Estimativa local: cerca de R$ 4.500 – R$ 6.500, CLT.");
     // Partes visuais ficam fora da árvore de acessibilidade para não ler em dobro
     expect(document.querySelector("[data-salary-value]")).toHaveAttribute("aria-hidden", "true");
-    expect(screen.getByText(/Est\. local/)).toHaveAttribute("aria-hidden", "true");
+    // Origem por extenso não ocupa espaço no compacto (ícone + tracejado + ~ sinalizam estimativa)
+    expect(screen.queryByText(/Est\. local/)).toBeNull();
+    expect(
+      document.querySelector('[data-salary-badge="compact"]')?.getAttribute("title")
+    ).toContain("Estimativa local");
     expect(
       document.querySelector('[data-salary-badge="compact"]')?.querySelector("button, a, [tabindex]")
     ).toBeNull();
@@ -121,7 +126,7 @@ describe("SalaryBadge (Modo Duplo: Informado vs. Estimativa)", () => {
     );
   });
 
-  it("compact trunca valor convertido longo sem quebrar o card e mantém o texto completo no leitor", () => {
+  it("compact nunca trunca o valor: quebra linha entre valores, mantendo símbolo e número juntos", () => {
     const converted = {
       ...reportedSalaryInfo,
       min: 11600,
@@ -136,12 +141,12 @@ describe("SalaryBadge (Modo Duplo: Informado vs. Estimativa)", () => {
     expect(badge?.className).toContain("max-w-full");
     expect(badge?.className).toContain("min-w-0");
     const value = badge?.querySelector("[data-salary-value]");
-    expect(value?.className).toContain("truncate");
-    expect(value?.className).toContain("min-w-0");
-    expect(value?.textContent).toBe("R$ 72,50/h (~R$ 11.600/mês)");
+    expect(value?.className).not.toContain("truncate");
+    expect(value?.className).toContain("break-words");
+    expect(value?.textContent).toBe("R$ 72,50/h (~R$ 11.600/mês)");
     expect(badge?.textContent).not.toMatch(/^~/);
     expect(badge?.querySelector("[data-salary-spoken]")?.textContent).toBe(
-      "Informado na vaga: R$ 72,50/h (~R$ 11.600/mês), PJ. Valor por hora informado na vaga, convertido para base mensal (160h/mês)."
+      "Informado na vaga: R$ 72,50/h (~R$ 11.600/mês), PJ."
     );
   });
 
@@ -154,7 +159,7 @@ describe("SalaryBadge (Modo Duplo: Informado vs. Estimativa)", () => {
       />
     );
     expect(screen.getByText("~R$ 4.000 – R$ 6.000")).toBeInTheDocument();
-    expect(screen.getByText(/Est\. local/)).toBeInTheDocument();
+    expect(screen.getByText(/^Estimativa local: cerca de/)).toBeInTheDocument();
 
     rerender(
       <JobDetail
@@ -184,6 +189,6 @@ describe("SalaryBadge (Modo Duplo: Informado vs. Estimativa)", () => {
       />
     );
     expect(screen.getByText("~R$ 8.000 – R$ 11.000")).toBeInTheDocument();
-    expect(screen.getByText(/Est\. Gemini/)).toBeInTheDocument();
+    expect(screen.getByText(/^Estimativa Gemini: cerca de/)).toBeInTheDocument();
   });
 });
