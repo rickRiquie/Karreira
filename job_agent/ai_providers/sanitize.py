@@ -36,11 +36,12 @@ def sanitize_untrusted_prompt_text(value: Any, max_len: int = 6000) -> str:
 
 
 def _clean_model_text(value: Any, max_len: int) -> str:
-    """Saída do modelo também é não confiável: remove controles e limita tamanho."""
+    """Saída do modelo também é não confiável: remove controles, Cf e limita tamanho."""
     if value is None or isinstance(value, (dict, list)):
         return ""
-    # Corte prévio limita o custo do regex; depois remove controles e qualquer tag HTML literal.
+    # Corte prévio limita o custo do regex; depois remove controles, categoria Cf e qualquer tag HTML literal.
     text = _CONTROL_CHARS_RE.sub("", str(value)[: max_len * 2])
+    text = _strip_format_chars(text)
     text = _HTML_TAG_RE.sub("", text)
     return text.strip()[:max_len]
 

@@ -3,6 +3,7 @@
 import sqlite3
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from job_agent.db import JobDatabase, compute_fingerprint
@@ -374,6 +375,64 @@ class TestJobDatabase(unittest.TestCase):
         samples = self.db.list_salary_samples()
         self.assertEqual(len(samples), 1)
         self.assertEqual(samples[0]["salary"], "R$ 8.000 - R$ 10.000")
+
+
+class TestApplicationKitStorage(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.db = JobDatabase(Path(self.tmp_dir.name) / "kits.db")
+        self.db.init_db()
+        self.job_id, _ = self.db.upsert_job({"source": "manual", "title": "Dev", "company": "X", "url": "https://x.io/1"})
+
+    def tearDown(self) -> None:
+        self.tmp_dir.cleanup()
+
+    def test_save_get_replace_delete(self) -> None:
+        self.assertIsNone(self.db.get_kit(self.job_id))
+        self.db.save_kit(self.job_id, {"v": 1}, "local")
+        self.db.save_kit(self.job_id, {"v": 2}, "ai", "claude_cli")
+        self.assertEqual(self.db.get_kit(self.job_id), {"v": 2})
+        self.assertTrue(self.db.delete_kit(self.job_id))
+        self.assertIsNone(self.db.get_kit(self.job_id))
+
+    def test_cascade_when_job_is_deleted(self) -> None:
+        self.db.save_kit(self.job_id, {"v": 1}, "local")
+        self.db.delete_job(self.job_id)
+        with sqlite3.connect(self.db.db_path) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM application_kits").fetchone()[0], 0)
+
+    def test_has_kit_in_job_json_without_n_plus_one(self) -> None:
+        other, _ = self.db.upsert_job({"source": "manual", "title": "Dev 2", "company": "Y", "url": "https://x.io/2"})
+        self.db.save_kit(self.job_id, {"v": 1}, "local")
+        self.assertTrue(self.db.get_job(self.job_id)["has_kit"])
+        self.assertFalse(self.db.get_job(other)["has_kit"])
+
+        statements: list[str] = []
+        real_connect = sqlite3.connect
+
+        def tracing_connect(*args, **kwargs):
+            conn = real_connect(*args, **kwargs)
+            conn.set_trace_callback(statements.append)
+            return conn
+
+        with unittest.mock.patch("job_agent.db.sqlite3.connect", side_effect=tracing_connect):
+            jobs = self.db.list_jobs(limit=50)
+        self.assertEqual({j["id"]: j["has_kit"] for j in jobs}, {self.job_id: True, other: False})
+        selects = [q for q in statements if q.lstrip().upper().startswith("SELECT")]
+        self.assertEqual(len(selects), 1, selects)
+
+        self.db.delete_kit(self.job_id)
+        self.assertFalse(self.db.get_job(self.job_id)["has_kit"])
+
+    def test_limits_and_idempotent_migration(self) -> None:
+        with self.assertRaises(ValueError):
+            self.db.save_kit(self.job_id, {"x": "a" * (257 * 1024)}, "local")
+        with self.assertRaises(ValueError):
+            self.db.save_kit(self.job_id, {"v": 1}, "gpt")
+        self.db.save_kit(self.job_id, {"v": 1}, "local")
+        self.db.init_db()
+        self.db.init_db()
+        self.assertEqual(self.db.get_kit(self.job_id), {"v": 1})
 
 
 if __name__ == "__main__":

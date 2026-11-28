@@ -12,7 +12,9 @@ from urllib.parse import quote, urlsplit
 
 from job_agent.ai_providers.base import AIProviderError
 from job_agent.ai_providers.prompts import (  # noqa: F401 - reexportados para compatibilidade
+    APPLICATION_KIT_SCHEMA,
     EVALUATE_JOB_SCHEMA,
+    build_application_kit_prompt,
     PROFILE_RESUME_MARKER,
     _join_pt,
     build_job_evaluation_prompt,
@@ -421,6 +423,31 @@ class GeminiClient:
             raise
         except AIProviderError as exc:
             raise GeminiAPIError(str(exc), kind=exc.kind) from exc
+
+    def generate_application_kit(
+        self, job: dict[str, Any], profile: dict[str, Any], local_kit: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Pacote de candidatura (saída crua; validação em application_kit.merge_ai_kit)."""
+        system_instruction, user_prompt = build_application_kit_prompt(job, profile, local_kit)
+        body = {
+            "systemInstruction": {"parts": [{"text": system_instruction}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {
+                "temperature": 0.2,
+                "responseMimeType": "application/json",
+                "responseSchema": to_gemini_schema(APPLICATION_KIT_SCHEMA),
+            },
+        }
+        payload = self._generate_content_with_fallback(body)
+        try:
+            parsed = extract_json_from_text(_extract_response_text(payload))
+        except ValueError as exc:
+            raise GeminiAPIError(
+                "Resposta inválida do Gemini ao preparar a candidatura.", kind="invalid_output"
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise GeminiAPIError("Resposta JSON inesperada ao preparar a candidatura.", kind="invalid_output")
+        return parsed
 
     def search_jobs_with_grounding(
         self, queries: list[str], profile: dict[str, Any], plan: SearchPlan | None = None

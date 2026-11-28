@@ -279,3 +279,27 @@ export function analysisProviderLabel(source?: string, label?: string): string {
 export function ofProvider(name: string): string {
   return !name || name === "IA" ? "da IA" : `do ${name}`;
 }
+
+/** Por que a IA não pode gerar algo agora (botão desabilitado com motivo); o modo local sempre funciona. */
+export function aiUnavailableReason(
+  health?: { ai_provider?: string } | null,
+  providers?: { providers: Array<{ id: string; label: string; state: string }> } | null
+): string {
+  const tail = " O pacote local funciona sem IA.";
+  const id = health?.ai_provider;
+  if (!id || id === "local") return `Nenhuma IA escolhida em Ajustes.${tail}`;
+  const p = providers?.providers.find((x) => x.id === id);
+  const name = p?.label || "IA";
+  switch (p?.state) {
+    case "quota_exhausted":
+      return `Cota do ${name} esgotada; tente mais tarde.${tail}`;
+    case "not_logged_in":
+      return `Entre na conta do ${name} (veja Ajustes).${tail}`;
+    case "not_installed":
+      return `${name} não está instalado neste computador.${tail}`;
+    case "needs_key":
+      return `Falta a chave da Gemini API em Ajustes.${tail}`;
+    default:
+      return `${name} não está pronto agora (veja Ajustes).${tail}`;
+  }
+}

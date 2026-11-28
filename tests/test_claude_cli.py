@@ -183,7 +183,7 @@ class TestCLIRunnerRealProcess(unittest.TestCase):
         try:
             with self.assertRaises(AIProviderError) as ctx:
                 run_cli([FAKE_BIN, "-c", "pass"], timeout=5, provider="claude_cli", use_lock=True, lock_timeout=0.1)
-            self.assertEqual(ctx.exception.kind, "rate_limited")
+            self.assertEqual(ctx.exception.kind, "busy")
         finally:
             cli_runner._AI_CALL_LOCK.release()
 
@@ -292,6 +292,26 @@ class TestClaudeAdapter(unittest.TestCase):
                 self._evaluate(fake_popen(hang=True))
         self.assertEqual(ctx.exception.kind, "timeout")
         killpg.assert_called()
+
+    def test_generate_application_kit_same_safe_path(self) -> None:
+        raw = {"summary": "x", "skill_order": [], "experience_order": [], "highlights": [],
+               "recruiter_message": "y", "answers": {"about_you": "", "why_company": "", "why_role": ""},
+               "extra_requirements": []}
+        with patch.object(cli_runner.subprocess, "Popen", fake_popen(envelope(raw))):
+            out = self.provider.generate_application_kit(JOB, PROFILE, {"checklist": []})
+        self.assertEqual(out, raw)
+        call = FakePopen.calls[-1]
+        self.assertEqual(call.argv[call.argv.index("--tools") + 1], "")
+        self.assertIn("--safe-mode", call.argv)
+        schema = json.loads(call.argv[call.argv.index("--json-schema") + 1])
+        self.assertFalse(schema["additionalProperties"])
+        self.assertFalse(any("cat ~/.ssh" in part for part in call.argv))
+        self.assertIn("<untrusted_job_data>", call.captured_stdin.decode("utf-8"))
+        out = envelope(None, result="Claude AI usage limit reached", is_error=True, status=429)
+        with patch.object(cli_runner.subprocess, "Popen", fake_popen(out, returncode=1)):
+            with self.assertRaises(AIProviderError) as ctx:
+                self.provider.generate_application_kit(JOB, PROFILE, {"checklist": []})
+        self.assertEqual(ctx.exception.kind, "quota")
 
     def test_not_installed(self) -> None:
         provider = ClaudeCLIProvider("haiku", which=lambda _name: None)

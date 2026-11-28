@@ -106,6 +106,8 @@ export function formatSearchDoneToast(result: {
 }
 
 /** Estado e ações do painel (dados da API), separados da parte visual. */
+export const KIT_SENT_TOAST = "Vaga movida para Aplicadas · o pacote continua salvo nela";
+
 export function useKarreira() {
   const [activeTab, setActiveTab] = useState<TabKey>("jobs");
   const [viewMode, setViewModeState] = useState<ViewMode>(readViewMode);
@@ -512,7 +514,11 @@ export function useKarreira() {
     }
   };
 
-  const handleChangeJobStatus = async (jobId: number, status: JobStatus) => {
+  const handleChangeJobStatus = async (
+    jobId: number,
+    status: JobStatus,
+    opts?: { successToast?: string }
+  ) => {
     const prevJob =
       jobs.find((j) => j.id === jobId) ??
       (selectedJob?.id === jobId ? selectedJob : null);
@@ -567,7 +573,7 @@ export function useKarreira() {
           },
         });
       } else {
-        pushToast(`Etapa alterada para ${STATUS_LABELS[status]}.`, "success");
+        pushToast(opts?.successToast || `Etapa alterada para ${STATUS_LABELS[status]}.`, "success");
       }
     } catch (err) {
       if (prevJob) {
@@ -578,6 +584,16 @@ export function useKarreira() {
       pushToast(err instanceof Error ? err.message : String(err), "error");
     }
   };
+
+  /** "Marquei como enviada" no pacote: move só esta vaga e avisa que o pacote continua salvo nela. */
+  const handleMarkKitSent = (jobId: number) =>
+    handleChangeJobStatus(jobId, "aplicada", { successToast: KIT_SENT_TOAST });
+
+  /** Marca localmente se a vaga tem pacote salvo (rótulo "Abrir pacote" sem recarregar a lista). */
+  const setJobHasKit = useCallback((jobId: number, hasKit: boolean) => {
+    setJobs((prev) => prev.map((j) => (j.id === jobId && j.has_kit !== hasKit ? { ...j, has_kit: hasKit } : j)));
+    setSelectedJob((cur) => (cur?.id === jobId && cur.has_kit !== hasKit ? { ...cur, has_kit: hasKit } : cur));
+  }, []);
 
   const handleReorderKanban = async (
     jobId: number,
@@ -941,6 +957,8 @@ export function useKarreira() {
     handleSaveProfile,
     handleSaveProfileAndSearch,
     handleSaveSettings,
+    handleMarkKitSent,
+    setJobHasKit,
     handleClearGemini,
     pushToast,
   };

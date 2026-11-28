@@ -17,6 +17,9 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
 }
 
 let openOverlayCount = 0;
+/** Pilha de overlays abertos: só o do topo trata Esc/Tab (ex.: pacote de candidatura sobre a gaveta da vaga).
+ *  O fundo do overlay do topo já cobre a tela, então o de baixo não recebe cliques. */
+const overlayStack: Array<RefObject<HTMLElement | null>> = [];
 
 function useOverlayAccessibility({
   open,
@@ -39,6 +42,7 @@ function useOverlayAccessibility({
     const appShell = document.getElementById("app-shell");
 
     openOverlayCount += 1;
+    overlayStack.push(panelRef);
     const prevBodyOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     if (appShell) {
@@ -62,6 +66,7 @@ function useOverlayAccessibility({
     }, 0);
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (overlayStack[overlayStack.length - 1] !== panelRef) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         onCloseRef.current();
@@ -96,6 +101,8 @@ function useOverlayAccessibility({
     return () => {
       window.clearTimeout(focusTimer);
       document.removeEventListener("keydown", onKeyDown, true);
+      const idx = overlayStack.lastIndexOf(panelRef);
+      if (idx >= 0) overlayStack.splice(idx, 1);
       openOverlayCount = Math.max(0, openOverlayCount - 1);
       if (openOverlayCount === 0) {
         document.body.style.overflow = prevBodyOverflow;

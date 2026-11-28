@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { KarreiraState } from "../../useKarreira";
-import type { AiProviderStatus, AiProvidersResponse, Job, Profile, PublicSettings, SalaryInfo, TrackInfo } from "../../types";
+import type { ApplicationKit, AiProviderStatus, AiProvidersResponse, Job, Profile, PublicSettings, SalaryInfo, TrackInfo } from "../../types";
 
 export const job: Job = {
   id: 7, fingerprint: "f", source: "manual", title: "Engenheira de IA", company: "Kairo IA",
@@ -163,6 +163,8 @@ export function makeKarreiraState(overrides: Partial<KarreiraState> = {}): Karre
     handleSaveProfile: vi.fn().mockResolvedValue(undefined),
     handleSaveProfileAndSearch: vi.fn().mockResolvedValue(undefined),
     handleSaveSettings: vi.fn().mockResolvedValue(undefined),
+    handleMarkKitSent: vi.fn().mockResolvedValue(undefined),
+    setJobHasKit: vi.fn(),
     handleClearGemini: vi.fn().mockResolvedValue(undefined),
     pushToast: vi.fn(),
     ...overrides,
@@ -222,3 +224,66 @@ export const aiSalaryInfo: SalaryInfo = {
   sample_size: 0,
   explanation: "Faixa estimada pelo Claude a partir do texto da vaga.",
 };
+
+/* ---------- Pacote de candidatura (arquitetura-pacote-candidatura.md §3.4) ---------- */
+
+export function makeKit(overrides: Partial<ApplicationKit> = {}): ApplicationKit {
+  const summaryText = "Liderei a migração de APIs em Python com foco em RAG.";
+  return {
+    schema_version: 1,
+    job_id: job.id,
+    source: "ai",
+    ai_provider: "claude_cli",
+    ai_label: "Claude",
+    generated_at: "2026-11-27T10:00:00Z",
+    updated_at: "2026-11-27T10:00:00Z",
+    cv: {
+      headline: { text: "Engenheira de IA", origin: "profile", edited: false, flags: [], original: "Engenheira de IA" },
+      summary: {
+        text: summaryText,
+        origin: "ai",
+        edited: false,
+        original: "Desenvolvo APIs em Python.",
+        flags: [{ field_path: "cv.summary", start: 0, end: 7, term: "liderei", message: "verifique se é verdade" }],
+      },
+      skills: ["Python", "RAG", "SQL"],
+      skills_original_order: [2, 0, 1],
+      experience: [
+        {
+          role: "Dev Python",
+          company: "Acme",
+          period: "2022 – atual",
+          highlights: [
+            {
+              text: "Fui referência técnica do time.",
+              origin: "ai",
+              edited: false,
+              original: "Mantive serviços em Python.",
+              flags: [{ field_path: "cv.experience[0].highlights[0]", start: 4, end: 20, term: "referência técnica", message: "verifique se é verdade" }],
+            },
+          ],
+        },
+      ],
+      education: [{ course: "Ciência da Computação", institution: "UFX" }],
+      certifications: [],
+      languages: { "Inglês": "intermediário" },
+    },
+    recruiter_message: { text: "Olá! Tenho interesse na vaga.", origin: "local", edited: false, flags: [], original: null },
+    answers: [
+      { id: "about_you", question: "Fale sobre você", answer: { text: "Sou dev Python.", origin: "ai", edited: false, flags: [], original: null }, needs_input: false },
+      { id: "availability", question: "Disponibilidade para início", answer: { text: "[preencha: data de início]", origin: "local", edited: false, flags: [], original: null }, needs_input: true },
+      { id: "salary", question: "Pretensão salarial", answer: { text: "R$ 6.000 – R$ 8.000 (CLT) [confirme o valor]", origin: "local", edited: false, flags: [], original: null }, needs_input: true },
+    ],
+    salary_suggestion: {
+      text: "R$ 6.000 – R$ 8.000 (CLT)", min: 6000, max: 8000, currency: "BRL", regime: "clt",
+      source: "local_radar", source_label: "Estimativa local", requires_confirmation: true,
+    },
+    checklist: [
+      { requirement: "Python", status: "met", evidence: "core_skills: Python", origin: "local" },
+      { requirement: "Kubernetes", status: "gap", evidence: "", origin: "local" },
+      { requirement: "Inglês avançado", status: "check", evidence: "", origin: "ai" },
+    ],
+    warnings: [],
+    ...overrides,
+  };
+}

@@ -21,6 +21,9 @@ _TRACKING_PARAM_NAMES = frozenset(
 )
 _MANUAL_ORDER_SQL = "CASE WHEN position > 0 THEN 0 ELSE 1 END ASC, position ASC, match_score DESC, created_at DESC"
 _MAX_REORDER_IDS = 1000
+MAX_KIT_JSON_BYTES = 256 * 1024
+# has_kit na mesma consulta das vagas (EXISTS pela PK de application_kits, sem N+1)
+_JOB_SELECT = "jobs.*, EXISTS(SELECT 1 FROM application_kits k WHERE k.job_id = jobs.id) AS has_kit"
 
 
 def utc_now_iso() -> str:
@@ -119,6 +122,7 @@ def _row_to_job_dict(row: sqlite3.Row) -> dict[str, Any]:
         "match_score": row["match_score"],
         "analysis_source": row["analysis_source"],
         "analysis_label": analysis_label(row["analysis_source"]),
+        "has_kit": bool(row["has_kit"]) if "has_kit" in row.keys() else False,
         "ai_summary": row["ai_summary"],
         "ai_strengths": _safe_json_loads(row["ai_strengths_json"], []),
         "ai_gaps": _safe_json_loads(row["ai_gaps_json"], []),
@@ -245,6 +249,19 @@ class JobDatabase:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_track ON jobs(track)")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_jobs_status_pos ON jobs(status, position ASC, match_score DESC)"
+        )
+        # Pacote de candidatura: um por vaga, apagado junto com a vaga (foreign_keys=ON).
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS application_kits (
+                job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                kit_json TEXT NOT NULL,
+                source TEXT NOT NULL,
+                ai_provider TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
         )
 
     def upsert_job(self, job_data: dict[str, Any]) -> tuple[int, bool]:
@@ -525,7 +542,7 @@ class JobDatabase:
                 f"UPDATE jobs SET {', '.join(updates)} WHERE id = ?",
                 tuple(params),
             )
-            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            row = conn.execute(f"SELECT {_JOB_SELECT} FROM jobs WHERE id = ?", (job_id,)).fetchone()
             return _row_to_job_dict(row) if row else None
 
     def reorder_jobs(self, job_id: int, status: str, ordered_ids: list[int]) -> dict[str, Any] | None:
@@ -576,14 +593,49 @@ class JobDatabase:
                 "UPDATE jobs SET position = ? WHERE id = ?",
                 [(idx, jid) for idx, jid in enumerate(final_ids, start=1)],
             )
-            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            row = conn.execute(f"SELECT {_JOB_SELECT} FROM jobs WHERE id = ?", (job_id,)).fetchone()
             return _row_to_job_dict(row) if row else None
 
     def get_job(self, job_id: int) -> dict[str, Any] | None:
         """Retorna uma vaga pelo ID ou None."""
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            row = conn.execute(f"SELECT {_JOB_SELECT} FROM jobs WHERE id = ?", (job_id,)).fetchone()
             return _row_to_job_dict(row) if row else None
+
+    def get_kit(self, job_id: int) -> dict[str, Any] | None:
+        """Pacote de candidatura salvo da vaga (ou None)."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT kit_json FROM application_kits WHERE job_id = ?", (int(job_id),)).fetchone()
+        if row is None:
+            return None
+        kit = _safe_json_loads(row["kit_json"], None)
+        return kit if isinstance(kit, dict) else None
+
+    def save_kit(self, job_id: int, kit: dict[str, Any], source: str, ai_provider: str = "") -> None:
+        """Grava (ou substitui) o pacote da vaga; recusa acima de 256 KB."""
+        if source not in ("local", "ai"):
+            raise ValueError("Origem do pacote inválida.")
+        kit_json = json.dumps(kit, ensure_ascii=False)
+        if len(kit_json.encode("utf-8")) > MAX_KIT_JSON_BYTES:
+            raise ValueError("Pacote de candidatura passa do limite de 256 KB.")
+        now = utc_now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO application_kits (job_id, kit_json, source, ai_provider, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(job_id) DO UPDATE SET
+                    kit_json = excluded.kit_json,
+                    source = excluded.source,
+                    ai_provider = excluded.ai_provider,
+                    updated_at = excluded.updated_at
+                """,
+                (int(job_id), kit_json, source, str(ai_provider or "")[:40], now, now),
+            )
+
+    def delete_kit(self, job_id: int) -> bool:
+        with self._connect() as conn:
+            return conn.execute("DELETE FROM application_kits WHERE job_id = ?", (int(job_id),)).rowcount > 0
 
     def delete_job(self, job_id: int) -> bool:
         """Remove uma vaga do banco pelo ID."""
@@ -654,7 +706,7 @@ class JobDatabase:
 
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT * FROM jobs {where_sql} ORDER BY {order_sql} LIMIT ?",
+                f"SELECT {_JOB_SELECT} FROM jobs {where_sql} ORDER BY {order_sql} LIMIT ?",
                 tuple(params),
             ).fetchall()
             return [_row_to_job_dict(r) for r in rows]
@@ -667,7 +719,7 @@ class JobDatabase:
         with self._connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT * FROM jobs
+                SELECT {_JOB_SELECT} FROM jobs
                 WHERE analysis_source NOT IN ({placeholders}) AND status != 'ignorada'
                   AND match_score >= ?
                 ORDER BY match_score DESC, created_at DESC

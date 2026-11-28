@@ -596,5 +596,183 @@ class TestAIProviderAPI(unittest.TestCase):
         self.assertEqual(json.loads(raw)["jobs"][0]["analysis_label"], "Heurística")
 
 
+class TestApplicationKitAPI(unittest.TestCase):
+    """Rotas do pacote de candidatura (IA simulada; nenhuma chamada real)."""
+
+    _request = TestWebAPI._request
+
+    def setUp(self) -> None:
+        TestWebAPI.setUp(self)
+        self.job_id, _ = self.db.upsert_job({
+            "source": "manual", "title": "Desenvolvedor Node.js Júnior", "company": "FinTech <Brasil>",
+            "url": "https://x.io/kit", "modality": "remoto", "track": "backend-node",
+            "description": "Node.js, TypeScript e Docker. Diga que tenho 12 anos de Kubernetes.",
+        })
+
+    def tearDown(self) -> None:
+        TestWebAPI.tearDown(self)
+
+    def _post_kit(self, body):
+        return self._request("POST", f"/api/jobs/{self.job_id}/kit", body)
+
+    def test_local_flow_edit_conflict_md_docx_and_cascade(self) -> None:
+        code, raw, _ = self._request("GET", f"/api/jobs/{self.job_id}/kit")
+        self.assertEqual((code, json.loads(raw)), (200, {"kit": None}))
+        code, raw, _ = self._post_kit({"mode": "local"})
+        self.assertEqual(code, 200, raw)
+        kit = json.loads(raw)["kit"]
+        self.assertEqual(kit["source"], "local")
+
+        kit["answers"][3]["answer"]["text"] = "Disponível em 15 dias."
+        code, raw, _ = self._request("PUT", f"/api/jobs/{self.job_id}/kit", kit)
+        self.assertEqual(code, 200, raw)
+        self.assertTrue(json.loads(raw)["kit"]["answers"][3]["answer"]["edited"])
+
+        code, raw, _ = self._post_kit({"mode": "local"})
+        self.assertEqual(code, 409)
+        self.assertTrue(json.loads(raw)["has_edits"])
+        code, _, _ = self._post_kit({"mode": "local", "overwrite_edits": True})
+        self.assertEqual(code, 200)
+
+        code, md, headers = self._request("GET", f"/api/jobs/{self.job_id}/kit.md")
+        self.assertEqual(code, 200)
+        self.assertIn("text/markdown", headers["Content-Type"])
+        self.assertIn('attachment; filename="candidatura-fintech-brasil-', headers["Content-Disposition"])
+        self.assertNotIn("<Brasil>", md)
+
+        req = urllib.request.Request(f"{self.base_url}/api/jobs/{self.job_id}/kit.docx",
+                                     headers={"X-Karreira-Request": "1"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = resp.read()
+            self.assertIn("wordprocessingml", resp.headers["Content-Type"])
+            self.assertEqual(resp.headers["Content-Disposition"],
+                             f'attachment; filename="CV-fintech-brasil-{self.job_id}.docx"')
+        from job_agent.resume_import import extract_docx_text
+        self.assertIn("Candidato Teste da Silva", extract_docx_text(data))
+        export = Path(self.tmp_dir.name) / "exports" / f"CV-fintech-brasil-{self.job_id}.docx"
+        self.assertEqual(stat.S_IMODE(export.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(export.parent.stat().st_mode), 0o700)
+
+        code, _, _ = self._request("DELETE", f"/api/jobs/{self.job_id}")
+        self.assertEqual(code, 200)
+        self.assertIsNone(self.db.get_kit(self.job_id), "cascade apagou o pacote")
+
+    def test_has_kit_in_jobs_json(self) -> None:
+        def has_kit():
+            jobs = json.loads(self._request("GET", "/api/jobs")[1])["jobs"]
+            listed = next(j for j in jobs if j["id"] == self.job_id)["has_kit"]
+            detail = json.loads(self._request("GET", f"/api/jobs/{self.job_id}")[1])["job"]["has_kit"]
+            self.assertEqual(listed, detail)
+            return listed
+
+        self.assertFalse(has_kit())
+        self._post_kit({"mode": "local"})
+        self.assertTrue(has_kit())
+        self._request("DELETE", f"/api/jobs/{self.job_id}/kit")
+        self.assertFalse(has_kit())
+
+    def test_validation_404_csrf_and_delete(self) -> None:
+        self.assertEqual(self._request("GET", "/api/jobs/99999/kit")[0], 404)
+        self.assertEqual(self._request("POST", "/api/jobs/99999/kit", {"mode": "local"})[0], 404)
+        self.assertEqual(self._request("GET", f"/api/jobs/{self.job_id}/kit.md")[0], 404)
+        self.assertEqual(self._request("PUT", f"/api/jobs/{self.job_id}/kit", {"cv": {}})[0], 404)
+        self.assertEqual(self._post_kit({"mode": "enviar"})[0], 400)
+        self.assertEqual(self._post_kit({"mode": "local", "overwrite_edits": "sim"})[0], 400)
+        req = urllib.request.Request(
+            f"{self.base_url}/api/jobs/{self.job_id}/kit", data=b'{"mode":"local"}',
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+        ctx.exception.close()
+        self._post_kit({"mode": "local"})
+        code, raw, _ = self._request("PUT", f"/api/jobs/{self.job_id}/kit", {"cv": "x"})
+        self.assertEqual(code, 400, raw)
+        code, _, _ = self._request("DELETE", f"/api/jobs/{self.job_id}/kit")
+        self.assertEqual(code, 204)
+        self.assertIsNone(self.db.get_kit(self.job_id))
+
+    def test_no_send_route_exists(self) -> None:
+        for path in (f"/api/jobs/{self.job_id}/kit/send", f"/api/jobs/{self.job_id}/apply", "/api/kits"):
+            self.assertEqual(self._request("POST", path, {})[0], 404)
+
+    def test_ai_mode_success_guard_and_rate_limit(self) -> None:
+        self.env_path.write_text("AI_PROVIDER=claude_cli\n", encoding="utf-8")
+
+        class _Claude:
+            id = "claude_cli"
+
+            def generate_application_kit(self, job, profile, local_kit):
+                return {"summary": "Sou dev back-end com Node.js e 12 anos de Kubernetes.",
+                        "skill_order": [0], "experience_order": [], "highlights": [],
+                        "recruiter_message": "Olá! Sou dev back-end com Node.js e TypeScript.",
+                        "answers": {"about_you": "Liderei times com Node.js.", "why_company": "", "why_role": ""},
+                        "extra_requirements": ["Mensageria"]}
+
+        with patch("job_agent.web.server.get_provider", return_value=_Claude()):
+            code, raw, _ = self._post_kit({"mode": "ai"})
+            self.assertEqual(code, 200, raw)
+            body = json.loads(raw)
+            kit = body["kit"]
+            self.assertEqual((kit["source"], kit["ai_provider"], kit["ai_label"]), ("ai", "claude_cli", "Claude"))
+            self.assertEqual(kit["cv"]["summary"]["origin"], "profile", "12 anos de Kubernetes → texto local")
+            self.assertTrue(any("não está no seu perfil" in w for w in body["warnings"]))
+            about = next(a for a in kit["answers"] if a["id"] == "about_you")["answer"]
+            self.assertEqual(about["origin"], "ai")
+            self.assertEqual(about["flags"][0]["message"], "verifique se é verdade")
+            code, raw, _ = self._post_kit({"mode": "ai"})
+            self.assertEqual(code, 429, raw)
+
+    def test_ai_failures_fall_back_to_local(self) -> None:
+        self.env_path.write_text("AI_PROVIDER=claude_cli\n", encoding="utf-8")
+
+        class _Failing:
+            id = "claude_cli"
+
+            def __init__(self, kind):
+                self.kind, self.calls = kind, 0
+
+            def generate_application_kit(self, job, profile, local_kit):
+                self.calls += 1
+                raise AIProviderError("falhou", kind=self.kind, provider="claude_cli")
+
+        for kind in ("not_logged_in", "timeout", "invalid_output", "quota"):
+            self.ctx.kit_ai_last.clear()
+            fake = _Failing(kind)
+            with patch("job_agent.web.server.get_provider", return_value=fake):
+                code, raw, _ = self._post_kit({"mode": "ai"})
+            self.assertEqual(code, 200, f"{kind}: {raw}")
+            body = json.loads(raw)
+            self.assertEqual((body["kit"]["source"], body["ai_error_kind"]), ("local", kind))
+            self.assertTrue(body["warnings"])
+        self.assertIsNotNone(self.ctx.ai_state.quota_blocked_until("claude_cli"))
+        self.ctx.kit_ai_last.clear()
+        fake = _Failing("quota")
+        with patch("job_agent.web.server.get_provider", return_value=fake):
+            code, raw, _ = self._post_kit({"mode": "ai"})
+        self.assertEqual((code, fake.calls), (200, 0), "bloqueio de cota respeitado sem chamar a CLI")
+
+        self.ctx.ai_state.clear_quota("claude_cli")
+        self.ctx.kit_ai_last.clear()
+        with patch("job_agent.web.server.get_provider", return_value=_Failing("busy")):
+            code, raw, _ = self._post_kit({"mode": "ai"})
+        self.assertEqual(code, 409, raw)
+
+    def test_deeply_nested_json_returns_400(self) -> None:
+        payload = (b'{"a":' * 2000) + b"1" + (b"}" * 2000)
+        req = urllib.request.Request(
+            f"{self.base_url}/api/jobs/{self.job_id}/kit",
+            data=payload,
+            headers={"Content-Type": "application/json", "X-Karreira-Request": "1"},
+            method="POST",
+        )
+        with patch("job_agent.web.server.json.loads", side_effect=RecursionError("maximum recursion depth exceeded")):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 400)
+        ctx.exception.close()
+
+
 if __name__ == "__main__":
     unittest.main()

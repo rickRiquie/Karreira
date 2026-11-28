@@ -14,7 +14,9 @@ from typing import Any, Callable, Sequence
 from job_agent.ai_providers.base import AIProviderError, make_status
 from job_agent.ai_providers.cli_runner import CLIResult, resolve_binary, run_cli
 from job_agent.ai_providers.prompts import (
+    APPLICATION_KIT_SCHEMA,
     EVALUATE_JOB_SCHEMA,
+    build_application_kit_prompt,
     build_job_evaluation_prompt,
     build_profile_extraction_system,
     build_profile_extraction_user_text,
@@ -36,6 +38,7 @@ EVALUATE_TIMEOUT = 120.0
 PROFILE_TIMEOUT = 60.0
 STATUS_TIMEOUT = 10.0
 TEST_TIMEOUT = 60.0
+KIT_TIMEOUT = 90.0
 BATCH_LOCK_TIMEOUT = EVALUATE_TIMEOUT + 15.0
 INTERACTIVE_LOCK_TIMEOUT = 5.0
 
@@ -277,6 +280,20 @@ class ClaudeCLIProvider:
             return normalize_extracted_profile(parsed)
         except AIProviderError as exc:
             raise AIProviderError(str(exc), kind=exc.kind, provider=self.id) from exc
+
+    def generate_application_kit(
+        self, job: dict[str, Any], profile: dict[str, Any], local_kit: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Mesmo caminho do evaluate_job (runner, flags, lock, cota); saída crua validada pelo merge_ai_kit."""
+        system_text, user_text = build_application_kit_prompt(job, profile, local_kit)
+        parsed = self._invoke(
+            system_text + EVALUATE_SYSTEM_SUFFIX, user_text, APPLICATION_KIT_SCHEMA, timeout=KIT_TIMEOUT
+        )
+        if not isinstance(parsed, dict):
+            raise AIProviderError(
+                "Resposta do Claude inválida ao preparar a candidatura.", kind="invalid_output", provider=self.id
+            )
+        return parsed
 
     # ------------------------------------------------------------------- status
     def _run_status_cmd(self, binary: str, args: list[str]) -> CLIResult | None:

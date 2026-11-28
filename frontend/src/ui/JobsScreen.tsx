@@ -12,6 +12,7 @@ import {
 import type { Job, JobStatus, Profile, Stats, TrackInfo } from "../types";
 import type { KarreiraState, ViewMode } from "../useKarreira";
 import {
+  aiUnavailableReason,
   formatRelativeDate,
   MODALITY_LABELS,
   modalityLabel,
@@ -514,6 +515,10 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                 candidateSkills={candidateSkills}
                 geminiConfigured={k.aiActive}
                 aiLabel={k.aiLabel}
+                aiReady={k.aiActive}
+                aiUnavailableReason={aiUnavailableReason(k.health, k.aiProviders)}
+                onMarkKitSent={k.handleMarkKitSent}
+                onKitChange={k.setJobHasKit}
                 analyzing={k.analyzingJobId === k.selectedJob.id}
                 feedback={k.detailFeedback}
                 onChangeStatus={k.handleChangeJobStatus}
@@ -556,6 +561,10 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
             candidateSkills={candidateSkills}
             geminiConfigured={k.aiActive}
             aiLabel={k.aiLabel}
+                aiReady={k.aiActive}
+                aiUnavailableReason={aiUnavailableReason(k.health, k.aiProviders)}
+                onMarkKitSent={k.handleMarkKitSent}
+                onKitChange={k.setJobHasKit}
             analyzing={k.analyzingJobId === k.selectedJob.id}
             feedback={k.detailFeedback}
             onChangeStatus={k.handleChangeJobStatus}

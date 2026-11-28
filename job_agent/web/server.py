@@ -6,7 +6,10 @@ import hmac
 import ipaddress
 import json
 import mimetypes
+import os
+import re
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -35,13 +38,23 @@ from job_agent.ai_providers import (
     PROVIDER_LABELS,
     AIProviderError,
     active_provider_id,
+    get_provider,
     list_provider_statuses,
     provider_status,
     resolve_provider_id,
     state_store_for,
 )
 from job_agent.config import AI_CLI_MAX_ANALYSES_RANGE, AI_PROVIDER_CHOICES, CLAUDE_MODEL_CHOICES
+from job_agent.application_kit import (
+    KitValidationError,
+    apply_user_edits,
+    build_local_kit,
+    has_user_edits,
+    kit_to_markdown,
+    merge_ai_kit,
+)
 from job_agent.db import JobDatabase, normalize_url, utc_now_iso
+from job_agent.docx_writer import DOCX_MIME, build_cv_docx, cv_filename, safe_slug
 from job_agent.exporter import export_csv, export_markdown
 from job_agent.gemini_client import GeminiAPIError, GeminiClient
 from job_agent.models import VALID_SOURCES, VALID_STATUSES
@@ -125,6 +138,87 @@ def _collect_ai_settings_updates(body: dict[str, Any], updates: dict[str, str], 
     return ""
 
 
+KIT_AI_MIN_INTERVAL_SECONDS = 30.0
+_KIT_ROUTE_RE = re.compile(r"^/api/jobs/(\d{1,12})/(kit|kit\.md|kit\.docx)$")
+
+
+def _kit_route(path: str) -> tuple[int, str] | None:
+    """('/api/jobs/12/kit' → (12, 'kit')); None se não for rota de pacote."""
+    match = _KIT_ROUTE_RE.match(path)
+    return (int(match.group(1)), match.group(2)) if match else None
+
+
+def _write_private_bytes(target: Path, data: bytes) -> None:
+    """Grava a cópia exportada em data/exports/ (pasta 0700, arquivo 0600, escrita atômica)."""
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(target.parent, 0o700)
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, target)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _kit_ai_warning(exc: AIProviderError, label: str) -> str:
+    if exc.kind == "quota":
+        return f"Cota do {label} esgotada; usei o pacote local."
+    if exc.kind == "timeout":
+        return f"O {label} não respondeu a tempo; usei o pacote local."
+    return f"{exc} Usei o pacote local."
+
+
+def _generate_kit(ctx: Any, job: dict[str, Any], mode: str) -> tuple[HTTPStatus, dict[str, Any]]:
+    """Gera o pacote (local sempre; IA opcional). Falha da IA → 200 com o pacote local + aviso."""
+    settings = load_settings(ctx.env_path)
+    profile = load_profile(ctx.profile_path)
+    salary_info = _enrich_job_salary(ctx.db, job).get("salary_info")
+    local = build_local_kit(job, profile, salary_info=salary_info)
+    kit, source, provider_id, warnings, error_kind = local, "local", "", [], ""
+
+    if mode == "ai":
+        provider = get_provider(settings)
+        if provider is None:
+            warnings.append("Nenhum provedor de IA está configurado; usei o pacote local.")
+            error_kind = "config"
+        else:
+            label = PROVIDER_LABELS.get(provider.id, provider.id)
+            is_cli = provider.id in CLI_PROVIDER_IDS
+            if is_cli and ctx.ai_state.quota_blocked_until(provider.id):
+                warnings.append(f"Cota do {label} esgotada; usei o pacote local. Tente de novo em ~1 h.")
+                error_kind = "quota"
+            else:
+                try:
+                    raw = provider.generate_application_kit(job, profile, local)
+                    kit, guard_warnings = merge_ai_kit(local, raw, profile, job)
+                    warnings.extend(guard_warnings)
+                    source, provider_id = "ai", provider.id
+                    kit.update({"source": "ai", "ai_provider": provider.id, "ai_label": label})
+                except AIProviderError as exc:
+                    if exc.kind == "busy":
+                        return HTTPStatus.CONFLICT, {"error": str(exc), "ai_error_kind": "busy"}
+                    if exc.kind == "quota" and is_cli:
+                        ctx.ai_state.block_quota(provider.id)
+                    warnings.append(_kit_ai_warning(exc, label))
+                    error_kind = exc.kind
+                except Exception as exc:  # noqa: BLE001 - IA nunca derruba o pacote local
+                    warnings.append(f"Falha inesperada com o {label} ({type(exc).__name__}); usei o pacote local.")
+                    error_kind = "unknown"
+
+    kit["warnings"] = list(dict.fromkeys(warnings))
+    ctx.db.save_kit(int(job["id"]), kit, source, provider_id)
+    payload: dict[str, Any] = {"kit": kit, "warnings": kit["warnings"]}
+    if error_kind:
+        payload["ai_error_kind"] = error_kind
+    return HTTPStatus.OK, payload
+
+
 def _enrich_job_salary(db: JobDatabase, job: dict[str, Any]) -> dict[str, Any]:
     """Anexa `salary_info` a uma única vaga usando o radar salarial local."""
     radar = build_radar_index(db.list_salary_samples())
@@ -137,6 +231,7 @@ _AI_ERROR_HTTP: dict[str, HTTPStatus] = {
     "not_logged_in": HTTPStatus.BAD_REQUEST,
     "quota": HTTPStatus.TOO_MANY_REQUESTS,
     "rate_limited": HTTPStatus.TOO_MANY_REQUESTS,
+    "busy": HTTPStatus.TOO_MANY_REQUESTS,  # /analyze mantém 429 para o lock ocupado (contrato anterior)
 }
 
 
@@ -390,6 +485,9 @@ class WebAppContext:
         self.custom_sources = custom_sources
         self.search_manager = SearchManager()
         self.ai_state = state_store_for(Path(db.db_path).parent)
+        self.exports_dir = Path(db.db_path).parent / "exports"
+        self.kit_ai_lock = threading.Lock()
+        self.kit_ai_last: dict[int, float] = {}  # anti-abuso: 1 geração com IA a cada 30 s por vaga
         token = (access_token or "").strip()
         if token and len(token) < MIN_ACCESS_TOKEN_LENGTH:
             raise ValueError(
@@ -681,7 +779,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
             raw = self.rfile.read(content_len)
             try:
                 parsed = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
                 raise ValueError("JSON inválido no corpo da requisição") from exc
             if not isinstance(parsed, dict):
                 raise ValueError("O corpo JSON deve ser um objeto")
@@ -734,6 +832,75 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
 
         def do_DELETE(self) -> None:  # noqa: N802
             self._run_safely(self._handle_delete)
+
+        def _handle_kit_get(self, job_id: int, kind: str) -> None:
+            job = ctx.db.get_job(job_id)
+            if not job:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
+                return
+            kit = ctx.db.get_kit(job_id)
+            if kind == "kit":
+                self._send_json(HTTPStatus.OK, {"kit": kit})
+                return
+            if kit is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Pacote não encontrado. Gere o pacote primeiro."})
+                return
+            if kind == "kit.md":
+                filename = f"candidatura-{safe_slug(job.get('company'))}-{job_id}.md"
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    kit_to_markdown(kit, job).encode("utf-8"),
+                    "text/markdown; charset=utf-8",
+                    {"Content-Disposition": f'attachment; filename="{filename}"'},
+                )
+                return
+            profile = load_profile(ctx.profile_path)
+            contact = profile.get("contact") if isinstance(profile.get("contact"), dict) else {}
+            try:
+                data = build_cv_docx(kit.get("cv") or {}, contact, str(profile.get("name") or ""))
+            except ValueError as exc:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+                return
+            filename = cv_filename(job.get("company"), job_id)
+            _write_private_bytes(ctx.exports_dir / filename, data)
+            self._send_bytes(
+                HTTPStatus.OK, data, DOCX_MIME, {"Content-Disposition": f'attachment; filename="{filename}"'}
+            )
+
+        def _handle_kit_post(self, job_id: int, body: dict[str, Any]) -> None:
+            job = ctx.db.get_job(job_id)
+            if not job:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
+                return
+            mode = body.get("mode", "local")
+            overwrite = body.get("overwrite_edits", False)
+            if mode not in ("local", "ai") or not isinstance(overwrite, bool):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": "Use 'mode' = 'local' ou 'ai' e 'overwrite_edits' true/false."},
+                )
+                return
+            if not overwrite and has_user_edits(ctx.db.get_kit(job_id)):
+                self._send_json(
+                    HTTPStatus.CONFLICT,
+                    {"error": "Este pacote tem edições suas. Confirme para gerar de novo e substituí-las.",
+                     "has_edits": True},
+                )
+                return
+            if mode == "ai":
+                now = time.monotonic()
+                with ctx.kit_ai_lock:
+                    last = ctx.kit_ai_last.get(job_id)
+                    if last is not None and now - last < KIT_AI_MIN_INTERVAL_SECONDS:
+                        wait = int(KIT_AI_MIN_INTERVAL_SECONDS - (now - last)) + 1
+                        self._send_json(
+                            HTTPStatus.TOO_MANY_REQUESTS,
+                            {"error": f"Aguarde {wait} s para gerar de novo com IA nesta vaga."},
+                        )
+                        return
+                    ctx.kit_ai_last[job_id] = now
+            code, payload = _generate_kit(ctx, job, mode)
+            self._send_json(code, payload)
 
         def _handle_options(self) -> None:
             if not self._validate_host():
@@ -859,6 +1026,11 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     return
                 enriched = _enrich_jobs_salary(ctx.db, jobs)
                 self._send_json(HTTPStatus.OK, {"jobs": enriched, "stats": ctx.db.get_stats()})
+                return
+
+            kit_route = _kit_route(path)
+            if kit_route:
+                self._handle_kit_get(*kit_route)
                 return
 
             if path.startswith("/api/jobs/"):
@@ -1112,6 +1284,11 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 )
                 return
 
+            kit_route = _kit_route(path)
+            if kit_route and kit_route[1] == "kit":
+                self._handle_kit_post(kit_route[0], body)
+                return
+
             if path.startswith("/api/jobs/") and path.endswith("/analyze"):
                 inner = path.removeprefix("/api/jobs/").removesuffix("/analyze").strip("/")
                 if not inner.isdigit():
@@ -1254,6 +1431,29 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
 
+            kit_route = _kit_route(path)
+            if kit_route and kit_route[1] == "kit":
+                job_id = kit_route[0]
+                if not ctx.db.get_job(job_id):
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
+                    return
+                stored = ctx.db.get_kit(job_id)
+                if stored is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Pacote não encontrado. Gere o pacote primeiro."})
+                    return
+                try:
+                    edited = apply_user_edits(stored, body.get("kit", body))
+                    ctx.db.save_kit(job_id, edited, stored.get("source") or "local", stored.get("ai_provider") or "")
+                except KitValidationError as exc:
+                    code = HTTPStatus.REQUEST_ENTITY_TOO_LARGE if "256 KB" in str(exc) else HTTPStatus.BAD_REQUEST
+                    self._send_json(code, {"error": str(exc)})
+                    return
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+                    return
+                self._send_json(HTTPStatus.OK, {"kit": edited})
+                return
+
             if path == "/api/profile":
                 try:
                     saved_profile = save_profile(ctx.profile_path, body)
@@ -1333,6 +1533,14 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 return
             parsed = urlparse(self.path)
             path = parsed.path
+            kit_route = _kit_route(path)
+            if kit_route and kit_route[1] == "kit":
+                if not ctx.db.get_job(kit_route[0]):
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
+                    return
+                ctx.db.delete_kit(kit_route[0])
+                self._send_bytes(HTTPStatus.NO_CONTENT, b"", "text/plain; charset=utf-8")
+                return
             if not path.startswith("/api/jobs/"):
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Rota não encontrada"})
                 return

@@ -1,4 +1,5 @@
 import {
+  ClipboardList,
   ArrowRight,
   Bookmark,
   Check,
@@ -23,6 +24,8 @@ import { avatarFor, FIT_TEXT, scoreTone } from "./brand";
 import { CandidacyTrail } from "./CandidacyTrail";
 import { SalaryBadge } from "./SalaryBadge";
 import { AnalysisOriginBadge, analysisProviderLabel, ScoreRing } from "./ScoreRing";
+import { ApplicationKitPanel } from "./ApplicationKitPanel";
+import { useApplicationKit } from "../useApplicationKit";
 
 type CopilotTab = "summary" | "gaps" | "cv" | "pitch";
 
@@ -40,6 +43,14 @@ interface JobDetailProps {
   geminiConfigured?: boolean;
   /** Nome do provedor de IA ativo (Claude, Gemini, Codex…); padrão "Gemini" para o back-end antigo. */
   aiLabel?: string;
+  /** IA pronta para gerar o pacote (padrão: geminiConfigured). */
+  aiReady?: boolean;
+  /** Motivo exibido quando a IA não está pronta para o pacote. */
+  aiUnavailableReason?: string;
+  /** "Marquei como enviada" (padrão: onChangeStatus para "aplicada"). */
+  onMarkKitSent?: (jobId: number) => void | Promise<void>;
+  /** Atualiza job.has_kit localmente depois de gerar/apagar o pacote. */
+  onKitChange?: (jobId: number, hasKit: boolean) => void;
   analyzing: boolean;
   feedback: { text: string; type: "success" | "error" } | null;
   onChangeStatus: (jobId: number, status: JobStatus) => void;
@@ -64,6 +75,10 @@ export function JobDetail({
   candidateSkills = [],
   geminiConfigured = true,
   aiLabel = "Gemini",
+  aiReady,
+  aiUnavailableReason,
+  onMarkKitSent,
+  onKitChange,
   analyzing,
   feedback,
   onChangeStatus,
@@ -165,6 +180,18 @@ export function JobDetail({
   const analysisProvider = analysisProviderLabel(job.analysis_source, job.analysis_label);
   const isGemini = Boolean(analysisProvider);
   const activeAiName = aiLabel && aiLabel.toLowerCase() !== "local" ? aiLabel : "Gemini";
+
+  /* Pacote de candidatura: só carrega quando o usuário abre o painel desta vaga. */
+  const [kitOpen, setKitOpen] = useState(false);
+  const [kitJobId, setKitJobId] = useState<number | null>(null);
+  useEffect(() => {
+    setKitOpen(false);
+    setKitJobId(null);
+  }, [job.id]);
+  const kitState = useApplicationKit(kitJobId === job.id ? job.id : null, onKitChange);
+  /* Depois de abrir, vale o estado real do painel; antes, o has_kit da API (sem ele, "Preparar"). */
+  const kitExists =
+    kitJobId === job.id && kitState.loaded ? Boolean(kitState.kit) : Boolean(job.has_kit);
   const hasDetails =
     isGemini ||
     Boolean(job.ai_summary?.trim()) ||
@@ -259,7 +286,7 @@ export function JobDetail({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
           {canQuickSave && (
             <button
               type="button"
@@ -279,6 +306,18 @@ export function JobDetail({
               {job.status === "salva" ? "Salva" : "Salvar"}
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setKitJobId(job.id);
+              setKitOpen(true);
+            }}
+            className="k-press min-h-11 sm:min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-strong)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)]"
+          >
+            <ClipboardList size={14} strokeWidth={1.85} aria-hidden="true" />
+            {kitExists ? "Abrir pacote" : "Preparar candidatura"}
+          </button>
 
           {link && (
             <a
@@ -694,6 +733,18 @@ export function JobDetail({
           </div>
         </div>
       </div>
+      {kitJobId === job.id && (
+        <ApplicationKitPanel
+          open={kitOpen}
+          onClose={() => setKitOpen(false)}
+          job={job}
+          state={kitState}
+          aiLabel={activeAiName}
+          aiReady={aiReady ?? geminiConfigured}
+          aiUnavailableReason={aiUnavailableReason}
+          onMarkSent={(id) => (onMarkKitSent ? onMarkKitSent(id) : onChangeStatus(id, "aplicada"))}
+        />
+      )}
     </section>
   );
 }

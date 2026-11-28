@@ -7,6 +7,8 @@ import type {
   PublicSettings,
   ResumeImportResponse,
   AiProvidersResponse,
+  ApplicationKit,
+  KitGenerateResponse,
   AiProviderStatus,
   SettingsPayload,
   SearchRun,
@@ -17,6 +19,18 @@ import type {
 
 interface FetchOptions extends RequestInit {
   timeoutMs?: number;
+}
+
+/** Erro HTTP com status e corpo (ex.: 409 do pacote com edições, 429 de frequência). */
+export class ApiError extends Error {
+  status: number;
+  body: Record<string, unknown>;
+  constructor(message: string, status: number, body: Record<string, unknown>) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.body = body;
+  }
 }
 
 export async function apiFetch<T>(url: string, options: FetchOptions = {}): Promise<T> {
@@ -57,7 +71,7 @@ export async function apiFetch<T>(url: string, options: FetchOptions = {}): Prom
       typeof parsed.error === "string" && parsed.error
         ? parsed.error
         : `Erro HTTP ${res.status}`;
-    throw new Error(errMsg);
+    throw new ApiError(errMsg, res.status, parsed);
   }
   return parsed as T;
 }
@@ -187,4 +201,27 @@ export const api = {
       body: JSON.stringify({ provider }),
       timeoutMs: 90000,
     }),
+
+  /* Pacote de candidatura: gerado só no clique, uma vaga por vez. Nada é enviado a lugar nenhum. */
+  getKit: (jobId: number) => apiFetch<{ kit: ApplicationKit | null }>(`/api/jobs/${jobId}/kit`),
+
+  createKit: (jobId: number, payload: { mode: "local" | "ai"; overwrite_edits: boolean }) =>
+    apiFetch<KitGenerateResponse>(`/api/jobs/${jobId}/kit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      timeoutMs: 120000,
+    }),
+
+  updateKit: (jobId: number, kit: ApplicationKit) =>
+    apiFetch<{ kit: ApplicationKit }>(`/api/jobs/${jobId}/kit`, {
+      method: "PUT",
+      body: JSON.stringify(kit),
+    }),
+
+  deleteKit: (jobId: number) =>
+    apiFetch<Record<string, never>>(`/api/jobs/${jobId}/kit`, { method: "DELETE" }),
+
+  kitMarkdownUrl: (jobId: number) => `/api/jobs/${jobId}/kit.md`,
+
+  kitDocxUrl: (jobId: number) => `/api/jobs/${jobId}/kit.docx`,
 };
