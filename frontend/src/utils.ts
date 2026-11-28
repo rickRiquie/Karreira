@@ -210,3 +210,72 @@ export function formatElapsed(startedAtMs: number | null, nowMs = Date.now()): s
   const ss = String(secs % 60).padStart(2, "0");
   return `${mm}:${ss}`;
 }
+
+/** Comparador alinhado ao SQLite (`job_agent/db.py`): `position > 0` (1-based) vem antes de `0`/indefinido. */
+export function compareKanbanPosition(
+  posA: number | undefined,
+  posB: number | undefined,
+  indexA = 0,
+  indexB = 0
+): number {
+  const aPos = posA && posA > 0 ? posA : 0;
+  const bPos = posB && posB > 0 ? posB : 0;
+  const aHas = aPos > 0;
+  const bHas = bPos > 0;
+  if (aHas && bHas && aPos !== bPos) return aPos - bPos;
+  if (aHas && !bHas) return -1;
+  if (!aHas && bHas) return 1;
+  return indexA - indexB;
+}
+
+/** Padrões da busca a partir do /api/health.
+ *  "Usar IA" (análise das vagas) liga com qualquer provedor pronto (`ai_active`), com fallback
+ *  para `gemini_configured` no back-end antigo. A fonte de busca web com IA (grounding) continua
+ *  exigindo a chave da Gemini API. */
+export function searchDefaultsFromHealth(health: {
+  gemini_configured?: boolean;
+  ai_active?: boolean;
+  ai_provider?: string;
+}): { sources: string[]; useAi: boolean } {
+  const geminiKey = Boolean(health.gemini_configured);
+  const useAi = typeof health.ai_active === "boolean" ? health.ai_active : geminiKey;
+  return {
+    sources: geminiGroundingAvailable(health)
+      ? [...DIRECT_SEARCH_SOURCES, "gemini_search"]
+      : [...DIRECT_SEARCH_SOURCES],
+    useAi,
+  };
+}
+
+/** A fonte Glassdoor & Indeed (grounding) só roda com a chave da Gemini API e com ela como IA escolhida
+ *  (o back-end pula a fonte com outros provedores). Back-end antigo sem ai_provider: basta a chave. */
+export function geminiGroundingAvailable(health?: {
+  gemini_configured?: boolean;
+  ai_provider?: string;
+} | null): boolean {
+  if (!health?.gemini_configured) return false;
+  return !health.ai_provider || health.ai_provider === "gemini_api";
+}
+
+const AI_SOURCE_LABELS: Record<string, string> = {
+  gemini: "Gemini",
+  claude_cli: "Claude",
+  codex_cli: "Codex",
+  gemini_cli: "Gemini CLI",
+};
+
+/** Nome do provedor que gerou a análise ("Claude", "Gemini"…) ou "" quando a nota é local.
+ *  Prefere `analysis_label` do back-end; qualquer origem diferente de "heuristic" conta como IA. */
+export function analysisProviderLabel(source?: string, label?: string): string {
+  if (!source || source === "heuristic" || source === "local") return "";
+  const fromApi = label?.trim();
+  if (fromApi && fromApi.toLowerCase() !== "heurística" && fromApi.toLowerCase() !== "heuristica") {
+    return fromApi;
+  }
+  return AI_SOURCE_LABELS[source] || "IA";
+}
+
+/** "do Claude", "do Gemini", "da IA" — para textos como "Análise do Claude concluída". */
+export function ofProvider(name: string): string {
+  return !name || name === "IA" ? "da IA" : `do ${name}`;
+}

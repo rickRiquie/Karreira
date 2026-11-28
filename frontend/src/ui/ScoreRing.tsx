@@ -1,4 +1,5 @@
 import { Cpu, Sparkles } from "lucide-react";
+import { analysisProviderLabel } from "../utils";
 
 /** Só match >= 85 ganha a cor de acento; o resto fica neutro. */
 const HOT = 85;
@@ -19,7 +20,7 @@ export function ScoreRing({
       <span
         role="img"
         aria-label={`Nota ${value} de 100`}
-        className={`k-mono text-[15px] leading-none font-semibold tabular-nums ${
+        className={`k-mono text-[0.9375rem] leading-none font-semibold tabular-nums ${
           hot ? "text-[var(--k-primary-text)]" : "text-[var(--k-ink-2)]"
         }`}
       >
@@ -58,7 +59,7 @@ export function ScoreRing({
       <span
         aria-hidden="true"
         className="k-mono absolute inset-0 flex flex-col items-center justify-center leading-none font-bold text-[var(--k-ink)]"
-        style={{ fontSize: size >= 70 ? 19 : size >= 50 ? 14 : 12 }}
+        style={{ fontSize: size >= 70 ? "1.1875rem" : size >= 50 ? "0.875rem" : "0.75rem" }}
       >
         {value}
       </span>
@@ -66,24 +67,32 @@ export function ScoreRing({
   );
 }
 
-/** Selo explícito diferenciando avaliação semântica do Gemini de cálculo heurístico local. */
+export { analysisProviderLabel };
+
+/** Selo explícito diferenciando avaliação semântica por IA de cálculo heurístico local. */
 export function AnalysisOriginBadge({
   source,
+  label,
   compact = false,
 }: {
   source?: string;
+  /** `job.analysis_label` (opcional). */
+  label?: string;
   compact?: boolean;
 }) {
-  const isAi = source === "gemini";
+  const provider = analysisProviderLabel(source, label);
+  const isAi = Boolean(provider);
+  const title = isAi
+    ? provider === "IA"
+      ? "Nota e análise geradas por IA"
+      : `Análise ${provider}: nota e leitura geradas pelo ${provider}`
+    : "Nota calculada localmente pelas tecnologias da trilha";
   return (
     <span
-      title={
-        isAi
-          ? "Nota e análise geradas pelo Google Gemini"
-          : "Nota calculada localmente pelas tecnologias da trilha"
-      }
+      title={title}
+      data-analysis-provider={provider || "local"}
       className={`inline-flex items-center gap-1 whitespace-nowrap text-[var(--k-ink-muted)] ${
-        compact ? "text-[10px]" : "text-[11px] font-medium"
+        compact ? "text-[0.625rem]" : "text-[0.6875rem] font-medium"
       }`}
     >
       {isAi ? (
@@ -92,6 +101,7 @@ export function AnalysisOriginBadge({
         <Cpu size={compact ? 10 : 12} strokeWidth={1.9} aria-hidden="true" />
       )}
       <span>{isAi ? "IA" : "Local"}</span>
+      {isAi && provider !== "IA" && <span className="sr-only">{` · Análise ${provider}`}</span>}
     </span>
   );
 }

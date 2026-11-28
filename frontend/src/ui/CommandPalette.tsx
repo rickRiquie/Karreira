@@ -147,7 +147,7 @@ export function CommandPalette({
         },
         {
           id: "nav-settings",
-          label: "Ir para Ajustes e chave Gemini",
+          label: "Ir para Ajustes e IA",
           Icon: SlidersHorizontal,
           run: () => onNavigate("settings"),
         },
@@ -321,7 +321,7 @@ export function CommandPalette({
             type="button"
             onClick={onClose}
             aria-label="Fechar busca rápida (Escape)"
-            className="k-press k-mono min-h-7 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)]"
+            className="k-press k-mono min-h-7 px-2 py-1 rounded-lg text-[0.6875rem] font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)]"
           >
             ESC
           </button>
@@ -349,12 +349,12 @@ export function CommandPalette({
               return (
                 <div key={entry.id}>
                   {showJobsHeader && (
-                    <div className="px-2.5 pt-2 pb-1 text-[11px] font-bold text-[var(--k-ink-muted)]">
+                    <div className="px-2.5 pt-2 pb-1 text-[0.6875rem] font-bold text-[var(--k-ink-muted)]">
                       Vagas
                     </div>
                   )}
                   {showActionsHeader && (
-                    <div className="px-2.5 pt-2.5 pb-1 text-[11px] font-bold text-[var(--k-ink-muted)]">
+                    <div className="px-2.5 pt-2.5 pb-1 text-[0.6875rem] font-bold text-[var(--k-ink-muted)]">
                       Comandos rápidos
                     </div>
                   )}
@@ -398,7 +398,7 @@ export function CommandPalette({
                         {entry.score}%
                       </span>
                     ) : entry.sublabel ? (
-                      <span className="k-mono text-[11px] text-[var(--k-ink-muted)] shrink-0">
+                      <span className="k-mono text-[0.6875rem] text-[var(--k-ink-muted)] shrink-0">
                         {entry.sublabel}
                       </span>
                     ) : null}

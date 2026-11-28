@@ -6,6 +6,9 @@ import type {
   Profile,
   PublicSettings,
   ResumeImportResponse,
+  AiProvidersResponse,
+  AiProviderStatus,
+  SettingsPayload,
   SearchRun,
   SearchStatusResponse,
   Stats,
@@ -90,6 +93,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  reorderJobs: (payload: { job_id: number; status: JobStatus; ordered_ids: number[] }) =>
+    apiFetch<{ job: Job; stats: Stats }>("/api/jobs/reorder", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   deleteJob: (id: number) =>
     apiFetch<{ deleted: boolean; stats: Stats }>(`/api/jobs/${id}`, {
       method: "DELETE",
@@ -153,13 +162,7 @@ export const api = {
 
   getSettings: () => apiFetch<{ settings: PublicSettings }>("/api/settings"),
 
-  saveSettings: (payload: {
-    gemini_api_key?: string;
-    gemini_model?: string;
-    github_token?: string;
-    max_ai_analyses_per_run?: number;
-    clear_gemini_key?: boolean;
-  }) =>
+  saveSettings: (payload: SettingsPayload) =>
     apiFetch<{ settings: PublicSettings }>("/api/settings", {
       method: "PUT",
       body: JSON.stringify(payload),
@@ -173,4 +176,15 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
+
+  /** Estado dos provedores de IA (instalado, logado, plano). Cache de 60 s no back-end. */
+  getAiProviders: () => apiFetch<AiProvidersResponse>("/api/ai/providers"),
+
+  /** Testa um provedor com uma chamada curta (consome um pouco da cota da assinatura). */
+  testAiProvider: (provider: string) =>
+    apiFetch<AiProviderStatus>("/api/ai/providers/test", {
+      method: "POST",
+      body: JSON.stringify({ provider }),
+      timeoutMs: 90000,
+    }),
 };

@@ -3,13 +3,23 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from typing import Any
 
 from job_agent.config import AppSettings, redact_secrets
 from job_agent.db import JobDatabase, normalize_url
 from job_agent.filters import evaluate_filters, extract_salary, extract_tags
-from job_agent.gemini_client import GeminiAPIError, GeminiClient
-from job_agent.models import VALID_MODALITIES, RawJob
+from job_agent.ai_providers import (
+    CLI_PROVIDER_IDS,
+    PROVIDER_LABELS,
+    AIProviderError,
+    AIStateStore,
+    get_provider,
+    resolve_provider_id,
+    state_store_for,
+)
+from job_agent.gemini_client import GeminiAPIError, GeminiClient  # noqa: F401 - compat (patches de testes)
+from job_agent.models import VALID_MODALITIES, RawJob, is_ai_analysis
 from job_agent.profile_prefs import resolve_preferences
 from job_agent.scorer import heuristic_analyze
 from job_agent.sources import SOURCE_REGISTRY
@@ -27,11 +37,13 @@ class JobSearchPipeline:
         profile: dict[str, Any],
         sources: dict[str, JobSource] | None = None,
         ai_delay_seconds: float = 1.5,
+        ai_state: AIStateStore | None = None,
     ) -> None:
         self.db = db
         self.settings = settings
         self.profile = profile
         self.ai_delay_seconds = ai_delay_seconds
+        self.ai_state = ai_state or state_store_for(Path(db.db_path).parent)
         self.sources: dict[str, JobSource] = sources or {
             name: cls() for name, cls in SOURCE_REGISTRY.items()
         }
@@ -56,13 +68,23 @@ class JobSearchPipeline:
         ]
         requested = selected_sources if selected_sources is not None else list(default_sources)
 
+        provider_id = resolve_provider_id(self.settings)
+        # Busca web com IA (grounding) só existe na Gemini API: com outro provedor, a fonte é pulada.
+        grounding_allowed = provider_id == "gemini_api"
+        ai_warnings: list[str] = []
+
         active_sources: list[str] = []
         seen_sources: set[str] = set()
         for src in requested:
             if src not in self.sources or src in seen_sources:
                 continue
-            if src == "gemini_search" and not self.settings.gemini_api_key and selected_sources is None:
-                # Se não houver chave configurada na execução padrão, ignora gemini_search silenciosamente
+            if src == "gemini_search" and not grounding_allowed:
+                if self.settings.gemini_api_key or selected_sources is not None:
+                    ai_warnings.append(
+                        "Busca web com IA (Glassdoor & Indeed) só funciona com a Gemini API escolhida "
+                        "como provedor; essa fonte foi pulada."
+                    )
+                # Sem chave na execução padrão: ignora gemini_search silenciosamente (comportamento antigo)
                 continue
             seen_sources.add(src)
             active_sources.append(src)
@@ -86,7 +108,7 @@ class JobSearchPipeline:
         if (
             selected_sources is None
             and use_ai
-            and self.settings.gemini_api_key
+            and grounding_allowed
             and "gemini_search" in self.sources
             and "gemini_search" not in active_sources
         ):
@@ -108,6 +130,7 @@ class JobSearchPipeline:
         ai_analyzed = 0
         errors: list[str] = []
         candidate_job_ids: list[int] = []
+        ai_skipped = 0
 
         try:
             for src_name in active_sources:
@@ -166,25 +189,8 @@ class JobSearchPipeline:
                     if job_id not in candidate_job_ids:
                         candidate_job_ids.append(job_id)
 
-            if use_ai and self.settings.gemini_api_key:
-                client = GeminiClient(
-                    api_key=self.settings.gemini_api_key,
-                    model=self.settings.gemini_model,
-                )
-                pending = self.db.get_jobs_pending_ai(
-                    limit=self.settings.max_ai_analyses_per_run
-                )
-                for idx, job_dict in enumerate(pending):
-                    if idx > 0 and self.ai_delay_seconds > 0:
-                        time.sleep(self.ai_delay_seconds)
-                    try:
-                        analysis = client.evaluate_job(job_dict, self.profile)
-                        self.db.update_job_analysis(int(job_dict["id"]), analysis)
-                        ai_analyzed += 1
-                    except GeminiAPIError as exc:
-                        errors.append(_redact(f"Gemini (vaga #{job_dict['id']}): {exc}"))
-                        if exc.status_code in (401, 403, 429):
-                            break
+            if use_ai and provider_id is not None:
+                ai_analyzed, ai_skipped = self._run_ai_batch(errors, ai_warnings, _redact)
 
         except Exception as exc:
             # Nunca deixa a execução presa em "running" no histórico
@@ -201,7 +207,7 @@ class JobSearchPipeline:
             )
             raise
 
-        final_status = "completed" if not errors else "completed_with_warnings"
+        final_status = "completed" if not (errors or ai_warnings) else "completed_with_warnings"
         self.db.finish_search_run(
             run_id=run_id,
             status=final_status,
@@ -223,23 +229,98 @@ class JobSearchPipeline:
             "updated_jobs": updated_jobs,
             "ai_analyzed": ai_analyzed,
             "errors": errors,
+            "ai_provider": provider_id if (use_ai and provider_id) else "local",
+            "ai_warning": " ".join(dict.fromkeys(ai_warnings)),
+            "ai_skipped": ai_skipped,
         }
 
+    def _run_ai_batch(self, errors: list[str], warnings: list[str], redact) -> tuple[int, int]:
+        """Analisa com IA as vagas de maior nota local. Nenhuma falha aqui derruba a execução."""
+        provider = get_provider(self.settings, batch=True)
+        if provider is None:
+            return 0, 0
+        label = PROVIDER_LABELS.get(provider.id, provider.id)
+        is_cli = provider.id in CLI_PROVIDER_IDS
+
+        if is_cli:
+            pending = self.db.get_jobs_pending_ai(
+                limit=self.settings.ai_cli_max_analyses_per_run,
+                min_score=self.settings.ai_cli_min_local_score,
+            )
+            blocked_until = self.ai_state.quota_blocked_until(provider.id)
+            if blocked_until:
+                if pending:
+                    warnings.append(
+                        f"Cota do {label} esgotada; {len(pending)} vaga(s) ficaram com a nota local. "
+                        "Tento de novo em ~1 h."
+                    )
+                return 0, len(pending)
+        else:
+            pending = self.db.get_jobs_pending_ai(limit=self.settings.max_ai_analyses_per_run)
+
+        analyzed = 0
+        for idx, job_dict in enumerate(pending):
+            if idx > 0 and self.ai_delay_seconds > 0:
+                time.sleep(self.ai_delay_seconds)
+            try:
+                analysis = provider.evaluate_job(job_dict, self.profile)
+                self.db.update_job_analysis(int(job_dict["id"]), analysis)
+                analyzed += 1
+            except AIProviderError as exc:
+                errors.append(redact(f"{label} (vaga #{job_dict['id']}): {exc}"))
+                if exc.kind == "quota" and is_cli:
+                    self.ai_state.block_quota(provider.id)
+                if exc.stop_batch:
+                    remaining = len(pending) - idx
+                    if exc.kind == "quota":
+                        warnings.append(
+                            f"Cota do {label} esgotada; {remaining} vaga(s) ficaram com a nota local. "
+                            "Tento de novo em ~1 h."
+                        )
+                    elif exc.kind == "timeout":
+                        warnings.append(
+                            f"O {label} não respondeu a tempo; as demais vagas ficaram na análise local."
+                        )
+                    else:
+                        warnings.append(
+                            f"A análise com {label} parou: {exc} {remaining} vaga(s) ficaram com a nota local."
+                        )
+                    return analyzed, remaining
+            except Exception as exc:  # noqa: BLE001 - conector com bug não pode falhar a execução
+                errors.append(redact(f"{label} (vaga #{job_dict['id']}): falha inesperada ({type(exc).__name__})."))
+        return analyzed, 0
+
     def analyze_single_job(self, job_id: int) -> dict[str, Any]:
-        """Executa avaliação Gemini sob demanda para uma vaga específica."""
+        """Avaliação com IA sob demanda para uma vaga (não conta no limite por busca)."""
         job = self.db.get_job(job_id)
         if not job:
             raise KeyError(f"Vaga #{job_id} não encontrada.")
-        if not self.settings.gemini_api_key:
-            raise GeminiAPIError(
-                "Configure sua GEMINI_API_KEY na aba Configurações para usar a análise com IA."
+        provider = get_provider(self.settings)
+        if provider is None:
+            raise AIProviderError(
+                "Escolha um provedor de IA em Ajustes (Gemini com chave ou Claude pela assinatura) "
+                "para usar a análise com IA.",
+                kind="config",
             )
-
-        client = GeminiClient(
-            api_key=self.settings.gemini_api_key,
-            model=self.settings.gemini_model,
-        )
-        analysis = client.evaluate_job(job, self.profile)
+        label = PROVIDER_LABELS.get(provider.id, provider.id)
+        if provider.id in CLI_PROVIDER_IDS and self.ai_state.quota_blocked_until(provider.id):
+            raise AIProviderError(
+                f"Cota do {label} esgotada; tente de novo em ~1 h.", kind="quota", provider=provider.id
+            )
+        try:
+            analysis = provider.evaluate_job(job, self.profile)
+        except AIProviderError as exc:
+            if exc.kind == "quota" and provider.id in CLI_PROVIDER_IDS:
+                self.ai_state.block_quota(provider.id)
+            if not exc.provider:
+                exc.provider = provider.id
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise AIProviderError(
+                f"Falha inesperada na análise com {label} ({type(exc).__name__}).",
+                kind="unknown",
+                provider=provider.id,
+            ) from exc
         self.db.update_job_analysis(job_id, analysis)
         updated = self.db.get_job(job_id)
         assert updated is not None
@@ -263,7 +344,9 @@ class JobSearchPipeline:
         if modality not in VALID_MODALITIES:
             modality = "nao_informado"
         seniority = str(payload.get("seniority") or "junior").strip()
-        salary = str(payload.get("salary") or "").strip() or extract_salary(description)
+        salary = str(payload.get("salary") or "").strip() or extract_salary(
+            description, require_context=True
+        )
         tracks = resolve_tracks(resolve_preferences(self.profile.get("preferences")).tracks)
         tags = extract_tags(f"{title}\n{description}", tracks)
 
@@ -314,12 +397,14 @@ class JobSearchPipeline:
         job_id, _ = self.db.upsert_job(job_dict)
 
         ai_error = ""
-        if run_ai and self.settings.gemini_api_key:
+        if run_ai and resolve_provider_id(self.settings) is not None:
             try:
                 saved = self.analyze_single_job(job_id)
                 return {"job": saved, "ai_error": ""}
-            except GeminiAPIError as exc:
+            except AIProviderError as exc:
                 ai_error = str(exc)
+            except Exception as exc:  # noqa: BLE001 - a vaga já foi salva com a nota local
+                ai_error = f"Falha inesperada na análise com IA ({type(exc).__name__})."
 
         saved = self.db.get_job(job_id)
         assert saved is not None
@@ -376,7 +461,7 @@ class JobSearchPipeline:
                 removed += 1
                 continue
 
-            if job.get("analysis_source") != "gemini":
+            if not is_ai_analysis(job.get("analysis_source")):
                 self.db.update_job_analysis(int(job["id"]), heuristic)
             kept += 1
 

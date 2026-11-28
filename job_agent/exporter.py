@@ -8,6 +8,8 @@ import re
 from datetime import datetime
 from typing import Any
 from job_agent.http_security import UnsafeDestinationError, validate_external_http_url
+from job_agent.models import analysis_label, is_ai_analysis
+
 
 def modality_label(modality: str, location: str = "") -> str:
     """Rótulo legível da modalidade, com a cidade para híbrido e presencial."""
@@ -88,7 +90,8 @@ def export_markdown(jobs: list[dict[str, Any]], stats: dict[str, Any]) -> str:
         score = job.get("match_score", 0)
         modality = modality_label(job.get("modality", ""), job.get("location", ""))
         status = _STATUS_LABELS.get(job.get("status", ""), job.get("status", ""))
-        analysis_badge = "Gemini IA" if job.get("analysis_source") == "gemini" else "Heurística"
+        source = job.get("analysis_source")
+        analysis_badge = f"{analysis_label(source)} IA" if is_ai_analysis(source) else "Heurística"
         url = job.get("url") or ""
 
         lines.append(f"## \\[{score}%\\] {md_inline(job.get('title'))} — {md_inline(job.get('company'))}")

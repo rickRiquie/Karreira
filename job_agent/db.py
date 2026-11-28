@@ -13,12 +13,14 @@ from typing import Any, Iterator
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from job_agent.http_security import UnsafeDestinationError, validate_external_http_url
-from job_agent.models import JobAnalysis, VALID_STATUSES
+from job_agent.models import AI_ANALYSIS_SOURCES, JobAnalysis, VALID_STATUSES, analysis_label
 
 _TRACKING_PARAM_PREFIXES = ("utm_",)
 _TRACKING_PARAM_NAMES = frozenset(
     {"fbclid", "gclid", "mc_cid", "mc_eid", "ref", "source", "trk", "referrer"}
 )
+_MANUAL_ORDER_SQL = "CASE WHEN position > 0 THEN 0 ELSE 1 END ASC, position ASC, match_score DESC, created_at DESC"
+_MAX_REORDER_IDS = 1000
 
 
 def utc_now_iso() -> str:
@@ -116,15 +118,18 @@ def _row_to_job_dict(row: sqlite3.Row) -> dict[str, Any]:
         "tags": _safe_json_loads(row["tags_json"], []),
         "match_score": row["match_score"],
         "analysis_source": row["analysis_source"],
+        "analysis_label": analysis_label(row["analysis_source"]),
         "ai_summary": row["ai_summary"],
         "ai_strengths": _safe_json_loads(row["ai_strengths_json"], []),
         "ai_gaps": _safe_json_loads(row["ai_gaps_json"], []),
         "ai_cv_tips": _safe_json_loads(row["ai_cv_tips_json"], []),
         "ai_pitch": row["ai_pitch"],
+        "ai_salary_json": row["ai_salary_json"] if "ai_salary_json" in row.keys() else "",
         "status": row["status"],
         "notes": row["notes"],
         "published_at": row["published_at"],
         "track": row["track"] if "track" in row.keys() else "",
+        "position": row["position"] if "position" in row.keys() else 0,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -199,7 +204,9 @@ class JobDatabase:
                     published_at TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    track TEXT NOT NULL DEFAULT ''
+                    track TEXT NOT NULL DEFAULT '',
+                    position INTEGER NOT NULL DEFAULT 0,
+                    ai_salary_json TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
@@ -229,9 +236,16 @@ class JobDatabase:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
         if "track" not in columns:
             conn.execute("ALTER TABLE jobs ADD COLUMN track TEXT NOT NULL DEFAULT ''")
+        if "position" not in columns:
+            conn.execute("ALTER TABLE jobs ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+        if "ai_salary_json" not in columns:
+            conn.execute("ALTER TABLE jobs ADD COLUMN ai_salary_json TEXT NOT NULL DEFAULT ''")
         conn.execute("UPDATE jobs SET modality = 'hibrido' WHERE modality = 'hibrido_santos'")
         conn.execute("UPDATE jobs SET modality = 'presencial' WHERE modality = 'presencial_santos'")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_track ON jobs(track)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_jobs_status_pos ON jobs(status, position ASC, match_score DESC)"
+        )
 
     def upsert_job(self, job_data: dict[str, Any]) -> tuple[int, bool]:
         """Insere ou atualiza vaga preservando status, notas e análise Gemini."""
@@ -260,6 +274,11 @@ class JobDatabase:
         )
         gaps_json = json.dumps(job_data.get("ai_gaps") or [], ensure_ascii=False)
         tips_json = json.dumps(job_data.get("ai_cv_tips") or [], ensure_ascii=False)
+        raw_ai_salary = job_data.get("ai_salary_json")
+        if isinstance(raw_ai_salary, dict):
+            ai_salary_json = json.dumps(raw_ai_salary, ensure_ascii=False)
+        else:
+            ai_salary_json = str(raw_ai_salary or "")[:2000]
 
         incoming_analysis_src = job_data.get("analysis_source") or "heuristic"
         initial_status = job_data.get("status") or "nova"
@@ -280,8 +299,8 @@ class JobDatabase:
                         modality, seniority, salary, description, tags_json,
                         match_score, analysis_source, ai_summary,
                         ai_strengths_json, ai_gaps_json, ai_cv_tips_json,
-                        ai_pitch, status, notes, published_at, created_at, updated_at, track
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ai_pitch, ai_salary_json, status, notes, published_at, created_at, updated_at, track
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         fingerprint,
@@ -302,6 +321,7 @@ class JobDatabase:
                         gaps_json,
                         tips_json,
                         ai_pitch,
+                        ai_salary_json,
                         initial_status,
                         notes,
                         published_at,
@@ -313,12 +333,13 @@ class JobDatabase:
                 return int(cursor.lastrowid), True
 
             job_id = int(existing["id"])
-            preserve_gemini = (
-                existing["analysis_source"] == "gemini"
-                and incoming_analysis_src != "gemini"
+            # Nunca sobrescreve uma análise de IA (qualquer provedor) com a heurística da nova coleta.
+            preserve_ai = (
+                existing["analysis_source"] in AI_ANALYSIS_SOURCES
+                and incoming_analysis_src not in AI_ANALYSIS_SOURCES
             )
 
-            if preserve_gemini:
+            if preserve_ai:
                 conn.execute(
                     """
                     UPDATE jobs SET
@@ -378,6 +399,7 @@ class JobDatabase:
                         ai_gaps_json = ?,
                         ai_cv_tips_json = ?,
                         ai_pitch = ?,
+                        ai_salary_json = ?,
                         published_at = CASE WHEN ? != '' THEN ? ELSE published_at END,
                         track = CASE WHEN ? != '' THEN ? ELSE track END,
                         updated_at = ?
@@ -404,6 +426,7 @@ class JobDatabase:
                         gaps_json,
                         tips_json,
                         ai_pitch,
+                        ai_salary_json,
                         published_at,
                         published_at,
                         track,
@@ -417,6 +440,11 @@ class JobDatabase:
     def update_job_analysis(self, job_id: int, analysis: JobAnalysis) -> bool:
         """Atualiza campos de análise de compatibilidade para uma vaga existente."""
         now = utc_now_iso()
+        ai_salary_json = (
+            json.dumps(analysis.salary_estimate, ensure_ascii=False)
+            if analysis.salary_estimate
+            else ""
+        )
         with self._connect() as conn:
             cursor = conn.execute(
                 """
@@ -428,6 +456,7 @@ class JobDatabase:
                     ai_gaps_json = ?,
                     ai_cv_tips_json = ?,
                     ai_pitch = ?,
+                    ai_salary_json = ?,
                     track = CASE WHEN ? != '' THEN ? ELSE track END,
                     updated_at = ?
                 WHERE id = ?
@@ -440,6 +469,7 @@ class JobDatabase:
                     json.dumps(analysis.gaps, ensure_ascii=False),
                     json.dumps(analysis.cv_tips, ensure_ascii=False),
                     analysis.pitch,
+                    ai_salary_json,
                     analysis.track,
                     analysis.track,
                     now,
@@ -447,6 +477,18 @@ class JobDatabase:
                 ),
             )
             return cursor.rowcount > 0
+
+    def list_salary_samples(self) -> list[dict[str, Any]]:
+        """Retorna amostras leves de vagas com salário informado para o radar local (somente leitura)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT fingerprint, company, title, track, seniority, modality, salary
+                FROM jobs
+                WHERE salary != ''
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]
 
     def update_job_user_fields(
         self, job_id: int, status: str | None = None, notes: str | None = None
@@ -470,17 +512,70 @@ class JobDatabase:
         if not updates:
             return self.get_job(job_id)
 
-        updates.append("updated_at = ?")
-        params.append(utc_now_iso())
-        params.append(job_id)
-
         with self._connect() as conn:
-            cursor = conn.execute(
+            existing = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if existing is None:
+                return None
+            if status is not None and existing["status"] != status:
+                updates.append("position = 0")
+            updates.append("updated_at = ?")
+            params.append(utc_now_iso())
+            params.append(job_id)
+            conn.execute(
                 f"UPDATE jobs SET {', '.join(updates)} WHERE id = ?",
                 tuple(params),
             )
-            if cursor.rowcount == 0:
+            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            return _row_to_job_dict(row) if row else None
+
+    def reorder_jobs(self, job_id: int, status: str, ordered_ids: list[int]) -> dict[str, Any] | None:
+        """Move uma vaga para a coluna alvo e grava a ordenação manual da coluna de forma atômica."""
+        if not isinstance(status, str) or status not in VALID_STATUSES:
+            raise ValueError(
+                f"Status inválido '{status}'. Valores válidos: {', '.join(VALID_STATUSES)}"
+            )
+        if isinstance(job_id, bool) or not isinstance(job_id, int) or job_id <= 0:
+            raise ValueError("job_id deve ser um inteiro positivo.")
+        if not isinstance(ordered_ids, list) or not ordered_ids:
+            raise ValueError("ordered_ids deve ser uma lista não vazia de inteiros positivos.")
+        if len(ordered_ids) > _MAX_REORDER_IDS:
+            raise ValueError(f"ordered_ids excede o limite máximo de {_MAX_REORDER_IDS} itens.")
+
+        seen: set[int] = set()
+        for item in ordered_ids:
+            if isinstance(item, bool) or not isinstance(item, int) or item <= 0:
+                raise ValueError("ordered_ids deve conter apenas inteiros positivos.")
+            if item in seen:
+                raise ValueError("ordered_ids não pode conter IDs duplicados.")
+            seen.add(item)
+        if job_id not in seen:
+            raise ValueError("ordered_ids deve conter o job_id informado.")
+
+        with self._connect() as conn:
+            exists = conn.execute("SELECT id FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if exists is None:
                 return None
+
+            conn.execute(
+                "UPDATE jobs SET status = ?, updated_at = ? WHERE id = ?",
+                (status, utc_now_iso(), job_id),
+            )
+            col_rows = conn.execute(
+                f"SELECT id FROM jobs WHERE status = ? ORDER BY {_MANUAL_ORDER_SQL}",
+                (status,),
+            ).fetchall()
+            existing_ids = [int(r["id"]) for r in col_rows]
+            existing_set = set(existing_ids)
+
+            ordered_in_col = [jid for jid in ordered_ids if jid in existing_set]
+            ordered_in_col_set = set(ordered_in_col)
+            remaining = [jid for jid in existing_ids if jid not in ordered_in_col_set]
+            final_ids = ordered_in_col + remaining
+
+            conn.executemany(
+                "UPDATE jobs SET position = ? WHERE id = ?",
+                [(idx, jid) for idx, jid in enumerate(final_ids, start=1)],
+            )
             row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
             return _row_to_job_dict(row) if row else None
 
@@ -551,6 +646,7 @@ class JobDatabase:
             "score": "match_score DESC, created_at DESC",
             "recent": "created_at DESC, match_score DESC",
             "published": "published_at DESC, match_score DESC",
+            "manual": _MANUAL_ORDER_SQL,
         }
         order_sql = order_map.get(sort, order_map["score"])
         safe_limit = max(1, min(1000, int(limit)))
@@ -563,18 +659,21 @@ class JobDatabase:
             ).fetchall()
             return [_row_to_job_dict(r) for r in rows]
 
-    def get_jobs_pending_ai(self, limit: int = 12) -> list[dict[str, Any]]:
-        """Retorna vagas ainda sem análise Gemini priorizadas pelo score heurístico."""
+    def get_jobs_pending_ai(self, limit: int = 12, min_score: int = 0) -> list[dict[str, Any]]:
+        """Retorna vagas ainda sem análise de IA priorizadas pelo score heurístico."""
         safe_limit = max(1, min(100, int(limit)))
+        safe_min = max(0, min(100, int(min_score)))
+        placeholders = ", ".join("?" for _ in AI_ANALYSIS_SOURCES)
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT * FROM jobs
-                WHERE analysis_source != 'gemini' AND status != 'ignorada'
+                WHERE analysis_source NOT IN ({placeholders}) AND status != 'ignorada'
+                  AND match_score >= ?
                 ORDER BY match_score DESC, created_at DESC
                 LIMIT ?
                 """,
-                (safe_limit,),
+                (*AI_ANALYSIS_SOURCES, safe_min, safe_limit),
             ).fetchall()
             return [_row_to_job_dict(r) for r in rows]
 
@@ -600,12 +699,20 @@ class JobDatabase:
                     "SELECT COUNT(*) FROM jobs WHERE analysis_source = 'gemini'"
                 ).fetchone()[0]
             )
-            heuristic_only = total - gemini_analyzed
+            placeholders = ", ".join("?" for _ in AI_ANALYSIS_SOURCES)
+            ai_analyzed = int(
+                conn.execute(
+                    f"SELECT COUNT(*) FROM jobs WHERE analysis_source IN ({placeholders})",
+                    AI_ANALYSIS_SOURCES,
+                ).fetchone()[0]
+            )
+            heuristic_only = total - ai_analyzed
 
         return {
             "total": total,
             "high_match": high_match,
             "gemini_analyzed": gemini_analyzed,
+            "ai_analyzed": ai_analyzed,
             "heuristic_only": heuristic_only,
             "by_status": by_status,
         }

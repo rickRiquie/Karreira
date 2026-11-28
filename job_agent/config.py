@@ -25,6 +25,13 @@ DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_MAX_AI_ANALYSES = 12
+# IA pela assinatura (CLIs): limites baixos porque a cota é compartilhada com outras ferramentas.
+AI_PROVIDER_CHOICES: tuple[str, ...] = ("local", "gemini_api", "claude_cli", "codex_cli", "gemini_cli")
+CLAUDE_MODEL_CHOICES: tuple[str, ...] = ("haiku", "sonnet", "opus")
+DEFAULT_CLAUDE_MODEL = "haiku"
+DEFAULT_AI_CLI_MAX_ANALYSES = 5
+AI_CLI_MAX_ANALYSES_RANGE = (1, 20)
+DEFAULT_AI_CLI_MIN_LOCAL_SCORE = 50
 
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 # Chaves de API / tokens: apenas ASCII imprimível, sem espaços (impede injeção no .env)
@@ -125,6 +132,13 @@ class AppSettings:
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
     max_ai_analyses_per_run: int = DEFAULT_MAX_AI_ANALYSES
+    ai_provider: str = ""  # vazio = gemini_api se houver chave, senão local
+    claude_model: str = DEFAULT_CLAUDE_MODEL
+    ai_cli_max_analyses_per_run: int = DEFAULT_AI_CLI_MAX_ANALYSES
+    ai_cli_min_local_score: int = DEFAULT_AI_CLI_MIN_LOCAL_SCORE
+
+    def __post_init__(self) -> None:
+        self.ai_provider = resolve_ai_provider_setting(self.ai_provider, self.gemini_api_key)
 
     def to_public_dict(self) -> dict[str, Any]:
         """Retorna configurações seguras para exibição na UI (chaves mascaradas)."""
@@ -137,6 +151,10 @@ class AppSettings:
             "host": self.host,
             "port": self.port,
             "max_ai_analyses_per_run": self.max_ai_analyses_per_run,
+            "ai_provider": self.ai_provider,
+            "claude_model": self.claude_model,
+            "ai_cli_max_analyses_per_run": self.ai_cli_max_analyses_per_run,
+            "ai_cli_min_local_score": self.ai_cli_min_local_score,
         }
 
 
@@ -236,6 +254,26 @@ def _parse_int(value: str | None, default: int) -> int:
         return default
 
 
+def _parse_bounded_int(value: str | None, default: int, low: int, high: int) -> int:
+    """Inteiro dentro de [low, high]; fora disso ou inválido volta ao padrão."""
+    try:
+        parsed = int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+    return parsed if low <= parsed <= high else default
+
+
+def resolve_ai_provider_setting(raw: str, gemini_api_key: str) -> str:
+    """AI_PROVIDER ausente: gemini_api se houver chave (quem já usa não percebe mudança), senão local.
+
+    Valor inválido vira "local".
+    """
+    clean = (raw or "").strip().lower()
+    if not clean:
+        return "gemini_api" if gemini_api_key else "local"
+    return clean if clean in AI_PROVIDER_CHOICES else "local"
+
+
 def load_settings(env_path: Path = ENV_PATH) -> AppSettings:
     """Carrega configurações combinando .env do projeto e variáveis de ambiente."""
     env_file_vals = parse_env_file(env_path)
@@ -256,8 +294,13 @@ def load_settings(env_path: Path = ENV_PATH) -> AppSettings:
     if not is_valid_model_name(model):
         model = DEFAULT_GEMINI_MODEL
 
+    gemini_api_key = get_val("GEMINI_API_KEY", "")
+    claude_model = get_val("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL).lower()
+    if claude_model not in CLAUDE_MODEL_CHOICES:
+        claude_model = DEFAULT_CLAUDE_MODEL
+
     return AppSettings(
-        gemini_api_key=get_val("GEMINI_API_KEY", ""),
+        gemini_api_key=gemini_api_key,
         gemini_model=model,
         github_token=get_val("GITHUB_TOKEN", ""),
         host=get_val("JOB_AGENT_HOST", DEFAULT_HOST) or DEFAULT_HOST,
@@ -265,6 +308,14 @@ def load_settings(env_path: Path = ENV_PATH) -> AppSettings:
         max_ai_analyses_per_run=_parse_int(
             get_val("MAX_AI_ANALYSES_PER_RUN", str(DEFAULT_MAX_AI_ANALYSES)),
             DEFAULT_MAX_AI_ANALYSES,
+        ),
+        ai_provider=resolve_ai_provider_setting(get_val("AI_PROVIDER", ""), gemini_api_key),
+        claude_model=claude_model,
+        ai_cli_max_analyses_per_run=_parse_bounded_int(
+            get_val("AI_CLI_MAX_ANALYSES_PER_RUN", ""), DEFAULT_AI_CLI_MAX_ANALYSES, *AI_CLI_MAX_ANALYSES_RANGE
+        ),
+        ai_cli_min_local_score=_parse_bounded_int(
+            get_val("AI_CLI_MIN_LOCAL_SCORE", ""), DEFAULT_AI_CLI_MIN_LOCAL_SCORE, 0, 100
         ),
     )
 

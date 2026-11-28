@@ -25,6 +25,15 @@ class GeminiSearchJobSource(JobSource):
                 jobs=[],
                 error="GEMINI_API_KEY não configurada — fonte Glassdoor & Indeed (via Gemini Web) ignorada.",
             )
+        if getattr(settings, "ai_provider", "gemini_api") != "gemini_api":
+            return SourceResult(
+                source=self.name,
+                jobs=[],
+                error=(
+                    "Busca web com IA (Glassdoor & Indeed) só funciona com a Gemini API escolhida "
+                    "como provedor — fonte ignorada."
+                ),
+            )
 
         client = GeminiClient(
             api_key=settings.gemini_api_key,

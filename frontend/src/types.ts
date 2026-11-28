@@ -2,6 +2,27 @@ export type JobStatus = "nova" | "salva" | "aplicada" | "entrevista" | "ignorada
 
 export type TabKey = "jobs" | "runs" | "profile" | "settings";
 
+export type SalarySource = "reported" | "gemini" | "ai" | "local_radar" | "local_benchmark";
+export type SalaryCurrency = "BRL" | "USD" | "EUR";
+export type SalaryRegime = "clt" | "pj" | "estagio" | "nao_informado";
+
+export interface SalaryInfo {
+  source: SalarySource;
+  source_label: string;
+  is_estimate: boolean;
+  currency: SalaryCurrency;
+  period: "monthly";
+  min: number | null;
+  max: number | null;
+  display: string;
+  regime: SalaryRegime;
+  regime_label: string;
+  sample_size: number;
+  explanation: string;
+  /** Só quando source === "ai": qual provedor gerou a estimativa. */
+  ai_provider?: AiProviderId;
+}
+
 export interface Job {
   id: number;
   fingerprint: string;
@@ -13,16 +34,20 @@ export interface Job {
   modality: string;
   seniority: string;
   salary: string;
+  salary_info?: SalaryInfo | null;
   description: string;
   tags: string[];
   match_score: number;
   analysis_source: string;
+  /** "Heurística" | "Gemini" | "Claude" | "Codex"… calculado pelo back-end na leitura. */
+  analysis_label?: string;
   ai_summary: string;
   ai_strengths: string[];
   ai_gaps: string[];
   ai_cv_tips: string[];
   ai_pitch: string;
   status: JobStatus;
+  position?: number;
   notes: string;
   published_at: string;
   created_at: string;
@@ -48,6 +73,9 @@ export interface HealthResponse {
   ok: boolean;
   gemini_configured: boolean;
   gemini_model: string;
+  ai_provider?: AiProviderId;
+  ai_active?: boolean;
+  ai_label?: string;
 }
 
 export interface SearchRun {
@@ -147,6 +175,57 @@ export interface PublicSettings {
   host: string;
   port: number;
   max_ai_analyses_per_run: number;
+  /* Multi-provedor (arquitetura-ia-multiprovedor.md §6): opcionais para funcionar com back-end antigo. */
+  ai_provider?: AiProviderId;
+  claude_model?: ClaudeModel | string;
+  ai_cli_max_analyses_per_run?: number;
+  ai_cli_min_local_score?: number;
+}
+
+export type AiProviderId = "local" | "gemini_api" | "claude_cli" | "codex_cli" | "gemini_cli";
+export type ClaudeModel = "haiku" | "sonnet" | "opus";
+export type AiProviderState =
+  | "ready"
+  | "not_installed"
+  | "not_logged_in"
+  | "needs_key"
+  | "quota_exhausted"
+  | "unavailable"
+  | "unknown";
+
+/** Estado de um provedor (GET /api/ai/providers e POST /api/ai/providers/test). Nunca traz e-mail/org. */
+export interface AiProviderStatus {
+  id: AiProviderId;
+  label: string;
+  kind: "api" | "cli";
+  state: AiProviderState;
+  installed?: boolean;
+  version?: string;
+  logged_in?: boolean;
+  plan?: string;
+  quota_blocked_until?: string | null;
+  last_error?: string;
+  checked_at?: string;
+  capabilities?: string[];
+  install_hint?: string;
+  login_hint?: string;
+}
+
+export interface AiProvidersResponse {
+  active: AiProviderId;
+  providers: AiProviderStatus[];
+}
+
+export interface SettingsPayload {
+  gemini_api_key?: string;
+  gemini_model?: string;
+  github_token?: string;
+  max_ai_analyses_per_run?: number;
+  clear_gemini_key?: boolean;
+  ai_provider?: AiProviderId;
+  claude_model?: string;
+  ai_cli_max_analyses_per_run?: number;
+  ai_cli_min_local_score?: number;
 }
 
 export interface GeminiModelInfo {

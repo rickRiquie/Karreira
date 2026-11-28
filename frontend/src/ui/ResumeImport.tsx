@@ -12,7 +12,18 @@ export const GEMINI_NOTICE =
 export const LOCAL_NOTICE =
   "Leitura local: vou reconhecer as tecnologias e sugerir trilhas. Nome, resumo e experiências você confere depois.";
 export const LOCAL_PDF_NOTICE =
-  "Leitura local do PDF (sem IA): vou reconhecer tecnologias, idiomas e cidade; se for PDF escaneado, configure o Gemini ou envie em Word (.docx).";
+  "Leitura local do PDF (sem IA): vou reconhecer tecnologias, idiomas e cidade; se for PDF escaneado, configure uma IA em Ajustes ou envie em Word (.docx).";
+
+const AI_VENDOR: Record<string, string> = { Claude: "Anthropic", Codex: "OpenAI", "Gemini CLI": "Google" };
+
+/** Aviso antes de enviar o currículo: diz para qual provedor (e empresa) o texto vai. */
+export function aiImportNotice(aiLabel = "Gemini"): string {
+  if (!aiLabel || aiLabel === "Gemini") return GEMINI_NOTICE;
+  const vendor = AI_VENDOR[aiLabel];
+  return `O texto do arquivo é extraído aqui e enviado ao ${aiLabel}${
+    vendor ? ` (${vendor}) pela sua conta` : ""
+  } para ser lido. Ele não fica guardado no Karreira.`;
+}
 
 /** Campos que se juntam ao que já existe (os outros substituem). */
 const MERGED = new Set<FieldKey>(["skills", "differentials", "tracks", "languages"]);
@@ -69,6 +80,7 @@ const btnGhost =
 /** Botão "Importar currículo" + aviso antes de enviar + prévia campo a campo. */
 export function ResumeImportFlow({
   geminiConfigured,
+  aiLabel = "Gemini",
   trackNames,
   current,
   onImport,
@@ -78,6 +90,8 @@ export function ResumeImportFlow({
   onAutoOpenHandled,
 }: {
   geminiConfigured: boolean;
+  /** Provedor de IA ativo ("Gemini", "Claude"…), para o aviso de privacidade. */
+  aiLabel?: string;
   trackNames: Record<string, string>;
   current: MergeForm;
   onImport: (body: ImportRequest) => Promise<ResumeImportResponse>;
@@ -206,7 +220,7 @@ export function ResumeImportFlow({
           </p>
           <p className="text-sm text-[var(--k-ink)] m-0">
             {geminiConfigured && !localOnly
-              ? GEMINI_NOTICE
+              ? aiImportNotice(aiLabel)
               : stage.type === "pdf"
                 ? LOCAL_PDF_NOTICE
                 : LOCAL_NOTICE}

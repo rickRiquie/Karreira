@@ -1,55 +1,56 @@
 @import "tailwindcss";
 
-/* ===== Sistema Semântico WCAG 2.1 AA: Obsidian Monocromático (Dark-First / Light) =====
- * Interface 100% monocromática de alto contraste; cor existe apenas nas etapas das vagas. */
+/* ===== Sistema Semântico WCAG 2.1 AA: Pedra & Areia — Estúdio Orgânico Monocromático (Dark-First / Light) =====
+ * Base pedra quente 100% monocromática com 1 único fio de areia/bronze e etapas orgânicas contidas. */
 :root,
 [data-theme="dark"] {
-  --k-bg: #0b0c0e;
-  --k-rail: #08090b;
-  --k-cover-bg: #121417;
-  --k-cover-line: rgba(228, 231, 238, 0.14);
-  --k-cover-ink: #f4f5f7;
-  --k-nav: #08090b;
-  --k-surface: #121417;
-  --k-surface-2: #1a1d22;
-  --k-surface-hover: #21252c;
-  --k-border-subtle: #252830;
-  --k-border-control: #686e7a;
-  --k-border: #313540;
-  --k-border-strong: #9aa1b0;
-  --k-ink: #f4f5f7;
-  --k-ink-2: #b4b9c4;
-  --k-ink-muted: #8c929f;
-  --k-primary: #f4f5f7;
+  --k-bg: #111110;
+  --k-rail: #0d0d0c;
+  --k-cover-bg: #1c1c19;
+  --k-cover-line: rgba(244, 243, 239, 0.14);
+  --k-cover-ink: #f4f3ef;
+  --k-nav: #0d0d0c;
+  --k-surface: #181816;
+  --k-surface-2: #21211e;
+  --k-surface-hover: #282824;
+  --k-border-subtle: #292925;
+  --k-border-control: #6e6c64;
+  --k-border: #36352f;
+  --k-border-strong: #c8b08a;
+  --k-ink: #f4f3ef;
+  --k-ink-2: #b6b4ac;
+  --k-ink-muted: #94928a;
+  --k-primary: #f4f3ef;
   --k-primary-hover: #ffffff;
-  --k-primary-bright: #e4e7ee;
-  --k-primary-text: #e4e7ee;
-  --k-primary-soft: rgba(228, 231, 238, 0.1);
-  --k-primary-ink: #f4f5f7;
-  --k-on-primary: #0b0c0e;
-  --k-warm: #d4d8e2;
-  --k-warm-text: #d4d8e2;
-  --k-warm-soft: rgba(228, 231, 238, 0.08);
-  --k-sand-soft: rgba(228, 231, 238, 0.06);
-  --k-info: #9da4b3;
-  --k-info-soft: #1a1d22;
-  --k-ring-track: #272b34;
-  --k-danger: #f07b72;
-  --k-danger-text: #f07b72;
-  --k-danger-soft: rgba(240, 123, 114, 0.12);
-  /* Cor reservada exclusivamente para as etapas da candidatura (tons orgânicos, sem azul/roxo de IA) */
-  --k-status-nova: #58b884;
-  --k-status-salva: #c4bcb0;
-  --k-status-aplicada: #c9825b;
-  --k-status-entrevista: #dfc47b;
-  --k-status-ignorada: #7f8592;
-  --k-stamp-salva: #c4bcb0;
-  --k-stamp-aplicada: #c9825b;
-  --k-stamp-entrevista: #dfc47b;
-  --k-stamp-ignorada: #7f8592;
-  --k-capy-disc: #1a1d22;
-  --k-shadow-dialog: 0 20px 48px rgba(0, 0, 0, 0.62);
-  --k-shadow-drawer: -20px 0 48px rgba(0, 0, 0, 0.64);
+  --k-primary-bright: #c8b08a;
+  --k-primary-text: #c8b08a;
+  --k-primary-soft: rgba(200, 176, 138, 0.11);
+  --k-primary-ink: #f4f3ef;
+  --k-on-primary: #111110;
+  --k-warm: #c8b08a;
+  --k-warm-text: #c8b08a;
+  --k-warm-soft: rgba(200, 176, 138, 0.10);
+  --k-sand-soft: rgba(200, 176, 138, 0.07);
+  --k-info: #9c998e;
+  --k-info-soft: #21211e;
+  --k-ring-track: #2b2b26;
+  --k-danger: #ea7d74;
+  --k-danger-text: #ea7d74;
+  --k-danger-soft: rgba(234, 125, 116, 0.12);
+  /* Etapas orgânicas contidas (zero azul/roxo genérico de IA) */
+  --k-status-nova: #73b390;
+  --k-status-salva: #b5b1a6;
+  --k-status-aplicada: #c98b68;
+  --k-status-entrevista: #d9bc7e;
+  --k-status-ignorada: #83817a;
+  --k-stamp-nova: #73b390;
+  --k-stamp-salva: #b5b1a6;
+  --k-stamp-aplicada: #c98b68;
+  --k-stamp-entrevista: #d9bc7e;
+  --k-stamp-ignorada: #83817a;
+  --k-capy-disc: #21211e;
+  --k-shadow-dialog: 0 20px 48px rgba(10, 10, 9, 0.62);
+  --k-shadow-drawer: -20px 0 48px rgba(10, 10, 9, 0.64);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -57,58 +58,76 @@
 }
 
 [data-theme="light"] {
-  --k-bg: #fafafa;
-  --k-rail: #f3f4f6;
-  --k-cover-bg: #f3f4f6;
-  --k-cover-line: rgba(17, 18, 20, 0.14);
-  --k-cover-ink: #111214;
-  --k-nav: #f3f4f6;
+  --k-bg: #f8f7f4;
+  --k-rail: #f1efea;
+  --k-cover-bg: #f1efea;
+  --k-cover-line: rgba(22, 22, 20, 0.14);
+  --k-cover-ink: #161614;
+  --k-nav: #f1efea;
   --k-surface: #ffffff;
-  --k-surface-2: #f2f3f5;
-  --k-surface-hover: #eaecf0;
-  --k-border-subtle: #e4e6eb;
-  --k-border-control: #7a808c;
-  --k-border: #d4d7df;
-  --k-border-strong: #464a54;
-  --k-ink: #111214;
-  --k-ink-2: #464a54;
-  --k-ink-muted: #5f6470;
-  --k-primary: #111214;
-  --k-primary-hover: #24272c;
-  --k-primary-bright: #111214;
-  --k-primary-text: #111214;
-  --k-primary-soft: rgba(17, 18, 20, 0.07);
-  --k-primary-ink: #111214;
+  --k-surface-2: #f2f0ea;
+  --k-surface-hover: #eae7df;
+  --k-border-subtle: #e4e1d8;
+  --k-border-control: #7b7870;
+  --k-border: #d5d1c6;
+  --k-border-strong: #785d32;
+  --k-ink: #161614;
+  --k-ink-2: #4a4842;
+  --k-ink-muted: #646159;
+  --k-primary: #161614;
+  --k-primary-hover: #292824;
+  --k-primary-bright: #785d32;
+  --k-primary-text: #785d32;
+  --k-primary-soft: rgba(120, 93, 50, 0.08);
+  --k-primary-ink: #161614;
   --k-on-primary: #ffffff;
-  --k-warm: #464a54;
-  --k-warm-text: #464a54;
-  --k-warm-soft: rgba(17, 18, 20, 0.06);
-  --k-sand-soft: rgba(17, 18, 20, 0.05);
-  --k-info: #464a54;
-  --k-info-soft: #f2f3f5;
-  --k-ring-track: #dfe2e8;
-  --k-danger: #b8322c;
-  --k-danger-text: #b8322c;
-  --k-danger-soft: rgba(184, 50, 44, 0.08);
-  /* Cor reservada exclusivamente para as etapas da candidatura (tons orgânicos, sem azul/roxo de IA) */
-  --k-status-nova: #1d6f47;
-  --k-status-salva: #635c52;
-  --k-status-aplicada: #944e2b;
-  --k-status-entrevista: #805f12;
-  --k-status-ignorada: #5f6470;
-  --k-stamp-salva: #635c52;
-  --k-stamp-aplicada: #944e2b;
-  --k-stamp-entrevista: #805f12;
-  --k-stamp-ignorada: #5f6470;
-  --k-capy-disc: #f2f3f5;
-  --k-shadow-dialog: 0 18px 40px rgba(17, 18, 20, 0.14);
-  --k-shadow-drawer: -18px 0 40px rgba(17, 18, 20, 0.16);
+  --k-warm: #785d32;
+  --k-warm-text: #785d32;
+  --k-warm-soft: rgba(120, 93, 50, 0.08);
+  --k-sand-soft: rgba(120, 93, 50, 0.05);
+  --k-info: #646159;
+  --k-info-soft: #f2f0ea;
+  --k-ring-track: #e1ddd3;
+  --k-danger: #b5362e;
+  --k-danger-text: #b5362e;
+  --k-danger-soft: rgba(181, 54, 46, 0.08);
+  /* Etapas orgânicas contidas (zero azul/roxo genérico de IA) */
+  --k-status-nova: #246a47;
+  --k-status-salva: #5e5a51;
+  --k-status-aplicada: #93512e;
+  --k-status-entrevista: #7b5c18;
+  --k-status-ignorada: #646159;
+  --k-stamp-nova: #246a47;
+  --k-stamp-salva: #5e5a51;
+  --k-stamp-aplicada: #93512e;
+  --k-stamp-entrevista: #7b5c18;
+  --k-stamp-ignorada: #646159;
+  --k-capy-disc: #f2f0ea;
+  --k-shadow-dialog: 0 18px 40px rgba(22, 22, 20, 0.14);
+  --k-shadow-drawer: -18px 0 40px rgba(22, 22, 20, 0.16);
   color-scheme: light;
 }
 
 @layer base {
   html {
     font-size: 100%;
+  }
+
+  /* Escala tipográfica progressiva em rem para monitores largos e ultrawide (preserva 16px até 1919px) */
+  @media (min-width: 1920px) {
+    html {
+      font-size: 106.25%;
+    }
+  }
+  @media (min-width: 2400px) {
+    html {
+      font-size: 112.5%;
+    }
+  }
+  @media (min-width: 3000px) {
+    html {
+      font-size: 118.75%;
+    }
   }
 
   html,
@@ -166,11 +185,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Superfície plana com borda única (Border-Or-Shadow Rule) */
+/* Superfície plana de estúdio com borda única e cantos macios 16px (Border-Or-Shadow Rule) */
 .k-panel {
   background-color: var(--k-surface);
   border: 1px solid var(--k-border-subtle);
-  border-radius: 14px;
+  border-radius: 16px;
 }
 
 .k-rail-surface {
@@ -214,10 +233,10 @@
 }
 
 .k-select {
-  border-radius: 10px;
-  padding: 0.375rem 0.65rem;
-  min-height: 36px;
-  font-size: 0.875rem;
+  border-radius: 12px;
+  padding: 0.5rem 0.75rem;
+  min-height: 44px;
+  font-size: 1rem;
   font-weight: 500;
   background-color: var(--k-surface-2);
   border: 1px solid var(--k-border-control);
@@ -229,7 +248,7 @@
   .k-select {
     font-size: 0.8125rem;
     min-height: 34px;
-    padding: 0.45rem 0.75rem;
+    padding: 0.4rem 0.75rem;
   }
 }
 @media (hover: hover) and (pointer: fine) {
@@ -264,7 +283,7 @@
 
 /* Overlays no compositor (transform + opacity apenas, sem blur dinâmico nem layout thrashing) */
 .k-backdrop {
-  background-color: rgba(8, 11, 14, 0.56);
+  background-color: rgba(13, 13, 12, 0.62);
   opacity: 1;
   transition: opacity 180ms var(--ease-out);
   @starting-style {
@@ -398,6 +417,9 @@
   border-radius: 6px;
   white-space: nowrap;
   user-select: none;
+}
+.k-stamp[data-status="nova"] {
+  --k-stamp-color: var(--k-stamp-nova);
 }
 .k-stamp[data-status="salva"] {
   --k-stamp-color: var(--k-stamp-salva);

@@ -542,5 +542,59 @@ class TestScorerAndGemini(unittest.TestCase):
         self.assertIn("429", res.error)
 
 
+    def test_evaluate_job_optional_salary_estimate_schema_and_sanitization(self) -> None:
+        captured: dict = {}
+        valid_answer = {
+            "match_score": 82,
+            "summary": "Boa vaga.",
+            "strengths": ["Python"],
+            "gaps": [],
+            "cv_tips": ["Destacar APIs"],
+            "pitch": "Olá!",
+            "salary_estimate": {
+                "min": 7000,
+                "max": 9500,
+                "currency": "BRL",
+                "regime": "clt",
+                "rationale": "<script>x</script>Referência pleno BR.",
+            },
+        }
+        client = self._capturing_client(
+            captured, {"candidates": [{"content": {"parts": [{"text": json.dumps(valid_answer)}]}}]}
+        )
+        res = client.evaluate_job({"title": "Dev Python Pleno", "description": "Python"}, self.profile)
+        schema = captured["body"]["generationConfig"]["responseSchema"]
+        self.assertIn("salary_estimate", schema["properties"])
+        self.assertNotIn("salary_estimate", schema["required"])
+        assert res.salary_estimate is not None
+        self.assertEqual(res.salary_estimate["min"], 7000)
+        self.assertEqual(res.salary_estimate["max"], 9500)
+        self.assertEqual(res.salary_estimate["currency"], "BRL")
+        self.assertEqual(res.salary_estimate["regime"], "clt")
+        self.assertNotIn("<script>", res.salary_estimate["rationale"])
+
+        # Estimativa inválida (fora dos limites) é descartada sem quebrar evaluate_job
+        bad_answer = {**valid_answer, "salary_estimate": {"min": 100, "max": 999999, "currency": "BRL", "regime": "clt"}}
+        client_bad = self._capturing_client(
+            {}, {"candidates": [{"content": {"parts": [{"text": json.dumps(bad_answer)}]}}]}
+        )
+        res_bad = client_bad.evaluate_job({"title": "Dev Python Pleno", "description": "Python"}, self.profile)
+        self.assertIsNone(res_bad.salary_estimate)
+
+    def test_evaluate_job_giant_integer_salary_does_not_raise(self) -> None:
+        # Regressão: int de 400 dígitos (possível via prompt injection) estourava math.isnan.
+        giant = "1" + "0" * 400
+        raw_text = (
+            '{"match_score": 70, "summary": "ok", "strengths": [], "gaps": [], "cv_tips": [], '
+            f'"pitch": "", "salary_estimate": {{"min": {giant}, "max": {giant}0, "currency": "BRL"}}}}'
+        )
+        client = self._capturing_client(
+            {}, {"candidates": [{"content": {"parts": [{"text": raw_text}]}}]}
+        )
+        res = client.evaluate_job({"title": "Dev Python Pleno", "description": "Python"}, self.profile)
+        self.assertIsNone(res.salary_estimate)
+        self.assertEqual(res.analysis_source, "gemini")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,7 @@ import { SettingsScreen } from "./ui/SettingsScreen";
 import { AppSidebar, BottomNav, TopNav } from "./ui/Shell";
 import { Toasts } from "./ui/Toasts";
 import { useKarreira } from "./useKarreira";
-import { LEVEL_OPTIONS } from "./utils";
+import { geminiGroundingAvailable, LEVEL_OPTIONS } from "./utils";
 
 export function App() {
   const { choice: themeChoice, setChoice: setThemeChoice } = useTheme();
@@ -29,13 +29,14 @@ export function App() {
     .join(" · ");
 
   const newCount = k.stats?.by_status?.nova ?? 0;
-  const geminiOn = Boolean(k.health?.gemini_configured);
+  const geminiOn = k.aiActive;
 
   const navProps = {
     active: k.activeTab,
     onNavigate: k.setActiveTab,
     newCount,
     geminiOn,
+    aiLabel: k.aiLabel,
     searchRunning: k.searchRunning,
     query: k.query,
     themeChoice,
@@ -56,7 +57,7 @@ export function App() {
           <div className="flex-1 min-w-0 flex flex-col">
             <TopNav {...navProps} />
 
-            <main className="flex-1 w-full max-w-[1400px] mx-auto px-3 sm:px-5 lg:px-6 pt-3 sm:pt-4 lg:pt-5 pb-22 md:pb-8">
+            <main className="flex-1 w-full max-w-[1440px] 2xl:max-w-[1680px] min-[2400px]:max-w-[1960px] mx-auto px-3 sm:px-5 lg:px-6 pt-3 sm:pt-4 lg:pt-5 pb-22 md:pb-8">
               {k.activeTab === "jobs" && (
                 <JobsScreen k={k} profile={k.profile} tracks={k.tracks} />
               )}
@@ -70,7 +71,14 @@ export function App() {
                   onBack={() => k.setActiveTab("jobs")}
                   onRefresh={() => void k.loadRuns()}
                   summary={summary}
-                  geminiConfigured={geminiOn}
+                  geminiConfigured={geminiGroundingAvailable(k.health)}
+                  groundingHint={
+                    k.health?.gemini_configured
+                      ? "requer a Gemini API como IA ativa em Ajustes"
+                      : "requer chave da Gemini API"
+                  }
+                  aiActive={k.aiActive}
+                  aiLabel={k.aiLabel}
                   useAi={k.useAiOnSearch}
                   onToggleAi={k.setUseAiOnSearch}
                   onToggleSource={k.toggleSource}
@@ -90,6 +98,7 @@ export function App() {
                   onSave={k.handleSaveProfile}
                   onSaveAndSearch={k.handleSaveProfileAndSearch}
                   geminiConfigured={geminiOn}
+                  aiLabel={k.aiLabel}
                   autoOpenImportSeq={k.importResumeSeq}
                   onAutoOpenImportHandled={k.clearResumeImport}
                 />
@@ -103,6 +112,8 @@ export function App() {
                     (await api.testGemini({ gemini_api_key: key, gemini_model: model })).models
                   }
                   onClearKey={k.handleClearGemini}
+                  aiProviders={k.aiProviders}
+                  onTestProvider={k.handleTestAiProvider}
                 />
               )}
             </main>
@@ -137,6 +148,7 @@ export function App() {
         {k.manualModalOpen && (
           <ManualJobDialog
             geminiConfigured={geminiOn}
+            aiLabel={k.aiLabel}
             onClose={() => k.setManualModalOpen(false)}
             onSubmit={k.handleManualSubmit}
           />
