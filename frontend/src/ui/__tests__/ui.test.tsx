@@ -224,7 +224,7 @@ describe("detalhe da vaga", () => {
       geminiConfigured: false,
     });
     expect(screen.queryByRole("tablist")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Configurar Gemini" }));
+    fireEvent.click(screen.getByRole("button", { name: "Configurar IA" }));
     expect(p.onOpenSettings).toHaveBeenCalled();
   });
 
@@ -281,7 +281,7 @@ describe("detalhe da vaga", () => {
     expect(screen.queryByRole("button", { name: "Reanalisar com Gemini" })).toBeNull();
   });
 
-  it("vaga local com conteúdo sem Gemini mantém abas locais visíveis e oferece Configurar Gemini", () => {
+  it("vaga local com conteúdo sem Gemini mantém abas locais visíveis e oferece Configurar IA", () => {
     const localWithContent = {
       ...job,
       analysis_source: "heuristic" as const,
@@ -296,7 +296,7 @@ describe("detalhe da vaga", () => {
     expect(screen.getByRole("tablist", { name: "Análise local" })).toBeInTheDocument();
     expect(screen.getByText("Resumo gerado localmente.")).toBeInTheDocument();
     expect(screen.getByText("Leitura local (sem IA)")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Configurar Gemini" }));
+    fireEvent.click(screen.getByRole("button", { name: "Configurar IA" }));
     expect(p.onOpenSettings).toHaveBeenCalled();
   });
 
@@ -423,7 +423,9 @@ describe("busca (Radar honesto)", () => {
     for (const label of ["Catho", "GeekHunter", "Remotar", "99jobs"]) {
       expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     }
-    expect(screen.getByRole("button", { name: "Glassdoor & Indeed (IA)" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Glassdoor & Indeed (IA) · requer chave da Gemini API" })
+    ).toBeDisabled();
 
     rerender(
       <SearchScreen

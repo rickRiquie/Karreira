@@ -63,7 +63,11 @@ As buscas são montadas a partir do seu perfil (trilhas, níveis e cidades), com
 ### Análise de aderência
 
 - **Sem chave de API:** pontuação heurística instantânea e offline. Ponto forte é uma tecnologia que a vaga pede e que está no seu perfil; lacuna é uma que a vaga pede e você ainda não tem.
-- **Com a [Gemini API](https://aistudio.google.com/apikey)** (há cota gratuita): score de 0 a 100 com rubrica rigorosa, **resumo**, **pontos fortes**, **lacunas**, **dicas para adaptar o currículo** e **mensagem para o recrutador**.
+- **Com IA** (opcional): score de 0 a 100 com rubrica rigorosa, **resumo**, **pontos fortes**, **lacunas**, **dicas para adaptar o currículo** e **mensagem para o recrutador**. Escolha o provedor em **Ajustes** (ou `AI_PROVIDER` no `.env`):
+  - **Gemini API** com a sua [chave do AI Studio](https://aistudio.google.com/apikey) (há cota gratuita). É o único que faz a busca web de vagas (Glassdoor & Indeed).
+  - **Claude pela sua assinatura** (Pro/Max): usa o Claude Code instalado e logado na sua máquina (`claude auth login`). O Karreira roda `claude -p` sem nenhuma ferramenta (`--tools ""`), em modo seguro (`--safe-mode`), sem salvar a conversa e em uma pasta temporária vazia; o texto da vaga vai só pela entrada padrão. O currículo e as vagas vão para a Anthropic pela sua conta, e as análises gastam a cota da assinatura, por isso cada busca analisa no máximo `AI_CLI_MAX_ANALYSES_PER_RUN` vagas (padrão 5) com nota local a partir de `AI_CLI_MIN_LOCAL_SCORE` (padrão 50). Se a cota acabar, a IA fica pausada por 1 hora e as vagas continuam com a nota local.
+  - Codex e Gemini CLI: em breve.
+- Se a IA falhar (sem login, sem cota, tempo esgotado ou resposta inválida), a vaga continua com a análise local e a busca termina normalmente.
 - A descrição da vaga é tratada como dado não confiável, com proteção contra *prompt injection*.
 
 ### Painel web local
@@ -98,14 +102,14 @@ flowchart LR
     A[Fontes de vagas] --> B[Filtros<br/>local, modalidade,<br/>senioridade, stack]
     B --> C[Pontuação<br/>heurística]
     C --> D[(SQLite<br/>deduplicação)]
-    D --> E{Chave Gemini?}
+    D --> E{Provedor de IA?}
     E -- sim --> F[Análise com IA<br/>score, gaps, pitch]
     E -- não --> G[Painel web]
     F --> G
     G --> H[Exportação<br/>Markdown / CSV]
 ```
 
-Cada execução respeita o limite `MAX_AI_ANALYSES_PER_RUN` para não estourar a cota gratuita do Gemini, e prioriza as vagas com melhor pontuação heurística.
+Cada execução respeita o limite `MAX_AI_ANALYSES_PER_RUN` (Gemini API) ou `AI_CLI_MAX_ANALYSES_PER_RUN` (assinatura) para não estourar a cota, e prioriza as vagas com melhor pontuação heurística.
 
 ## Início rápido
 
@@ -166,7 +170,11 @@ cp .env.example .env
 | `GEMINI_API_KEY` | (vazio) | Chave da Gemini API. Sem ela, só a análise heurística é usada |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Modelo usado. Se ele estiver indisponível, outros são tentados automaticamente |
 | `GITHUB_TOKEN` | (vazio) | Opcional: aumenta o limite de requisições na API do GitHub |
-| `MAX_AI_ANALYSES_PER_RUN` | `12` | Máximo de vagas analisadas pela IA por execução |
+| `MAX_AI_ANALYSES_PER_RUN` | `12` | Máximo de vagas analisadas pela Gemini API por execução |
+| `AI_PROVIDER` | (vazio) | `local`, `gemini_api` ou `claude_cli`. Vazio: `gemini_api` se houver chave, senão `local` |
+| `CLAUDE_MODEL` | `haiku` | Modelo do Claude: `haiku`, `sonnet` ou `opus` |
+| `AI_CLI_MAX_ANALYSES_PER_RUN` | `5` | Máximo de vagas analisadas pela assinatura por busca (1 a 20) |
+| `AI_CLI_MIN_LOCAL_SCORE` | `50` | Nota local mínima para a vaga ir para a IA da assinatura |
 | `JOB_AGENT_HOST` / `JOB_AGENT_PORT` | `127.0.0.1` / `8765` | Endereço do painel |
 | `JOB_AGENT_ACCESS_TOKEN` | (gerado) | Só no modo remoto: token fixo de acesso (mínimo 32 caracteres) |
 | `JOB_AGENT_ALLOWED_HOSTS` | (vazio) | Só no modo remoto: hostnames extras aceitos, separados por vírgula |
@@ -246,6 +254,7 @@ Karreira/
 │   ├── profile_prefs.py    # preferências do perfil com padrões e migração
 │   ├── search_plan.py      # termos e limites de busca derivados do perfil
 │   ├── gemini_client.py    # cliente REST da Gemini API
+│   ├── ai_providers/       # provedores de IA (Gemini API, Claude pela assinatura) e execução segura de CLI
 │   ├── http_security.py    # HTTP de saída com proteção contra SSRF
 │   ├── db.py               # SQLite (WAL) e deduplicação
 │   ├── exporter.py         # Markdown e CSV

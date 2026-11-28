@@ -23,6 +23,34 @@ LEVEL_LABELS: dict[str, str] = {
     "lideranca": "Liderança",
 }
 
+# analysis_source gravado em jobs: "heuristic" (local) ou um provedor de IA.
+# "gemini" continua sendo a Gemini API (linhas antigas intactas).
+AI_ANALYSIS_SOURCES: tuple[str, ...] = ("gemini", "claude_cli", "codex_cli", "gemini_cli")
+ANALYSIS_LABELS: dict[str, str] = {
+    "heuristic": "Heurística",
+    "gemini": "Gemini",
+    "claude_cli": "Claude",
+    "codex_cli": "Codex",
+    "gemini_cli": "Gemini CLI",
+}
+# analysis_source -> id do provedor (salary_info.ai_provider)
+ANALYSIS_SOURCE_PROVIDER: dict[str, str] = {
+    "gemini": "gemini_api",
+    "claude_cli": "claude_cli",
+    "codex_cli": "codex_cli",
+    "gemini_cli": "gemini_cli",
+}
+
+
+def is_ai_analysis(source: object) -> bool:
+    """True quando a vaga foi avaliada por algum provedor de IA."""
+    return source in AI_ANALYSIS_SOURCES
+
+
+def analysis_label(source: object) -> str:
+    return ANALYSIS_LABELS.get(str(source or ""), "Heurística")
+
+
 VALID_MODALITIES: tuple[str, ...] = (
     "remoto",
     "remoto_internacional",
@@ -72,14 +100,14 @@ class JobAnalysis:
     """Resultado da avaliação de compatibilidade entre vaga e currículo."""
 
     match_score: int
-    analysis_source: str  # "heuristic" ou "gemini"
+    analysis_source: str  # "heuristic" ou um de AI_ANALYSIS_SOURCES
     summary: str
     strengths: list[str] = field(default_factory=list)
     gaps: list[str] = field(default_factory=list)
     cv_tips: list[str] = field(default_factory=list)
     pitch: str = ""
     track: str = ""  # id da trilha em que a vaga teve a melhor nota (heurística)
-    salary_estimate: dict[str, Any] | None = None  # estimativa salarial opcional (Gemini)
+    salary_estimate: dict[str, Any] | None = None  # estimativa salarial opcional (IA)
 
 
 @dataclass

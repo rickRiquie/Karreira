@@ -147,7 +147,7 @@ export function CommandPalette({
         },
         {
           id: "nav-settings",
-          label: "Ir para Ajustes e chave Gemini",
+          label: "Ir para Ajustes e IA",
           Icon: SlidersHorizontal,
           run: () => onNavigate("settings"),
         },

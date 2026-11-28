@@ -26,14 +26,25 @@ function resolveSalary(
     const cleanDisplay = salaryInfo.display.trim().replace(/^~\s*/, "");
     const valueText = isEstimate ? `~${cleanDisplay}` : cleanDisplay;
     const isGemini = salaryInfo.source === "gemini";
-    const shortOrigin = !isEstimate ? "" : isGemini ? "Est. Gemini" : "Est. local";
+    const isAi = salaryInfo.source === "ai";
+    const rawLabel = salaryInfo.source_label?.trim() || "";
+    const aiProviderName = rawLabel.replace(/^Estimativa\s+(d[aeo]\s+)?/i, "").trim();
+    const shortOrigin = !isEstimate
+      ? ""
+      : isGemini
+        ? "Est. Gemini"
+        : isAi
+          ? `Est. ${aiProviderName && aiProviderName !== rawLabel ? aiProviderName : "IA"}`
+          : "Est. local";
     const sourceLabel =
-      salaryInfo.source_label?.trim() ||
+      rawLabel ||
       (!isEstimate
         ? "Informado na vaga"
         : isGemini
           ? "Estimativa Gemini"
-          : "Estimativa local");
+          : isAi
+            ? "Estimativa por IA"
+            : "Estimativa local");
 
     return {
       source: salaryInfo.source,
@@ -85,7 +96,8 @@ export function SalaryBadge({
   const data = resolveSalary(salaryInfo, fallbackSalary);
   if (!data) return null;
 
-  const isGeminiEstimate = data.isEstimate && data.source === "gemini";
+  /* Gemini e demais provedores de IA (source "ai") usam Sparkles; estimativas locais usam Cpu. */
+  const isGeminiEstimate = data.isEstimate && (data.source === "gemini" || data.source === "ai");
   const tooltip = data.explanation
     ? `${data.sourceLabel} · ${data.explanation}`
     : data.sourceLabel;

@@ -1,20 +1,149 @@
-import { CheckCircle2, Cpu, ExternalLink, KeyRound, Save, Sparkles, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
-import type { GeminiModelInfo, PublicSettings } from "../types";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Cpu,
+  Download,
+  ExternalLink,
+  HelpCircle,
+  KeyRound,
+  LogIn,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type {
+  AiProviderId,
+  AiProviderState,
+  AiProviderStatus,
+  AiProvidersResponse,
+  GeminiModelInfo,
+  PublicSettings,
+  SettingsPayload,
+} from "../types";
 
 interface SettingsScreenProps {
   settings: PublicSettings | null;
-  onSave: (p: {
-    gemini_api_key?: string;
-    gemini_model?: string;
-    github_token?: string;
-    max_ai_analyses_per_run?: number;
-  }) => Promise<void>;
+  onSave: (p: SettingsPayload) => Promise<void>;
   onTest: (key: string, model: string) => Promise<GeminiModelInfo[]>;
   onClearKey: () => Promise<void>;
+  /** GET /api/ai/providers; null/ausente = back-end antigo ou falha (a tela segue funcionando). */
+  aiProviders?: AiProvidersResponse | null;
+  /** POST /api/ai/providers/test. */
+  onTestProvider?: (provider: AiProviderId) => Promise<AiProviderStatus>;
 }
 
-export function SettingsScreen({ settings, onSave, onTest, onClearKey }: SettingsScreenProps) {
+interface ProviderOption {
+  id: AiProviderId;
+  title: string;
+  subtitle: string;
+  /** Fase 1: Codex e Gemini CLI aparecem desabilitados. */
+  comingSoon?: boolean;
+  /** Para quem os dados vão (aviso de privacidade); vazio no modo local. */
+  vendor: string;
+}
+
+/** Ordem e textos fixos (arquitetura-ia-multiprovedor.md §7). */
+export const PROVIDER_OPTIONS: ProviderOption[] = [
+  { id: "local", title: "Modo local", subtitle: "Sem IA · tudo roda neste computador", vendor: "" },
+  { id: "gemini_api", title: "Gemini", subtitle: "Chave de API do Google AI Studio", vendor: "o Google" },
+  { id: "claude_cli", title: "Claude", subtitle: "Sua assinatura, pelo Claude Code instalado", vendor: "a Anthropic" },
+  { id: "codex_cli", title: "Codex", subtitle: "Sua assinatura do ChatGPT", vendor: "a OpenAI", comingSoon: true },
+  { id: "gemini_cli", title: "Gemini CLI", subtitle: "Sua conta Google", vendor: "o Google", comingSoon: true },
+];
+
+const CLAUDE_MODELS = [
+  { id: "haiku", label: "Haiku — mais leve, padrão" },
+  { id: "sonnet", label: "Sonnet" },
+  { id: "opus", label: "Opus" },
+];
+
+const STATE_UI: Record<
+  AiProviderState,
+  { text: string; Icon: typeof CheckCircle2; tone: string }
+> = {
+  ready: { text: "Conectado", Icon: CheckCircle2, tone: "text-[var(--k-primary-text)]" },
+  not_installed: { text: "Não instalado", Icon: Download, tone: "text-[var(--k-ink-2)]" },
+  not_logged_in: { text: "Precisa entrar na conta", Icon: LogIn, tone: "text-[var(--k-warm-text)]" },
+  needs_key: { text: "Precisa da chave da Gemini API", Icon: KeyRound, tone: "text-[var(--k-warm-text)]" },
+  quota_exhausted: { text: "Cota esgotada", Icon: Clock, tone: "text-[var(--k-warm-text)]" },
+  unavailable: { text: "Indisponível", Icon: AlertTriangle, tone: "text-[var(--k-danger-text)]" },
+  unknown: { text: "Estado desconhecido", Icon: HelpCircle, tone: "text-[var(--k-ink-muted)]" },
+};
+
+function capitalize(text: string): string {
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
+function formatTime(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+/** Texto do estado (sempre com palavras, nunca só cor). */
+export function providerStateText(status: AiProviderStatus): string {
+  const base = STATE_UI[status.state]?.text || STATE_UI.unknown.text;
+  if (status.state === "ready" && status.plan?.trim()) return `${base} · ${capitalize(status.plan.trim())}`;
+  if (status.state === "quota_exhausted") {
+    const until = formatTime(status.quota_blocked_until);
+    return until ? `${base} · tenta de novo às ${until}` : base;
+  }
+  return base;
+}
+
+function clampInt(value: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function CopyableCommand({ label, command }: { label: string; command: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <div className="space-y-1">
+      <p className="text-xs font-semibold text-[var(--k-ink-2)] m-0">{label}</p>
+      <div className="flex items-stretch gap-1.5">
+        <code className="k-mono flex-1 min-w-0 overflow-x-auto whitespace-pre px-3 py-2 rounded-lg text-xs bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink)]">
+          {command}
+        </code>
+        <button
+          type="button"
+          onClick={() => void copy()}
+          aria-label={`Copiar comando: ${command}`}
+          className="k-press min-h-11 min-w-11 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
+        >
+          <Copy size={13} strokeWidth={1.9} aria-hidden="true" />
+          <span aria-hidden="true">{copied ? "Copiado" : "Copiar"}</span>
+        </button>
+      </div>
+      <span className="sr-only" aria-live="polite">
+        {copied ? "Comando copiado" : ""}
+      </span>
+    </div>
+  );
+}
+
+export function SettingsScreen({
+  settings,
+  onSave,
+  onTest,
+  onClearKey,
+  aiProviders = null,
+  onTestProvider,
+}: SettingsScreenProps) {
   const [key, setKey] = useState("");
   const [model, setModel] = useState("");
   const [github, setGithub] = useState("");
@@ -24,11 +153,59 @@ export function SettingsScreen({ settings, onSave, onTest, onClearKey }: Setting
   const [confirmClearKey, setConfirmClearKey] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  /* Multi-provedor: só aparece quando o back-end já devolve ai_provider em /api/settings. */
+  const multiProvider = typeof settings?.ai_provider === "string";
+  const [provider, setProvider] = useState<AiProviderId>("local");
+  const [claudeModel, setClaudeModel] = useState("haiku");
+  const [cliMax, setCliMax] = useState(5);
+  const [cliMinScore, setCliMinScore] = useState(50);
+  const [testingId, setTestingId] = useState<AiProviderId | null>(null);
+  const [focusKeySeq, setFocusKeySeq] = useState(0);
+  const keyInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (focusKeySeq > 0) keyInputRef.current?.focus();
+  }, [focusKeySeq]);
+  const [providerMsg, setProviderMsg] = useState<
+    Partial<Record<AiProviderId, { ok: boolean; text: string }>>
+  >({});
+
   useEffect(() => {
     if (!settings) return;
     setModel(settings.gemini_model);
     setMaxAi(settings.max_ai_analyses_per_run);
+    setProvider(settings.ai_provider ?? (settings.gemini_configured ? "gemini_api" : "local"));
+    setClaudeModel(settings.claude_model || "haiku");
+    setCliMax(settings.ai_cli_max_analyses_per_run ?? 5);
+    setCliMinScore(settings.ai_cli_min_local_score ?? 50);
   }, [settings]);
+
+  const statusFor = (id: AiProviderId): AiProviderStatus | null => {
+    const fromApi = aiProviders?.providers?.find((p) => p.id === id);
+    if (fromApi) return fromApi;
+    if (id === "gemini_api") {
+      return {
+        id,
+        label: "Gemini",
+        kind: "api",
+        state: settings?.gemini_configured ? "ready" : "needs_key",
+      };
+    }
+    return null;
+  };
+
+  const selected = PROVIDER_OPTIONS.find((o) => o.id === provider) || PROVIDER_OPTIONS[0];
+  const isCli = provider === "claude_cli" || provider === "codex_cli" || provider === "gemini_cli";
+
+  const aiPayload = (): SettingsPayload =>
+    multiProvider
+      ? {
+          ai_provider: provider,
+          claude_model: claudeModel,
+          ai_cli_max_analyses_per_run: clampInt(cliMax, 1, 20, 5),
+          ai_cli_min_local_score: clampInt(cliMinScore, 0, 100, 50),
+        }
+      : {};
 
   const test = async () => {
     setBusy(true);
@@ -60,6 +237,7 @@ export function SettingsScreen({ settings, onSave, onTest, onClearKey }: Setting
         ...(github.trim() ? { github_token: github.trim() } : {}),
         gemini_model: model.trim(),
         max_ai_analyses_per_run: maxAi,
+        ...aiPayload(),
       });
       setKey("");
       setGithub("");
@@ -79,12 +257,332 @@ export function SettingsScreen({ settings, onSave, onTest, onClearKey }: Setting
         ...(github.trim() ? { github_token: github.trim() } : {}),
         gemini_model: model.trim(),
         max_ai_analyses_per_run: maxAi,
+        ...aiPayload(),
       });
       setKey("");
       setGithub("");
     } finally {
       setBusy(false);
     }
+  };
+
+  const testProvider = async (id: AiProviderId, label: string) => {
+    if (!onTestProvider) return;
+    setTestingId(id);
+    setProviderMsg((prev) => ({ ...prev, [id]: { ok: true, text: `Testando ${label}...` } }));
+    try {
+      const status = await onTestProvider(id);
+      const ok = status.state === "ready";
+      const detail = !ok && status.last_error?.trim() ? ` ${status.last_error.trim()}` : "";
+      setProviderMsg((prev) => ({
+        ...prev,
+        [id]: {
+          ok,
+          text: ok
+            ? `${status.label || label} respondeu: ${providerStateText(status)}.`
+            : `${status.label || label}: ${providerStateText(status)}.${detail}`,
+        },
+      }));
+    } catch (err) {
+      setProviderMsg((prev) => ({
+        ...prev,
+        [id]: {
+          ok: false,
+          text: `Falha ao testar ${label}: ${err instanceof Error ? err.message : String(err)}`,
+        },
+      }));
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const activeLabel = (() => {
+    if (!multiProvider) return settings?.gemini_configured ? "Gemini conectado" : "Modo local";
+    const saved = settings?.ai_provider;
+    if (!saved || saved === "local") return "Modo local";
+    const opt = PROVIDER_OPTIONS.find((o) => o.id === saved);
+    return `IA: ${opt?.title || saved}`;
+  })();
+  const activeIsAi = activeLabel !== "Modo local";
+
+  /* Bloco da chave Gemini (o mesmo de antes): sozinho no modo legado ou dentro da opção gemini_api. */
+  const geminiKeyBlock: ReactNode = (
+    <>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="text-xs text-[var(--k-ink-muted)] m-0 leading-relaxed flex-1 min-w-[14rem]">
+          {settings?.gemini_configured
+            ? `Chave ativa (${settings.gemini_api_key_masked}) · Análise semântica, dicas de CV, pitch e busca web liberados.`
+            : "Opcional: sem chave, o Karreira pontua vagas localmente. Com uma chave gratuita, destrava resumo, lacunas, pitch e leitura de PDF escaneado."}
+        </p>
+        <a
+          href="https://aistudio.google.com/apikey"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] no-underline shrink-0"
+        >
+          Criar chave no AI Studio <ExternalLink size={13} strokeWidth={1.9} aria-hidden="true" />
+        </a>
+      </div>
+
+      <label className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)]">
+        Chave da API
+        <input
+          ref={keyInputRef}
+          id="k-gemini-key"
+          className="k-input k-mono"
+          type="password"
+          autoComplete="off"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder={
+            settings?.gemini_configured
+              ? "Cole uma nova chave apenas se quiser substituir a atual"
+              : "Cole sua chave AIza..."
+          }
+        />
+      </label>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)]">
+          Modelo preferido
+          <input
+            className="k-input k-mono"
+            list="k-models"
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+          />
+          <datalist id="k-models">
+            {models.map((m) => (
+              <option key={m.name} value={m.name}>
+                {m.display_name}
+              </option>
+            ))}
+          </datalist>
+        </label>
+
+        <label className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)]">
+          Vagas analisadas pela IA por busca
+          <input
+            className="k-input k-mono"
+            type="number"
+            min={1}
+            max={50}
+            value={maxAi}
+            onChange={(e) => setMaxAi(Number(e.target.value))}
+          />
+          <small className="font-normal text-[var(--k-ink-muted)]">
+            Prioriza as maiores notas locais para preservar a cota gratuita
+          </small>
+        </label>
+      </div>
+
+      {testMsg && (
+        <div
+          role={testMsg.ok ? "status" : "alert"}
+          className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold border ${
+            testMsg.ok
+              ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
+              : "bg-[var(--k-danger-soft)] border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
+          }`}
+        >
+          {testMsg.text}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={test}
+            disabled={busy || (!key.trim() && !settings?.gemini_configured)}
+            className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-55 disabled:cursor-not-allowed"
+          >
+            Testar conexão
+          </button>
+          {key.trim() && (
+            <button
+              type="button"
+              onClick={testAndSave}
+              disabled={busy}
+              className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-60"
+            >
+              <Save size={14} strokeWidth={1.9} aria-hidden="true" />
+              Testar e salvar chave
+            </button>
+          )}
+        </div>
+
+        {settings?.gemini_configured &&
+          (confirmClearKey ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setConfirmClearKey(false)}
+                className="k-press min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setConfirmClearKey(false);
+                  await onClearKey();
+                }}
+                className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer bg-[var(--k-danger-soft)] border border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
+              >
+                Confirmar remoção
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmClearKey(true)}
+              disabled={busy}
+              className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-danger-soft)] border border-transparent text-[var(--k-danger-text)] hover:border-[var(--k-danger-text)] disabled:opacity-60"
+            >
+              <Trash2 size={13} strokeWidth={1.85} aria-hidden="true" /> Remover chave
+            </button>
+          ))}
+      </div>
+    </>
+  );
+
+  const renderProviderCard = (opt: ProviderOption) => {
+    const status = statusFor(opt.id);
+    const checked = provider === opt.id;
+    const stateUi = status ? STATE_UI[status.state] || STATE_UI.unknown : null;
+    const stateText =
+      opt.id === "local"
+        ? "Sempre disponível"
+        : opt.comingSoon
+          ? "Em breve"
+          : status
+              ? providerStateText(status)
+              : "Estado ainda não verificado";
+    const StateIcon = opt.id === "local" ? Cpu : opt.comingSoon ? Clock : stateUi?.Icon || HelpCircle;
+    const stateTone =
+      opt.id === "local" || opt.comingSoon ? "text-[var(--k-ink-muted)]" : stateUi?.tone || "text-[var(--k-ink-muted)]";
+    const inputId = `k-ai-provider-${opt.id}`;
+    const descId = `${inputId}-desc`;
+    const msg = providerMsg[opt.id];
+    const canTest = Boolean(onTestProvider) && opt.id !== "local" && !opt.comingSoon;
+
+    return (
+      <li
+        key={opt.id}
+        data-provider={opt.id}
+        className={`rounded-xl border p-3.5 space-y-2.5 ${
+          checked
+            ? "bg-[var(--k-surface-2)] border-[var(--k-border-strong)]"
+            : "bg-[var(--k-surface)] border-[var(--k-border-subtle)]"
+        } ${opt.comingSoon ? "opacity-70" : ""}`}
+      >
+        <label
+          htmlFor={inputId}
+          className={`flex items-start gap-3 min-h-11 ${opt.comingSoon ? "cursor-not-allowed" : "cursor-pointer"}`}
+        >
+          <input
+            id={inputId}
+            type="radio"
+            name="k-ai-provider"
+            value={opt.id}
+            checked={checked}
+            disabled={opt.comingSoon}
+            aria-describedby={descId}
+            onChange={() => setProvider(opt.id)}
+            className="mt-0.5 w-[1.125rem] h-[1.125rem] shrink-0 accent-[var(--k-primary)] cursor-[inherit]"
+          />
+          <span className="flex-1 min-w-0 space-y-0.5">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-sm font-bold text-[var(--k-ink)]">{opt.title}</span>
+              {opt.comingSoon && (
+                <span className="px-2 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink-muted)]">
+                  Em breve
+                </span>
+              )}
+            </span>
+            <span id={descId} className="block text-xs text-[var(--k-ink-muted)] leading-relaxed">
+              {opt.subtitle}
+              {" · "}
+              <span className={`inline-flex items-center gap-1 font-semibold ${stateTone}`} data-provider-state>
+                <StateIcon size={12} strokeWidth={1.9} aria-hidden="true" className="shrink-0" />
+                {stateText}
+              </span>
+              {status?.version ? ` · versão ${status.version}` : ""}
+            </span>
+          </span>
+        </label>
+
+        {!opt.comingSoon && status && status.state !== "ready" && status.last_error?.trim() && (
+          <p className="text-xs text-[var(--k-ink-2)] m-0 leading-relaxed">{status.last_error.trim()}</p>
+        )}
+        {!opt.comingSoon && status?.state === "needs_key" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs text-[var(--k-ink-2)] m-0">
+              Cole sua chave do Google AI Studio no campo “Chave da API”.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setProvider("gemini_api");
+                setFocusKeySeq((n) => n + 1);
+              }}
+              className="k-press min-h-11 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
+            >
+              <KeyRound size={13} strokeWidth={1.9} aria-hidden="true" />
+              Ir para o campo da chave
+            </button>
+          </div>
+        )}
+        {!opt.comingSoon && status?.kind !== "api" && status?.state === "not_installed" && status.install_hint?.trim() && (
+          <CopyableCommand label="Para instalar, rode no terminal:" command={status.install_hint.trim()} />
+        )}
+        {!opt.comingSoon && status?.kind !== "api" && status?.state === "not_logged_in" && status.login_hint?.trim() && (
+          <CopyableCommand label="Para entrar na sua conta, rode no terminal:" command={status.login_hint.trim()} />
+        )}
+
+        {canTest && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void testProvider(opt.id, opt.title)}
+              disabled={testingId !== null}
+              aria-describedby={opt.id !== "gemini_api" ? `${inputId}-quota` : undefined}
+              className={`k-press min-h-11 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-55 disabled:cursor-not-allowed ${
+                testingId === opt.id ? "k-shimmer" : ""
+              }`}
+            >
+              {testingId === opt.id ? "Testando..." : `Testar agora`}
+              <span className="sr-only">{` ${opt.title}`}</span>
+            </button>
+            {opt.id !== "gemini_api" && (
+              <small id={`${inputId}-quota`} className="text-xs text-[var(--k-ink-muted)]">
+                Faz uma chamada curta e consome um pouco da cota da sua assinatura.
+              </small>
+            )}
+          </div>
+        )}
+        {canTest && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-provider-test={opt.id}
+            className={
+              msg
+                ? `px-3.5 py-2.5 rounded-xl text-xs font-semibold border ${
+                    msg.ok
+                      ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
+                      : "bg-[var(--k-danger-soft)] border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
+                  }`
+                : "sr-only"
+            }
+          >
+            {msg?.text || ""}
+          </div>
+        )}
+      </li>
+    );
   };
 
   return (
@@ -99,167 +597,134 @@ export function SettingsScreen({ settings, onSave, onTest, onClearKey }: Setting
           </p>
         </div>
         <span
+          data-ai-active-pill
           className={`px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 border ${
-            settings?.gemini_configured
+            activeIsAi
               ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
               : "bg-[var(--k-surface)] border-[var(--k-border-subtle)] text-[var(--k-ink-2)]"
           }`}
         >
-          {settings?.gemini_configured ? (
+          {activeIsAi ? (
             <CheckCircle2 size={13} strokeWidth={1.9} aria-hidden="true" />
           ) : (
             <Cpu size={13} strokeWidth={1.85} aria-hidden="true" />
           )}
-          {settings?.gemini_configured ? "Gemini conectado" : "Modo local"}
+          {activeLabel}
         </span>
       </div>
 
-      {/* Gemini */}
-      <section aria-labelledby="t-ia" className="k-panel p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
+      {multiProvider ? (
+        <section aria-labelledby="t-ia" className="k-panel p-5 sm:p-6 space-y-4">
+          <div className="space-y-1.5">
             <h2 id="t-ia" className="text-base font-bold text-[var(--k-ink)] m-0 flex items-center gap-2">
               <Sparkles size={16} strokeWidth={1.9} className="text-[var(--k-primary-text)]" aria-hidden="true" />
-              Inteligência artificial (Google Gemini)
+              Inteligência artificial
             </h2>
-            <p className="text-xs text-[var(--k-ink-muted)] m-0 leading-relaxed">
-              {settings?.gemini_configured
-                ? `Chave ativa (${settings.gemini_api_key_masked}) · Análise semântica, dicas de CV, pitch e busca web liberados.`
-                : "Opcional: sem chave, o Karreira pontua vagas localmente. Com uma chave gratuita, destrava resumo, lacunas, pitch e leitura de PDF escaneado."}
+            <p className="text-xs text-[var(--k-ink-muted)] m-0 leading-relaxed max-w-[65ch]">
+              A IA é opcional: sem ela, tudo funciona no modo local. Se você já assina o Claude, o Karreira usa a
+              ferramenta instalada e logada neste computador, sem colar chave. A cota é a mesma da sua assinatura.
             </p>
           </div>
 
-          <a
-            href="https://aistudio.google.com/apikey"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] no-underline shrink-0"
-          >
-            Criar chave no AI Studio <ExternalLink size={13} strokeWidth={1.9} aria-hidden="true" />
-          </a>
-        </div>
+          <fieldset className="border-0 p-0 m-0 min-w-0">
+            <legend className="text-xs font-semibold text-[var(--k-ink-2)] mb-2">Qual IA o Karreira usa</legend>
+            <ul className="list-none p-0 m-0 space-y-2">{PROVIDER_OPTIONS.map(renderProviderCard)}</ul>
+          </fieldset>
 
-        <label className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)]">
-          Chave da API
-          <input
-            className="k-input k-mono"
-            type="password"
-            autoComplete="off"
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-            placeholder={
-              settings?.gemini_configured
-                ? "Cole uma nova chave apenas se quiser substituir a atual"
-                : "Cole sua chave AIza..."
-            }
-          />
-        </label>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)]">
-            Modelo preferido
-            <input
-              className="k-input k-mono"
-              list="k-models"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-            />
-            <datalist id="k-models">
-              {models.map((m) => (
-                <option key={m.name} value={m.name}>
-                  {m.display_name}
-                </option>
-              ))}
-            </datalist>
-          </label>
-
-          <label className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)]">
-            Vagas analisadas pela IA por busca
-            <input
-              className="k-input k-mono"
-              type="number"
-              min={1}
-              max={50}
-              value={maxAi}
-              onChange={(e) => setMaxAi(Number(e.target.value))}
-            />
-            <small className="font-normal text-[var(--k-ink-muted)]">
-              Prioriza as maiores notas locais para preservar a cota gratuita
-            </small>
-          </label>
-        </div>
-
-        {testMsg && (
-          <div
-            role={testMsg.ok ? "status" : "alert"}
-            className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold border ${
-              testMsg.ok
-                ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
-                : "bg-[var(--k-danger-soft)] border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
-            }`}
-          >
-            {testMsg.text}
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={test}
-              disabled={busy || (!key.trim() && !settings?.gemini_configured)}
-              className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-55 disabled:cursor-not-allowed"
+          {selected.vendor && (
+            <p
+              data-ai-privacy
+              className="flex items-start gap-2 m-0 px-3.5 py-2.5 rounded-xl text-xs leading-relaxed bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]"
             >
-              Testar conexão
-            </button>
-            {key.trim() && (
-              <button
-                type="button"
-                onClick={testAndSave}
-                disabled={busy}
-                className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border-0 bg-[var(--k-primary)] text-[var(--k-on-primary)] hover:bg-[var(--k-primary-hover)] disabled:opacity-60"
-              >
-                <Save size={14} strokeWidth={1.9} aria-hidden="true" />
-                Testar e salvar chave
-              </button>
-            )}
-          </div>
-
-          {settings?.gemini_configured && (
-            confirmClearKey ? (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearKey(false)}
-                  className="k-press min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)]"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    setConfirmClearKey(false);
-                    await onClearKey();
-                  }}
-                  className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer bg-[var(--k-danger-soft)] border border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
-                >
-                  Confirmar remoção
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmClearKey(true)}
-                disabled={busy}
-                className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-danger-soft)] border border-transparent text-[var(--k-danger-text)] hover:border-[var(--k-danger-text)] disabled:opacity-60"
-              >
-                <Trash2 size={13} strokeWidth={1.85} aria-hidden="true" /> Remover chave
-              </button>
-            )
+              <ShieldCheck size={14} strokeWidth={1.9} aria-hidden="true" className="shrink-0 mt-0.5" />
+              <span>
+                Privacidade: o currículo e o texto das vagas vão para {selected.vendor}
+                {isCli ? " pela sua conta" : " pela sua chave"}. Nada disso acontece no modo local.
+              </span>
+            </p>
           )}
-        </div>
-      </section>
+
+          {provider === "gemini_api" && (
+            <div className="space-y-4 pt-1" data-gemini-key-block>
+              {geminiKeyBlock}
+            </div>
+          )}
+
+          {isCli && !selected.comingSoon && (
+            <div className="space-y-3">
+              {provider === "claude_cli" && (
+                <div className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)] min-w-0 max-w-[22rem]">
+                  <label htmlFor="k-claude-model">Modelo do Claude</label>
+                  <select
+                    id="k-claude-model"
+                    className="k-select w-full"
+                    value={claudeModel}
+                    aria-describedby="k-claude-model-hint"
+                    onChange={(e) => setClaudeModel(e.target.value)}
+                  >
+                    {CLAUDE_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  <small id="k-claude-model-hint" className="text-xs font-normal text-[var(--k-ink-muted)]">
+                    Haiku gasta menos cota; Opus, mais
+                  </small>
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)]">
+                <label htmlFor="k-ai-cli-max">Máx. de vagas analisadas por busca</label>
+                <input
+                  id="k-ai-cli-max"
+                  className="k-input k-mono"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={cliMax}
+                  aria-describedby="k-ai-cli-max-hint"
+                  onChange={(e) => setCliMax(Number(e.target.value))}
+                />
+                <small id="k-ai-cli-max-hint" className="text-xs font-normal text-[var(--k-ink-muted)]">
+                  De 1 a 20 · poupa a cota
+                </small>
+              </div>
+              <div className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)]">
+                <label htmlFor="k-ai-cli-min">Nota local mínima para analisar</label>
+                <input
+                  id="k-ai-cli-min"
+                  className="k-input k-mono"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={cliMinScore}
+                  aria-describedby="k-ai-cli-min-hint"
+                  onChange={(e) => setCliMinScore(Number(e.target.value))}
+                />
+                <small id="k-ai-cli-min-hint" className="text-xs font-normal text-[var(--k-ink-muted)]">
+                  De 0 a 100 · só vagas com nota local a partir disso
+                </small>
+              </div>
+              </div>
+            </div>
+          )}
+
+          {provider !== "gemini_api" && (
+            <p className="text-xs text-[var(--k-ink-muted)] m-0">
+              Busca web com IA: só com chave da Gemini API.
+            </p>
+          )}
+        </section>
+      ) : (
+        <section aria-labelledby="t-ia" className="k-panel p-5 sm:p-6 space-y-4">
+          <h2 id="t-ia" className="text-base font-bold text-[var(--k-ink)] m-0 flex items-center gap-2">
+            <Sparkles size={16} strokeWidth={1.9} className="text-[var(--k-primary-text)]" aria-hidden="true" />
+            Inteligência artificial (Google Gemini)
+          </h2>
+          {geminiKeyBlock}
+        </section>
+      )}
 
       {/* GitHub */}
       <section aria-labelledby="t-gh" className="k-panel p-5 sm:p-6 space-y-3">

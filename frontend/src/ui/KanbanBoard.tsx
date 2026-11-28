@@ -276,7 +276,7 @@ function KanbanCardContent({
             {job.company}
           </span>
           <span className="flex items-center gap-1.5 shrink-0">
-            <AnalysisOriginBadge source={job.analysis_source} compact />
+            <AnalysisOriginBadge source={job.analysis_source} label={job.analysis_label} compact />
             <span
               className={`k-mono text-xs font-bold px-1.5 py-0.5 rounded-md ${
                 pct >= 85

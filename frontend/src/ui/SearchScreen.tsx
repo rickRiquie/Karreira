@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, Check, Clock, RefreshCw, Search, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, Clock, Lock, RefreshCw, Search, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Job, SearchRun } from "../types";
 import { DIRECT_SEARCH_SOURCES, formatElapsed, formatRelativeDate, SOURCE_LABELS } from "../utils";
@@ -12,7 +12,14 @@ interface SearchScreenProps {
   onBack: () => void;
   onRefresh: () => void;
   summary?: string;
+  /** Busca web com IA (grounding) disponível: chave da Gemini API + Gemini como IA ativa. */
   geminiConfigured?: boolean;
+  /** Por que a fonte Glassdoor & Indeed está bloqueada (texto visível, começa em minúscula). */
+  groundingHint?: string;
+  /** Algum provedor de IA pronto (health.ai_active); liga a análise das vagas. Padrão: geminiConfigured. */
+  aiActive?: boolean;
+  /** Rótulo do provedor ativo ("Claude", "Gemini"…). */
+  aiLabel?: string;
   useAi?: boolean;
   onToggleAi?: (v: boolean) => void;
   onToggleSource?: (src: string) => void;
@@ -30,6 +37,9 @@ export function SearchScreen({
   onRefresh,
   summary,
   geminiConfigured = false,
+  groundingHint = "requer chave da Gemini API",
+  aiActive,
+  aiLabel,
   useAi = false,
   onToggleAi,
   onToggleSource,
@@ -37,6 +47,8 @@ export function SearchScreen({
   recentJobs = [],
   onOpenJob,
 }: SearchScreenProps) {
+  const aiOn = aiActive ?? geminiConfigured;
+  const aiName = aiLabel?.trim() && aiLabel.trim().toLowerCase() !== "local" ? aiLabel.trim() : "Gemini";
   const last = runs[0] ?? null;
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [effectiveStart, setEffectiveStart] = useState<number>(() => startedAt ?? Date.now());
@@ -123,8 +135,8 @@ export function SearchScreen({
                     {activeSources.length === 1 ? "plataforma" : "plataformas"} e aplicando filtros do perfil
                   </p>
                   <p className="text-xs text-[var(--k-ink-2)] m-0 mt-0.5">
-                    {useAi && geminiConfigured
-                      ? "As vagas mais aderentes serão lidas pelo Gemini ao final da coleta."
+                    {useAi && aiOn
+                      ? `As vagas mais aderentes serão lidas pelo ${aiName} ao final da coleta.`
                       : "Pontuação calculada localmente pelas habilidades das suas trilhas."}
                   </p>
                 </div>
@@ -155,15 +167,26 @@ export function SearchScreen({
                 Fontes incluídas nesta busca
               </h2>
               <ul aria-label="Fontes desta busca" className="flex flex-wrap gap-2 list-none p-0 m-0">
-                {activeSources.map((s) => (
-                  <li
-                    key={s}
-                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink)]"
-                  >
-                    <span className="k-pulse w-2 h-2 rounded-full bg-[var(--k-primary-bright)]" aria-hidden="true" />
-                    <span>{SOURCE_LABELS[s] || s}</span>
-                  </li>
-                ))}
+                {activeSources.map((s) => {
+                  const skipped = s === "gemini_search" && !geminiConfigured;
+                  return (
+                    <li
+                      key={s}
+                      data-source-skipped={skipped ? "true" : undefined}
+                      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] ${
+                        skipped ? "text-[var(--k-ink-muted)]" : "text-[var(--k-ink)]"
+                      }`}
+                    >
+                      {skipped ? (
+                        <Lock size={12} strokeWidth={1.9} aria-hidden="true" />
+                      ) : (
+                        <span className="k-pulse w-2 h-2 rounded-full bg-[var(--k-primary-bright)]" aria-hidden="true" />
+                      )}
+                      <span>{SOURCE_LABELS[s] || s}</span>
+                      {skipped && <span className="font-normal">· pulada: {groundingHint}</span>}
+                    </li>
+                  );
+                })}
               </ul>
               <p className="text-xs text-[var(--k-ink-muted)] m-0">
                 O resumo consolidado aparece assim que todas as fontes selecionadas responderem.
@@ -224,20 +247,20 @@ export function SearchScreen({
                 type="button"
                 role="switch"
                 aria-checked={useAi}
-                disabled={!geminiConfigured}
+                disabled={!aiOn}
                 onClick={() => onToggleAi(!useAi)}
                 className={`k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 border cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
-                  useAi && geminiConfigured
+                  useAi && aiOn
                     ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
                     : "bg-[var(--k-surface-2)] border-[var(--k-border-control)] text-[var(--k-ink-2)]"
                 }`}
               >
                 <Sparkles size={13} strokeWidth={1.9} aria-hidden="true" />
-                {geminiConfigured
+                {aiOn
                   ? useAi
-                    ? "Leitura Gemini ativa"
+                    ? `Leitura ${aiName} ativa`
                     : "Apenas filtro local"
-                  : "Gemini não configurado"}
+                  : "IA não configurada"}
               </button>
             )}
           </div>
@@ -271,8 +294,8 @@ export function SearchScreen({
                   disabled={!geminiConfigured}
                   title={
                     geminiConfigured
-                      ? "Buscar vagas indexadas do Glassdoor e Indeed via Gemini"
-                      : "Adicione sua chave Gemini em Ajustes para liberar busca no Glassdoor e Indeed"
+                      ? "Buscar vagas indexadas do Glassdoor e Indeed via Gemini API"
+                      : `Glassdoor e Indeed: ${groundingHint}`
                   }
                   onClick={() => onToggleSource("gemini_search")}
                   className={`k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 border disabled:opacity-55 disabled:cursor-not-allowed ${
@@ -287,6 +310,11 @@ export function SearchScreen({
                     <Sparkles size={13} strokeWidth={1.9} aria-hidden="true" />
                   )}
                   {SOURCE_LABELS.gemini_search}
+                  {!geminiConfigured && (
+                    <span className="font-normal" data-grounding-hint>
+                      · {groundingHint}
+                    </span>
+                  )}
                 </button>
               );
             })()}

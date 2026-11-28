@@ -1,0 +1,127 @@
+"""Contrato comum dos provedores de IA: erro tipado, rótulos e formato de status."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal, Protocol, Sequence
+
+from job_agent.models import JobAnalysis
+
+ProviderId = Literal["gemini_api", "claude_cli", "codex_cli", "gemini_cli"]
+
+PROVIDER_IDS: tuple[str, ...] = ("gemini_api", "claude_cli", "codex_cli", "gemini_cli")
+CLI_PROVIDER_IDS: frozenset[str] = frozenset({"claude_cli", "codex_cli", "gemini_cli"})
+# Conectores previstos para as Fases 2 e 3: aparecem em Ajustes, mas ainda não analisam.
+PLANNED_PROVIDER_IDS: frozenset[str] = frozenset({"codex_cli", "gemini_cli"})
+VALID_AI_PROVIDER_SETTINGS: tuple[str, ...] = ("local", *PROVIDER_IDS)
+
+PROVIDER_LABELS: dict[str, str] = {
+    "gemini_api": "Gemini",
+    "claude_cli": "Claude",
+    "codex_cli": "Codex",
+    "gemini_cli": "Gemini CLI",
+}
+
+ERROR_KINDS: frozenset[str] = frozenset(
+    {
+        "not_installed",
+        "not_logged_in",
+        "quota",
+        "rate_limited",
+        "timeout",
+        "invalid_output",
+        "output_too_large",
+        "network",
+        "config",
+        "unknown",
+    }
+)
+# timeout também para o lote: cada tentativa da CLI leva até 120 s e a busca ficaria minutos parada.
+STOP_BATCH_KINDS: frozenset[str] = frozenset({"not_installed", "not_logged_in", "quota", "config", "timeout"})
+
+ProviderState = Literal[
+    "ready", "not_installed", "not_logged_in", "needs_key", "quota_exhausted", "unavailable", "unknown"
+]
+
+
+class AIProviderError(RuntimeError):
+    """Falha de um provedor de IA. Só este tipo pode escapar de um adaptador."""
+
+    def __init__(
+        self,
+        message: str,
+        kind: str = "unknown",
+        provider: str = "",
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.kind = kind if kind in ERROR_KINDS else "unknown"
+        self.provider = provider
+        self.status_code = status_code
+
+    @property
+    def stop_batch(self) -> bool:
+        """True quando não adianta tentar as próximas vagas da mesma execução."""
+        return self.kind in STOP_BATCH_KINDS
+
+
+class AIProvider(Protocol):
+    """Interface implementada por cada adaptador (Gemini API, Claude CLI, ...)."""
+
+    id: str
+    label: str
+    kind: str  # "api" | "cli"
+    analysis_source: str
+    supports_pdf: bool
+
+    def evaluate_job(self, job: dict[str, Any], profile: dict[str, Any]) -> JobAnalysis: ...
+
+    def extract_profile(
+        self,
+        *,
+        text: str | None = None,
+        pdf_bytes: bytes | None = None,
+        track_ids: Sequence[str],
+        levels: Sequence[str],
+    ) -> dict[str, Any]: ...
+
+    def status(self, *, deep: bool = False) -> dict[str, Any]: ...
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def make_status(
+    provider_id: str,
+    *,
+    kind: str,
+    state: str,
+    installed: bool = False,
+    version: str = "",
+    logged_in: bool = False,
+    plan: str = "",
+    last_error: str = "",
+    notice: str = "",
+    capabilities: Sequence[str] = (),
+    install_hint: str = "",
+    login_hint: str = "",
+) -> dict[str, Any]:
+    """Monta o ProviderStatus público (sem nenhum dado pessoal da conta)."""
+    return {
+        "id": provider_id,
+        "label": PROVIDER_LABELS.get(provider_id, provider_id),
+        "kind": kind,
+        "state": state,
+        "installed": installed,
+        "version": version,
+        "logged_in": logged_in,
+        "plan": plan,
+        "quota_blocked_until": None,
+        "last_error": last_error,
+        "notice": notice,
+        "checked_at": utc_now_iso(),
+        "capabilities": list(capabilities),
+        "install_hint": install_hint,
+        "login_hint": login_hint,
+    }

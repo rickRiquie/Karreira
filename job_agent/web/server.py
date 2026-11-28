@@ -28,6 +28,19 @@ from job_agent.config import (
     save_env_updates,
     save_profile,
 )
+from job_agent.ai_providers import (
+    CLI_PROVIDER_IDS,
+    PLANNED_PROVIDER_IDS,
+    PROVIDER_IDS,
+    PROVIDER_LABELS,
+    AIProviderError,
+    active_provider_id,
+    list_provider_statuses,
+    provider_status,
+    resolve_provider_id,
+    state_store_for,
+)
+from job_agent.config import AI_CLI_MAX_ANALYSES_RANGE, AI_PROVIDER_CHOICES, CLAUDE_MODEL_CHOICES
 from job_agent.db import JobDatabase, normalize_url, utc_now_iso
 from job_agent.exporter import export_csv, export_markdown
 from job_agent.gemini_client import GeminiAPIError, GeminiClient
@@ -71,10 +84,87 @@ class _UnsupportedMediaTypeError(ValueError):
     """Content-Type não corresponde a application/json."""
 
 
+def _strict_int(value: Any) -> int | None:
+    """Inteiro JSON de verdade (rejeita bool, float e texto)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _collect_ai_settings_updates(body: dict[str, Any], updates: dict[str, str], current: Any) -> str:
+    """Valida os campos de IA do PUT /api/settings (whitelist estrita). Devolve a mensagem de erro ou ""."""
+    if "ai_provider" in body:
+        choice = body["ai_provider"]
+        if not isinstance(choice, str) or choice not in AI_PROVIDER_CHOICES:
+            return "ai_provider inválido."
+        if choice in PLANNED_PROVIDER_IDS:
+            return f"O conector {PROVIDER_LABELS[choice]} ainda não está disponível."
+        if choice == "gemini_api":
+            # A chave enviada no mesmo corpo já foi validada acima e vale antes desta regra.
+            pending_key = updates.get("GEMINI_API_KEY")
+            has_key = bool(pending_key) if "GEMINI_API_KEY" in updates else bool(current.gemini_api_key)
+            if not has_key:
+                return "Configure a chave da Gemini API primeiro."
+        updates["AI_PROVIDER"] = choice
+    if "claude_model" in body:
+        model = body["claude_model"]
+        if not isinstance(model, str) or model not in CLAUDE_MODEL_CHOICES:
+            return "claude_model deve ser haiku, sonnet ou opus."
+        updates["CLAUDE_MODEL"] = model
+    if "ai_cli_max_analyses_per_run" in body:
+        value = _strict_int(body["ai_cli_max_analyses_per_run"])
+        low, high = AI_CLI_MAX_ANALYSES_RANGE
+        if value is None or not (low <= value <= high):
+            return f"ai_cli_max_analyses_per_run deve ser um número entre {low} e {high}."
+        updates["AI_CLI_MAX_ANALYSES_PER_RUN"] = str(value)
+    if "ai_cli_min_local_score" in body:
+        value = _strict_int(body["ai_cli_min_local_score"])
+        if value is None or not (0 <= value <= 100):
+            return "ai_cli_min_local_score deve ser um número entre 0 e 100."
+        updates["AI_CLI_MIN_LOCAL_SCORE"] = str(value)
+    return ""
+
+
 def _enrich_job_salary(db: JobDatabase, job: dict[str, Any]) -> dict[str, Any]:
     """Anexa `salary_info` a uma única vaga usando o radar salarial local."""
     radar = build_radar_index(db.list_salary_samples())
     return {**job, "salary_info": estimate_salary(job, radar=radar)}
+
+
+_AI_ERROR_HTTP: dict[str, HTTPStatus] = {
+    "config": HTTPStatus.BAD_REQUEST,
+    "not_installed": HTTPStatus.BAD_REQUEST,
+    "not_logged_in": HTTPStatus.BAD_REQUEST,
+    "quota": HTTPStatus.TOO_MANY_REQUESTS,
+    "rate_limited": HTTPStatus.TOO_MANY_REQUESTS,
+}
+
+
+def _ai_error_payload(exc: AIProviderError, *secrets: str) -> tuple[HTTPStatus, dict[str, Any]]:
+    """HTTP 400 (config/instalação/login), 429 (cota/limite) ou 502 (resto), com o tipo do erro."""
+    code = _AI_ERROR_HTTP.get(exc.kind, HTTPStatus.BAD_GATEWAY)
+    return code, {
+        "error": redact_secrets(str(exc), *secrets),
+        "ai_error_kind": exc.kind,
+        "provider": exc.provider or "",
+    }
+
+
+def _ai_health(settings: Any, store: Any) -> dict[str, Any]:
+    """ai_active = provedor configurado e pronto (status da CLI em cache de 60 s)."""
+    provider_id = resolve_provider_id(settings)
+    if provider_id is None:
+        return {"ai_provider": settings.ai_provider, "ai_active": False, "ai_label": ""}
+    if provider_id in CLI_PROVIDER_IDS:
+        status = provider_status(settings, provider_id, store=store)
+        active = status.get("state") == "ready"
+    else:
+        active = True
+    return {
+        "ai_provider": settings.ai_provider,
+        "ai_active": active,
+        "ai_label": PROVIDER_LABELS.get(provider_id, "") if active else "",
+    }
 
 
 def _enrich_jobs_salary(db: JobDatabase, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -299,6 +389,7 @@ class WebAppContext:
         self.env_path = Path(env_path)
         self.custom_sources = custom_sources
         self.search_manager = SearchManager()
+        self.ai_state = state_store_for(Path(db.db_path).parent)
         token = (access_token or "").strip()
         if token and len(token) < MIN_ACCESS_TOKEN_LENGTH:
             raise ValueError(
@@ -719,7 +810,17 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                         "ok": True,
                         "gemini_configured": bool(settings.gemini_api_key),
                         "gemini_model": settings.gemini_model,
+                        **_ai_health(settings, ctx.ai_state),
                     },
+                )
+                return
+
+            if path == "/api/ai/providers":
+                settings = load_settings(ctx.env_path)
+                statuses = list_provider_statuses(settings, store=ctx.ai_state)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"active": active_provider_id(settings, statuses), "providers": statuses},
                 )
                 return
 
@@ -884,13 +985,19 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                         content,
                         use_ai,
                         load_settings(ctx.env_path),
+                        ai_state=ctx.ai_state,
                     )
                 except ResumeImportError as exc:
                     self._send_json(exc.status, {"error": exc.message})
                     return
                 self._send_json(
                     HTTPStatus.OK,
-                    {"proposal": result.proposal, "source": result.source, "warnings": result.warnings},
+                    {
+                        "proposal": result.proposal,
+                        "source": result.source,
+                        "ai_provider": result.ai_provider,
+                        "warnings": result.warnings,
+                    },
                 )
                 return
 
@@ -1024,15 +1131,24 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 except KeyError as exc:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
                     return
-                except GeminiAPIError as exc:
-                    code = HTTPStatus.BAD_REQUEST if not settings.gemini_api_key else HTTPStatus.BAD_GATEWAY
-                    safe_err = redact_secrets(str(exc), settings.gemini_api_key)
-                    self._send_json(code, {"error": safe_err})
+                except AIProviderError as exc:
+                    code, payload = _ai_error_payload(exc, settings.gemini_api_key)
+                    self._send_json(code, payload)
                     return
                 self._send_json(
                     HTTPStatus.OK,
                     {"job": _enrich_job_salary(ctx.db, job), "stats": ctx.db.get_stats()},
                 )
+                return
+
+            if path == "/api/ai/providers/test":
+                provider_id = body.get("provider")
+                if not isinstance(provider_id, str) or provider_id not in PROVIDER_IDS:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Provedor de IA inválido."})
+                    return
+                settings = load_settings(ctx.env_path)
+                status = provider_status(settings, provider_id, deep=True, store=ctx.ai_state)
+                self._send_json(HTTPStatus.OK, status)
                 return
 
             if path == "/api/settings/test-gemini":
@@ -1193,6 +1309,11 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                             {"error": "max_ai_analyses_per_run deve ser um número entre 1 e 50."},
                         )
                         return
+
+                ai_error = _collect_ai_settings_updates(body, updates, load_settings(ctx.env_path))
+                if ai_error:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": ai_error})
+                    return
 
                 if updates:
                     try:

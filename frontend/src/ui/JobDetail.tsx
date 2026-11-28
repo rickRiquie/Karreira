@@ -22,7 +22,7 @@ import {
 import { avatarFor, FIT_TEXT, scoreTone } from "./brand";
 import { CandidacyTrail } from "./CandidacyTrail";
 import { SalaryBadge } from "./SalaryBadge";
-import { AnalysisOriginBadge, ScoreRing } from "./ScoreRing";
+import { AnalysisOriginBadge, analysisProviderLabel, ScoreRing } from "./ScoreRing";
 
 type CopilotTab = "summary" | "gaps" | "cv" | "pitch";
 
@@ -38,6 +38,8 @@ interface JobDetailProps {
   trackName?: string;
   candidateSkills?: string[];
   geminiConfigured?: boolean;
+  /** Nome do provedor de IA ativo (Claude, Gemini, Codex…); padrão "Gemini" para o back-end antigo. */
+  aiLabel?: string;
   analyzing: boolean;
   feedback: { text: string; type: "success" | "error" } | null;
   onChangeStatus: (jobId: number, status: JobStatus) => void;
@@ -61,6 +63,7 @@ export function JobDetail({
   trackName,
   candidateSkills = [],
   geminiConfigured = true,
+  aiLabel = "Gemini",
   analyzing,
   feedback,
   onChangeStatus,
@@ -159,7 +162,9 @@ export function JobDetail({
   const sourceLabel = SOURCE_LABELS[job.source] || job.source;
   const postedLabel = formatRelativeDate(job.published_at || job.created_at);
 
-  const isGemini = job.analysis_source === "gemini";
+  const analysisProvider = analysisProviderLabel(job.analysis_source, job.analysis_label);
+  const isGemini = Boolean(analysisProvider);
+  const activeAiName = aiLabel && aiLabel.toLowerCase() !== "local" ? aiLabel : "Gemini";
   const hasDetails =
     isGemini ||
     Boolean(job.ai_summary?.trim()) ||
@@ -230,7 +235,7 @@ export function JobDetail({
               {job.title}
             </h2>
             <div className="flex flex-wrap items-center gap-1.5 mt-2.5 text-xs">
-              <AnalysisOriginBadge source={job.analysis_source} />
+              <AnalysisOriginBadge source={job.analysis_source} label={job.analysis_label} />
               {level && (
                 <span className="px-2.5 py-0.5 rounded-full bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]">
                   {level}
@@ -371,8 +376,8 @@ export function JobDetail({
                 {analyzing
                   ? "Analisando..."
                   : isGemini
-                    ? "Reanalisar com Gemini"
-                    : "Aprofundar com Gemini"}
+                    ? `Reanalisar com ${activeAiName}`
+                    : `Aprofundar com ${activeAiName}`}
               </button>
             ) : (
               !isGemini &&
@@ -383,7 +388,7 @@ export function JobDetail({
                   className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
                 >
                   <SlidersHorizontal size={13} strokeWidth={1.85} aria-hidden="true" />
-                  Configurar Gemini
+                  Configurar IA
                 </button>
               )
             )}
@@ -393,7 +398,7 @@ export function JobDetail({
             <div
               className="flex flex-wrap gap-1"
               role="tablist"
-              aria-label={isGemini ? "Análise do Gemini" : "Análise local"}
+              aria-label={isGemini ? `Análise do ${analysisProvider}` : "Análise local"}
             >
               {COPILOT_TABS.map((t, idx) => {
                 const active = copilotTab === t.id;
@@ -548,8 +553,8 @@ export function JobDetail({
               </p>
               <p className="text-xs text-[var(--k-ink-2)] m-0 leading-relaxed">
                 {geminiConfigured
-                  ? "Nota calculada localmente pelas skills da trilha. Analise com o Gemini para gerar resumo, lacunas, dicas de CV e pitch."
-                  : "Nota calculada localmente. Configure uma chave Gemini gratuita em Ajustes se quiser leitura aprofundada e pitch."}
+                  ? `Nota calculada localmente pelas skills da trilha. Analise com o ${activeAiName} para gerar resumo, lacunas, dicas de CV e pitch.`
+                  : "Nota calculada localmente. Escolha uma IA em Ajustes (sua assinatura ou uma chave Gemini gratuita) se quiser leitura aprofundada e pitch."}
               </p>
             </div>
           </div>
@@ -574,7 +579,7 @@ export function JobDetail({
                 className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] shrink-0"
               >
                 <SlidersHorizontal size={14} strokeWidth={1.85} aria-hidden="true" />
-                Configurar Gemini
+                Configurar IA
               </button>
             )
           )}

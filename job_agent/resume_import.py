@@ -18,6 +18,7 @@ from http import HTTPStatus
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
+from job_agent.ai_providers import PROVIDER_LABELS, AIProviderError, get_provider, resolve_provider_id
 from job_agent.config import AppSettings, _clean_str_list, _clean_text
 from job_agent.filters import _UF_NAMES, normalize_text
 from job_agent.models import LEVELS
@@ -1177,11 +1178,16 @@ GEMINI_FALLBACK_WARNING = "O Gemini não respondeu agora; usei a leitura local d
 GEMINI_FALLBACK_PDF_WARNING = "O Gemini não respondeu agora; usei a leitura local do PDF."
 
 
+AI_FALLBACK_WARNING = "A IA ({label}) não respondeu agora; usei a leitura local do {kind}."
+QUOTA_FALLBACK_WARNING = "Cota do {label} esgotada; usamos a leitura local."
+
+
 @dataclass
 class ImportResult:
     proposal: dict[str, Any]
-    source: Literal["gemini", "local"]
+    source: Literal["ai", "local"]
     warnings: list[str] = field(default_factory=list)
+    ai_provider: str = ""
 
 
 def _default_client_factory(api_key: str, model: str) -> Any:
@@ -1200,9 +1206,12 @@ def import_resume(
     use_ai: bool,
     settings: AppSettings,
     client_factory: Callable[[str, str], Any] = _default_client_factory,
+    ai_state: Any = None,
 ) -> ImportResult:
-    """Valida o arquivo e devolve uma proposta de perfil (nunca grava nada)."""
-    from job_agent.gemini_client import GeminiAPIError
+    """Valida o arquivo e devolve uma proposta de perfil (nunca grava nada).
+
+    ai_state (AIStateStore): respeita e registra o bloqueio de cota dos provedores de assinatura.
+    """
 
     if len(content_base64 or "") > (MAX_FILE_BYTES * 4) // 3 + 8:
         raise ResumeImportError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "O arquivo passa de 5 MB.")
@@ -1214,16 +1223,20 @@ def import_resume(
         raise ResumeImportError(HTTPStatus.BAD_REQUEST, "O arquivo está vazio.")
 
     kind = detect_kind(filename, data)
-    has_key = bool(settings.gemini_api_key)
     track_ids = list(get_tracks())
+    provider_id = resolve_provider_id(settings) if use_ai else None
 
+    if provider_id is not None and provider_id != "gemini_api":
+        return _import_with_cli_provider(kind, data, settings, track_ids, ai_state)
+
+    has_key = provider_id == "gemini_api"
     if kind == "pdf":
-        if use_ai and has_key:
+        if has_key:
             client = client_factory(settings.gemini_api_key, settings.gemini_model)
             try:
                 raw = client.extract_profile(pdf_bytes=data, track_ids=track_ids, levels=list(LEVELS))
-                return ImportResult(clean_proposal(raw), "gemini", [])
-            except (GeminiAPIError, OSError):
+                return ImportResult(clean_proposal(raw), "ai", [], ai_provider="gemini_api")
+            except (AIProviderError, OSError):
                 text = extract_pdf_text(data)
                 if sum(ch.isalpha() for ch in text) >= MIN_PDF_ALPHA_CHARS:
                     return ImportResult(local_proposal(text), "local", [GEMINI_FALLBACK_PDF_WARNING, LOCAL_ONLY_WARNING])
@@ -1240,11 +1253,43 @@ def import_resume(
         )
 
     text = extract_docx_text(data)
-    if use_ai and has_key:
+    if has_key:
         client = client_factory(settings.gemini_api_key, settings.gemini_model)
         try:
             raw = client.extract_profile(text=text, track_ids=track_ids, levels=list(LEVELS))
-            return ImportResult(clean_proposal(raw), "gemini", [])
-        except (GeminiAPIError, OSError):
+            return ImportResult(clean_proposal(raw), "ai", [], ai_provider="gemini_api")
+        except (AIProviderError, OSError):
             return ImportResult(local_proposal(text), "local", [GEMINI_FALLBACK_WARNING, LOCAL_ONLY_WARNING])
     return ImportResult(local_proposal(text), "local", [LOCAL_ONLY_WARNING])
+
+
+def _import_with_cli_provider(
+    kind: ResumeKind, data: bytes, settings: AppSettings, track_ids: list[str], ai_state: Any = None
+) -> ImportResult:
+    """Ferramentas de linha de comando recebem só TEXTO: o PDF é lido localmente antes."""
+    provider = get_provider(settings)
+    label = PROVIDER_LABELS.get(getattr(provider, "id", ""), "IA")
+    kind_label = "PDF" if kind == "pdf" else "Word"
+    text = extract_pdf_text(data) if kind == "pdf" else extract_docx_text(data)
+    if kind == "pdf" and sum(ch.isalpha() for ch in text) < MIN_PDF_ALPHA_CHARS:
+        raise ResumeImportError(
+            HTTPStatus.BAD_REQUEST,
+            "Não consegui ler texto deste PDF (pode ser escaneado), e a IA escolhida só recebe texto. "
+            "Envie em Word (.docx).",
+        )
+    warning = AI_FALLBACK_WARNING.format(label=label, kind=kind_label)
+    quota_warning = QUOTA_FALLBACK_WARNING.format(label=label)
+    if provider is not None and ai_state is not None and ai_state.quota_blocked_until(provider.id):
+        return ImportResult(local_proposal(text), "local", [quota_warning, LOCAL_ONLY_WARNING])
+    if provider is not None:
+        try:
+            raw = provider.extract_profile(text=text, track_ids=track_ids, levels=list(LEVELS))
+            return ImportResult(clean_proposal(raw), "ai", [], ai_provider=provider.id)
+        except AIProviderError as exc:
+            if exc.kind == "quota":
+                if ai_state is not None:
+                    ai_state.block_quota(provider.id)
+                warning = quota_warning
+        except Exception:  # noqa: BLE001 - nunca deixa a importação quebrar por causa da IA
+            pass
+    return ImportResult(local_proposal(text), "local", [warning, LOCAL_ONLY_WARNING])

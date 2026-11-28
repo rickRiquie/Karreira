@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from job_agent.filters import has_salary_context, normalize_text
-from job_agent.models import LEVEL_LABELS
+from job_agent.models import (
+    AI_ANALYSIS_SOURCES,
+    ANALYSIS_LABELS,
+    ANALYSIS_SOURCE_PROVIDER,
+    LEVEL_LABELS,
+)
 from job_agent.tracks import get_tracks
 
 BENCHMARKS_PATH = Path(__file__).resolve().parent / "salary_benchmarks.json"
@@ -584,11 +589,13 @@ def _build_salary_info(
     explanation: str,
     is_from_min: bool = False,
     display: str | None = None,
+    ai_provider: str = "",
 ) -> dict[str, Any]:
     safe_regime = regime if regime in VALID_REGIMES else "nao_informado"
     return {
         "source": source,
         "source_label": source_label,
+        "ai_provider": ai_provider,
         "is_estimate": is_estimate,
         "currency": currency,
         "period": "monthly",
@@ -606,7 +613,8 @@ def _build_salary_info(
 def _try_gemini_estimate(
     job: dict[str, Any], seniority: str, modality: str
 ) -> dict[str, Any] | None:
-    if job.get("analysis_source") != "gemini":
+    analysis_source = job.get("analysis_source")
+    if analysis_source not in AI_ANALYSIS_SOURCES:
         return None
     raw_json = job.get("ai_salary_json")
     if not raw_json:
@@ -632,13 +640,15 @@ def _try_gemini_estimate(
     regime = clean["regime"]
     if seniority == "estagio":
         regime = "estagio"
+    label = ANALYSIS_LABELS.get(str(analysis_source), "IA")
     explanation = (
         clean["rationale"]
-        or "Estimativa gerada pela análise Gemini com base nos requisitos e senioridade da vaga."
+        or f"Estimativa gerada pela análise {label} com base nos requisitos e senioridade da vaga."
     )
     return _build_salary_info(
-        source="gemini",
-        source_label="Estimativa Gemini",
+        source="ai",
+        source_label=f"Estimativa {label}",
+        ai_provider=ANALYSIS_SOURCE_PROVIDER.get(str(analysis_source), ""),
         is_estimate=True,
         currency=clean["currency"],
         min_val=clean["min"],

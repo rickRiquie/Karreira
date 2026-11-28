@@ -21,6 +21,7 @@ from job_agent.tracks import get_tracks
 REQUIRED_SALARY_INFO_KEYS = {
     "source",
     "source_label",
+    "ai_provider",
     "is_estimate",
     "currency",
     "period",
@@ -245,7 +246,8 @@ class TestSalaryLayersAndBenchmarks(unittest.TestCase):
             ),
         }
         info = estimate_salary(job_ok, radar=radar)
-        self.assertEqual(info["source"], "gemini")
+        self.assertEqual(info["source"], "ai")
+        self.assertEqual(info["ai_provider"], "gemini_api")
         self.assertEqual(info["source_label"], "Estimativa Gemini")
         self.assertTrue(info["is_estimate"])
         self.assertEqual((info["min"], info["max"]), (9500, 12500))
@@ -484,17 +486,17 @@ class TestSalaryHardeningRegressions(unittest.TestCase):
     def test_gemini_currency_must_match_modality(self) -> None:
         usd_estimate = json.dumps({"min": 3000, "max": 5000, "currency": "USD", "regime": "pj"})
         br_job = _job(analysis_source="gemini", ai_salary_json=usd_estimate)
-        self.assertNotEqual(estimate_salary(br_job)["source"], "gemini")
+        self.assertNotEqual(estimate_salary(br_job)["source"], "ai")
         intl_job = _job(
             analysis_source="gemini", ai_salary_json=usd_estimate, modality="remoto_internacional"
         )
-        self.assertEqual(estimate_salary(intl_job)["source"], "gemini")
+        self.assertEqual(estimate_salary(intl_job)["source"], "ai")
         brl_estimate = json.dumps({"min": 6000, "max": 9000, "currency": "BRL"})
         self.assertNotEqual(
             estimate_salary(
                 _job(analysis_source="gemini", ai_salary_json=brl_estimate, modality="remoto_internacional")
             )["source"],
-            "gemini",
+            "ai",
         )
 
 

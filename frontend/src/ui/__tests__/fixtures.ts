@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { KarreiraState } from "../../useKarreira";
-import type { Job, Profile, SalaryInfo, TrackInfo } from "../../types";
+import type { AiProviderStatus, AiProvidersResponse, Job, Profile, PublicSettings, SalaryInfo, TrackInfo } from "../../types";
 
 export const job: Job = {
   id: 7, fingerprint: "f", source: "manual", title: "Engenheira de IA", company: "Kairo IA",
@@ -103,6 +103,11 @@ export function makeKarreiraState(overrides: Partial<KarreiraState> = {}): Karre
     runs: [],
     profile,
     settings: null,
+    aiLabel: "Gemini",
+    aiActive: true,
+    aiProviders: null,
+    loadAiProviders: vi.fn().mockResolvedValue(undefined),
+    handleTestAiProvider: vi.fn(),
     selectedJobId: job.id,
     selectedJob: job,
     detailOpen: false,
@@ -163,3 +168,57 @@ export function makeKarreiraState(overrides: Partial<KarreiraState> = {}): Karre
     ...overrides,
   };
 }
+
+/* ---------- IA multi-provedor (arquitetura-ia-multiprovedor.md §6) ---------- */
+
+export const legacySettings: PublicSettings = {
+  gemini_configured: false,
+  gemini_api_key_masked: "",
+  gemini_model: "gemini-2.5-flash",
+  github_configured: false,
+  github_token_masked: "",
+  host: "127.0.0.1",
+  port: 8765,
+  max_ai_analyses_per_run: 12,
+};
+
+export const multiSettings: PublicSettings = {
+  ...legacySettings,
+  ai_provider: "local",
+  claude_model: "haiku",
+  ai_cli_max_analyses_per_run: 5,
+  ai_cli_min_local_score: 50,
+};
+
+export const claudeReady: AiProviderStatus = {
+  id: "claude_cli", label: "Claude", kind: "cli", state: "ready", installed: true,
+  version: "2.1.329", logged_in: true, plan: "pro", quota_blocked_until: null, last_error: "",
+  capabilities: ["evaluate_job", "extract_profile"],
+  install_hint: "npm install -g @anthropic-ai/claude-code", login_hint: "claude auth login",
+};
+
+export function providersWith(claude: Partial<AiProviderStatus>, gemini: Partial<AiProviderStatus> = {}): AiProvidersResponse {
+  return {
+    active: "local",
+    providers: [
+      { id: "gemini_api", label: "Gemini", kind: "api", state: "ready", ...gemini },
+      { ...claudeReady, ...claude },
+    ],
+  };
+}
+
+export const aiSalaryInfo: SalaryInfo = {
+  source: "ai",
+  ai_provider: "claude_cli",
+  source_label: "Estimativa Claude",
+  is_estimate: true,
+  currency: "BRL",
+  period: "monthly",
+  min: 6000,
+  max: 8000,
+  display: "R$ 6.000 – R$ 8.000",
+  regime: "clt",
+  regime_label: "CLT",
+  sample_size: 0,
+  explanation: "Faixa estimada pelo Claude a partir do texto da vaga.",
+};

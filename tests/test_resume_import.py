@@ -13,6 +13,7 @@ import zipfile
 import zlib
 from unittest.mock import patch
 
+from job_agent.ai_providers.base import AIProviderError
 from job_agent.config import AppSettings
 from job_agent.gemini_client import GeminiAPIError, GeminiClient
 
@@ -472,7 +473,7 @@ class TestImportResume(unittest.TestCase):
         fake = _FakeClient({"name": "Ana Fictícia", "tracks": ["backend-python", "xx"]})
         factory, created = self._factory(fake)
         r = import_resume("cv.docx", _b64(DOCX_PY), True, WITH_KEY, client_factory=factory)
-        self.assertEqual(r.source, "gemini")
+        self.assertEqual(r.source, "ai")
         self.assertEqual(r.proposal["tracks"], ["backend-python"])
         self.assertEqual(r.proposal["name"], "Ana Fictícia")
         self.assertIn("text", fake.calls[0])
@@ -495,7 +496,7 @@ class TestImportResume(unittest.TestCase):
         fake = _FakeClient({"name": "Ana"})
         factory, _ = self._factory(fake)
         r = import_resume("cv.pdf", _b64(b"%PDF-1.7 x"), True, WITH_KEY, client_factory=factory)
-        self.assertEqual(r.source, "gemini")
+        self.assertEqual(r.source, "ai")
         self.assertEqual(fake.calls[0]["pdf_bytes"], b"%PDF-1.7 x")
 
     def test_pdf_without_key_is_400(self) -> None:
@@ -567,6 +568,61 @@ class TestImportResume(unittest.TestCase):
         with self.assertRaises(ResumeImportError) as ctx:
             import_resume("cv.pdf", "isto não é base64!!", True, WITH_KEY)
         self.assertEqual(ctx.exception.status, 400)
+
+
+class _FakeCLIProvider:
+    id = "claude_cli"
+    label = "Claude"
+    kind = "cli"
+    supports_pdf = False
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+        self.calls: list[dict] = []
+
+    def extract_profile(self, *, text=None, pdf_bytes=None, track_ids, levels):
+        self.calls.append({"text": text, "pdf_bytes": pdf_bytes})
+        if self.error is not None:
+            raise self.error
+        return {"name": "Ana Fictícia", "target_role": "Dev Python", "core_skills": ["Python"], "languages": {}}
+
+
+CLAUDE = AppSettings(ai_provider="claude_cli", gemini_api_key="chave-de-teste-123")
+
+
+class TestResumeImportWithSubscriptionCLI(unittest.TestCase):
+    def test_docx_goes_as_text_and_returns_ai(self) -> None:
+        fake = _FakeCLIProvider()
+        with patch("job_agent.resume_import.get_provider", return_value=fake):
+            r = import_resume("cv.docx", _b64(DOCX_PY), True, CLAUDE)
+        self.assertEqual((r.source, r.ai_provider), ("ai", "claude_cli"))
+        self.assertEqual(r.proposal["name"], "Ana Fictícia")
+        self.assertIsNone(fake.calls[0]["pdf_bytes"])
+        self.assertIn("Python", fake.calls[0]["text"])
+
+    def test_pdf_is_extracted_locally_before_cli(self) -> None:
+        stream = "BT /F1 12 Tf 72 720 Td (Python, Django, FastAPI e PostgreSQL) Tj ET"
+        pdf = _make_pdf((1, f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream"))
+        fake = _FakeCLIProvider()
+        with patch("job_agent.resume_import.get_provider", return_value=fake):
+            r = import_resume("cv.pdf", _b64(pdf), True, CLAUDE)
+        self.assertEqual(r.source, "ai")
+        self.assertIsNone(fake.calls[0]["pdf_bytes"], "o arquivo PDF nunca vai para a ferramenta")
+        self.assertIn("Django", fake.calls[0]["text"])
+
+    def test_cli_failure_falls_back_to_local(self) -> None:
+        for error in (AIProviderError("cota", kind="quota"), RuntimeError("bug")):
+            fake = _FakeCLIProvider(error)
+            with patch("job_agent.resume_import.get_provider", return_value=fake):
+                r = import_resume("cv.docx", _b64(DOCX_PY), True, CLAUDE)
+            self.assertEqual(r.source, "local")
+            self.assertTrue(any("Claude" in w for w in r.warnings))
+
+    def test_use_ai_false_never_calls_cli(self) -> None:
+        with patch("job_agent.resume_import.get_provider") as gp:
+            r = import_resume("cv.docx", _b64(DOCX_PY), False, CLAUDE)
+        gp.assert_not_called()
+        self.assertEqual(r.source, "local")
 
 
 if __name__ == "__main__":

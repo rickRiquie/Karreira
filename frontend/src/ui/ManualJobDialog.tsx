@@ -16,11 +16,14 @@ export interface ManualJobPayload {
 export function ManualJobDialog({
   open = true,
   geminiConfigured = false,
+  aiLabel = "Gemini",
   onClose,
   onSubmit,
 }: {
   open?: boolean;
   geminiConfigured?: boolean;
+  /** Provedor de IA ativo ("Claude", "Gemini"…). */
+  aiLabel?: string;
   onClose: () => void;
   onSubmit: (p: ManualJobPayload) => Promise<void>;
 }) {
@@ -168,7 +171,7 @@ export function ManualJobDialog({
               onChange={(e) => set("run_ai", e.target.checked)}
               className="w-4 h-4 accent-[var(--k-primary)] rounded"
             />
-            Analisar compatibilidade profunda com Gemini agora
+            {`Analisar compatibilidade profunda com ${aiLabel && aiLabel !== "Local" ? aiLabel : "IA"} agora`}
           </label>
         ) : (
           <p className="text-xs text-[var(--k-ink-muted)] m-0">

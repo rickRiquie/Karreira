@@ -1,0 +1,164 @@
+"""Provedores de IA do Karreira: Gemini API (chave) e ferramentas oficiais de linha de comando.
+
+Imports dos adaptadores são feitos dentro das funções para evitar ciclo com gemini_client.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any, Callable
+
+from job_agent.ai_providers.base import (
+    CLI_PROVIDER_IDS,
+    PLANNED_PROVIDER_IDS,
+    PROVIDER_IDS,
+    PROVIDER_LABELS,
+    VALID_AI_PROVIDER_SETTINGS,
+    AIProvider,
+    AIProviderError,
+    make_status,
+)
+from job_agent.ai_providers.cli_runner import resolve_binary
+from job_agent.ai_providers.state import AI_STATE_FILENAME, STATUS_CACHE, AIStateStore
+
+__all__ = [
+    "AIProvider",
+    "AIProviderError",
+    "AIStateStore",
+    "CLI_PROVIDER_IDS",
+    "PLANNED_PROVIDER_IDS",
+    "PROVIDER_IDS",
+    "PROVIDER_LABELS",
+    "VALID_AI_PROVIDER_SETTINGS",
+    "active_provider_id",
+    "get_provider",
+    "list_provider_statuses",
+    "provider_status",
+    "resolve_provider_id",
+    "state_store_for",
+]
+
+_PLANNED_BINARIES = {"codex_cli": "codex", "gemini_cli": "gemini"}
+
+
+def state_store_for(data_dir: Path) -> AIStateStore:
+    """Estado da IA fica junto do banco (data/ai_state.json)."""
+    return AIStateStore(Path(data_dir) / AI_STATE_FILENAME)
+
+
+def resolve_provider_id(settings: Any) -> str | None:
+    """Provedor configurado que pode ser usado, sem rodar nada (None = modo local)."""
+    configured = getattr(settings, "ai_provider", "local")
+    if configured == "gemini_api":
+        return "gemini_api" if getattr(settings, "gemini_api_key", "") else None
+    if configured == "claude_cli":
+        return "claude_cli"
+    return None  # "local", valores inválidos e conectores ainda não disponíveis
+
+
+def get_provider(settings: Any, *, batch: bool = False) -> Any | None:
+    """Instancia o provedor configurado; None quando o modo é local."""
+    provider_id = resolve_provider_id(settings)
+    if provider_id == "gemini_api":
+        from job_agent.ai_providers.gemini_api import GeminiAPIProvider
+
+        return GeminiAPIProvider(settings.gemini_api_key, settings.gemini_model)
+    if provider_id == "claude_cli":
+        from job_agent.ai_providers.claude_cli import (
+            BATCH_LOCK_TIMEOUT,
+            INTERACTIVE_LOCK_TIMEOUT,
+            ClaudeCLIProvider,
+        )
+
+        return ClaudeCLIProvider(
+            getattr(settings, "claude_model", "haiku"),
+            lock_timeout=BATCH_LOCK_TIMEOUT if batch else INTERACTIVE_LOCK_TIMEOUT,
+        )
+    return None
+
+
+def _planned_status(provider_id: str, which: Callable[[str], str | None]) -> dict[str, Any]:
+    installed = bool(resolve_binary(_PLANNED_BINARIES[provider_id], which=which))
+    return make_status(
+        provider_id,
+        kind="cli",
+        state="unknown" if installed else "not_installed",
+        installed=installed,
+        last_error="Conector previsto para uma próxima versão do Karreira.",
+    )
+
+
+def provider_status(
+    settings: Any,
+    provider_id: str,
+    *,
+    deep: bool = False,
+    use_cache: bool = True,
+    store: AIStateStore | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+) -> dict[str, Any]:
+    """ProviderStatus de um provedor, com bloqueio de cota aplicado. Nunca lança exceção."""
+    if provider_id not in PROVIDER_IDS:
+        raise ValueError("Provedor de IA inválido.")
+    if provider_id in PLANNED_PROVIDER_IDS:
+        return _planned_status(provider_id, which)
+
+    if provider_id == "gemini_api":
+        from job_agent.ai_providers.gemini_api import GeminiAPIProvider
+
+        adapter: Any = GeminiAPIProvider(settings.gemini_api_key, settings.gemini_model)
+        cache_key = ""  # status da chave é barato: sem cache
+    else:
+        from job_agent.ai_providers.claude_cli import ClaudeCLIProvider
+
+        adapter = ClaudeCLIProvider(getattr(settings, "claude_model", "haiku"), which=which)
+        cache_key = f"{provider_id}:{adapter.model}"
+
+    status = STATUS_CACHE.get(cache_key) if (cache_key and use_cache and not deep) else None
+    if status is None:
+        try:
+            status = adapter.status(deep=deep)
+        except Exception as exc:  # noqa: BLE001 - o GET de status nunca pode quebrar
+            status = make_status(
+                provider_id, kind=adapter.kind, state="unknown", last_error=f"Falha ao verificar ({type(exc).__name__})."
+            )
+        if cache_key:
+            STATUS_CACHE.put(cache_key, status)
+
+    if store is not None and provider_id in CLI_PROVIDER_IDS:
+        if deep and status.get("state") == "ready":
+            store.clear_quota(provider_id)  # "Testar agora" deu certo: libera o bloqueio
+        elif deep and status.get("test_error_kind") == "quota":
+            store.block_quota(provider_id)
+        blocked = store.quota_blocked_until(provider_id)
+        status["quota_blocked_until"] = blocked
+        if blocked and status.get("state") == "ready":
+            status["state"] = "quota_exhausted"
+    status.pop("test_error_kind", None)
+    return status
+
+
+def list_provider_statuses(
+    settings: Any,
+    *,
+    store: AIStateStore | None = None,
+    use_cache: bool = True,
+    which: Callable[[str], str | None] = shutil.which,
+) -> list[dict[str, Any]]:
+    return [
+        provider_status(settings, pid, use_cache=use_cache, store=store, which=which) for pid in PROVIDER_IDS
+    ]
+
+
+def active_provider_id(settings: Any, statuses: list[dict[str, Any]] | None = None) -> str:
+    """Provedor que está valendo de fato: o configurado se estiver pronto, senão "local"."""
+    configured = resolve_provider_id(settings)
+    if configured is None:
+        return "local"
+    if statuses is None:
+        return configured
+    for status in statuses:
+        if status.get("id") == configured:
+            return configured if status.get("state") == "ready" else "local"
+    return "local"

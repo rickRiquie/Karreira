@@ -94,7 +94,7 @@ export function JobRow({
 
           <span className="flex flex-col items-end gap-0.5 shrink-0 ml-1 pt-0.5">
             <ScoreRing score={job.match_score} variant="plain" />
-            <AnalysisOriginBadge source={job.analysis_source} compact />
+            <AnalysisOriginBadge source={job.analysis_source} label={job.analysis_label} compact />
           </span>
         </button>
 
@@ -512,7 +512,8 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                 job={k.selectedJob}
                 trackName={k.selectedJob.track ? k.trackNames[k.selectedJob.track] : undefined}
                 candidateSkills={candidateSkills}
-                geminiConfigured={Boolean(k.health?.gemini_configured)}
+                geminiConfigured={k.aiActive}
+                aiLabel={k.aiLabel}
                 analyzing={k.analyzingJobId === k.selectedJob.id}
                 feedback={k.detailFeedback}
                 onChangeStatus={k.handleChangeJobStatus}
@@ -553,7 +554,8 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
             job={k.selectedJob}
             trackName={k.selectedJob.track ? k.trackNames[k.selectedJob.track] : undefined}
             candidateSkills={candidateSkills}
-            geminiConfigured={Boolean(k.health?.gemini_configured)}
+            geminiConfigured={k.aiActive}
+            aiLabel={k.aiLabel}
             analyzing={k.analyzingJobId === k.selectedJob.id}
             feedback={k.detailFeedback}
             onChangeStatus={k.handleChangeJobStatus}

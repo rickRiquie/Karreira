@@ -1,4 +1,5 @@
 import { Cpu, Sparkles } from "lucide-react";
+import { analysisProviderLabel } from "../utils";
 
 /** Só match >= 85 ganha a cor de acento; o resto fica neutro. */
 const HOT = 85;
@@ -66,22 +67,30 @@ export function ScoreRing({
   );
 }
 
-/** Selo explícito diferenciando avaliação semântica do Gemini de cálculo heurístico local. */
+export { analysisProviderLabel };
+
+/** Selo explícito diferenciando avaliação semântica por IA de cálculo heurístico local. */
 export function AnalysisOriginBadge({
   source,
+  label,
   compact = false,
 }: {
   source?: string;
+  /** `job.analysis_label` (opcional). */
+  label?: string;
   compact?: boolean;
 }) {
-  const isAi = source === "gemini";
+  const provider = analysisProviderLabel(source, label);
+  const isAi = Boolean(provider);
+  const title = isAi
+    ? provider === "IA"
+      ? "Nota e análise geradas por IA"
+      : `Análise ${provider}: nota e leitura geradas pelo ${provider}`
+    : "Nota calculada localmente pelas tecnologias da trilha";
   return (
     <span
-      title={
-        isAi
-          ? "Nota e análise geradas pelo Google Gemini"
-          : "Nota calculada localmente pelas tecnologias da trilha"
-      }
+      title={title}
+      data-analysis-provider={provider || "local"}
       className={`inline-flex items-center gap-1 whitespace-nowrap text-[var(--k-ink-muted)] ${
         compact ? "text-[0.625rem]" : "text-[0.6875rem] font-medium"
       }`}
@@ -92,6 +101,7 @@ export function AnalysisOriginBadge({
         <Cpu size={compact ? 10 : 12} strokeWidth={1.9} aria-hidden="true" />
       )}
       <span>{isAi ? "IA" : "Local"}</span>
+      {isAi && provider !== "IA" && <span className="sr-only">{` · Análise ${provider}`}</span>}
     </span>
   );
 }

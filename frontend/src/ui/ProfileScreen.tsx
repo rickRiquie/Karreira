@@ -152,6 +152,7 @@ export function ProfileScreen({
   onSave,
   onSaveAndSearch,
   geminiConfigured = false,
+  aiLabel,
   onImport = api.importResume,
   autoOpenImportSeq = 0,
   onAutoOpenImportHandled,
@@ -161,6 +162,7 @@ export function ProfileScreen({
   onSave: (p: Profile) => Promise<void>;
   onSaveAndSearch?: (p: Profile) => Promise<void>;
   geminiConfigured?: boolean;
+  aiLabel?: string;
   onImport?: (body: ImportRequest) => Promise<ResumeImportResponse>;
   autoOpenImportSeq?: number;
   onAutoOpenImportHandled?: () => void;
@@ -243,6 +245,7 @@ export function ProfileScreen({
         <div className="flex flex-wrap items-center justify-end gap-2">
           <ResumeImportFlow
             geminiConfigured={geminiConfigured}
+            aiLabel={aiLabel}
             trackNames={Object.fromEntries(tracks.map((t) => [t.id, t.name]))}
             current={form}
             onImport={onImport}

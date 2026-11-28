@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { compareKanbanPosition, DIRECT_SEARCH_SOURCES, STATUS_LABELS } from "./utils";
+import {
+  analysisProviderLabel,
+  compareKanbanPosition,
+  DIRECT_SEARCH_SOURCES,
+  ofProvider,
+  searchDefaultsFromHealth,
+  STATUS_LABELS,
+} from "./utils";
 import type {
+  AiProviderId,
+  AiProvidersResponse,
   HealthResponse,
   Job,
   JobStatus,
   Profile,
   PublicSettings,
+  SettingsPayload,
   SearchRun,
   Stats,
   TabKey,
@@ -107,6 +117,7 @@ export function useKarreira() {
   const [runs, setRuns] = useState<SearchRun[]>([]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [settings, setSettings] = useState<PublicSettings | null>(null);
+  const [aiProviders, setAiProviders] = useState<AiProvidersResponse | null>(null);
 
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
@@ -187,11 +198,18 @@ export function useKarreira() {
   const loadHealth = useCallback(async () => {
     const data = await api.health();
     setHealth(data);
-    const configured = Boolean(data.gemini_configured);
-    setEnabledSources(
-      configured ? [...DIRECT_SEARCH_SOURCES, "gemini_search"] : [...DIRECT_SEARCH_SOURCES]
-    );
-    setUseAiOnSearch(configured);
+    const defaults = searchDefaultsFromHealth(data);
+    setEnabledSources(defaults.sources);
+    setUseAiOnSearch(defaults.useAi);
+  }, []);
+
+  /* Só atualiza o estado da IA (selo do Shell, ficha), sem mexer nas fontes/toggle da busca. */
+  const refreshHealth = useCallback(async () => {
+    try {
+      setHealth(await api.health());
+    } catch {
+      // mantém o último estado conhecido
+    }
   }, []);
 
   const loadJobs = useCallback(async () => {
@@ -230,11 +248,50 @@ export function useKarreira() {
     setSettings(data.settings);
   }, []);
 
+  /* Opcional: back-end antigo não tem /api/ai/providers; nesse caso a tela usa o modo legado. */
+  const loadAiProviders = useCallback(async () => {
+    try {
+      setAiProviders(await api.getAiProviders());
+    } catch {
+      setAiProviders(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAiProviders();
+  }, [loadAiProviders]);
+
+  const handleTestAiProvider = useCallback(
+    async (provider: AiProviderId) => {
+      const status = await api.testAiProvider(provider);
+      const merge = (prev: AiProvidersResponse | null) =>
+        prev
+          ? {
+              ...prev,
+              providers: prev.providers.some((p) => p.id === status.id)
+                ? prev.providers.map((p) => (p.id === status.id ? status : p))
+                : [...prev.providers, status],
+            }
+          : prev;
+      setAiProviders(merge);
+      /* O teste pode revelar login expirado, cota ou erro: o selo do Shell precisa refletir já. */
+      await Promise.all([refreshHealth(), loadAiProviders()]);
+      setAiProviders(merge); // o resultado do teste (deep) vale sobre o cache de 60 s
+      return status;
+    },
+    [refreshHealth, loadAiProviders]
+  );
+
   useEffect(() => {
     Promise.all([loadHealth(), loadRuns(), loadProfile(), loadSettings(), loadTracks()]).catch((err) => {
       pushToast(err instanceof Error ? err.message : String(err), "error");
     });
   }, [loadHealth, loadRuns, loadProfile, loadSettings, loadTracks, pushToast]);
+
+  /* Provedor de IA ativo: /api/health novo traz ai_active/ai_label; no antigo, vale a chave Gemini. */
+  const aiActive =
+    typeof health?.ai_active === "boolean" ? health.ai_active : Boolean(health?.gemini_configured);
+  const aiLabel = aiActive ? health?.ai_label?.trim() || "Gemini" : "Local";
 
   const trackNames = Object.fromEntries(tracks.map((t) => [t.id, t.name]));
   const profileTrackIds = profile?.preferences?.tracks || [];
@@ -639,6 +696,7 @@ export function useKarreira() {
   };
 
   const handleAnalyzeAi = async (jobId: number) => {
+    const aiName = aiActive && aiLabel !== "Local" ? aiLabel : "IA";
     setAnalyzingJobId(jobId);
     setDetailFeedback(null);
     try {
@@ -646,11 +704,12 @@ export function useKarreira() {
       setSelectedJob(res.job);
       setStats(res.stats);
       await loadJobs();
-      setDetailFeedback({ text: "Análise Gemini concluída com sucesso.", type: "success" });
-      pushToast("Análise Gemini concluída.", "success");
+      const provider = analysisProviderLabel(res.job.analysis_source, res.job.analysis_label) || aiName;
+      setDetailFeedback({ text: `Análise ${ofProvider(provider)} concluída com sucesso.`, type: "success" });
+      pushToast(`Análise ${ofProvider(provider)} concluída.`, "success");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setDetailFeedback({ text: `Não foi possível analisar com o Gemini: ${msg}`, type: "error" });
+      setDetailFeedback({ text: `Não foi possível concluir a análise ${ofProvider(aiName)}: ${msg}`, type: "error" });
     } finally {
       setAnalyzingJobId(null);
     }
@@ -783,15 +842,10 @@ export function useKarreira() {
     setImportResumeSeq(0);
   }, []);
 
-  const handleSaveSettings = async (payload: {
-    gemini_api_key?: string;
-    gemini_model?: string;
-    github_token?: string;
-    max_ai_analyses_per_run?: number;
-  }) => {
+  const handleSaveSettings = async (payload: SettingsPayload) => {
     try {
       await api.saveSettings(payload);
-      await Promise.all([loadSettings(), loadHealth()]);
+      await Promise.all([loadSettings(), loadHealth(), loadAiProviders()]);
       pushToast("Configurações salvas localmente.", "success");
     } catch (err) {
       pushToast(err instanceof Error ? err.message : String(err), "error");
@@ -827,6 +881,11 @@ export function useKarreira() {
     runs,
     profile,
     settings,
+    aiLabel,
+    aiActive,
+    aiProviders,
+    loadAiProviders,
+    handleTestAiProvider,
     selectedJobId,
     selectedJob,
     detailOpen,

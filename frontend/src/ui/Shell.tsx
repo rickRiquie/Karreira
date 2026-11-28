@@ -59,6 +59,8 @@ export interface ShellNavProps {
   onNavigate: (tab: TabKey) => void;
   newCount: number;
   geminiOn: boolean;
+  /** Rótulo do provedor de IA ativo (health.ai_label). Sem ele, vale o comportamento antigo via geminiOn. */
+  aiLabel?: string;
   searchRunning: boolean;
   query: string;
   themeChoice: ThemeChoice;
@@ -70,11 +72,18 @@ export interface ShellNavProps {
   stats?: Stats | null;
 }
 
+/** Selo de IA: usa o rótulo do provedor ativo quando vier; senão Gemini/Local pelo estado da chave. */
+function resolveAiBadge(geminiOn: boolean, aiLabel?: string) {
+  const name = aiLabel?.trim() || (geminiOn ? "Gemini" : "Local");
+  return { name, on: name.toLowerCase() !== "local" };
+}
+
 export function AppSidebar({
   active,
   onNavigate,
   newCount,
   geminiOn,
+  aiLabel,
   searchRunning,
   query,
   themeChoice,
@@ -85,6 +94,7 @@ export function AppSidebar({
   profile,
   stats,
 }: ShellNavProps) {
+  const ai = resolveAiBadge(geminiOn, aiLabel);
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const ThemeIcon = THEME_ICON[themeChoice];
   const shortcut = shortcutKeyLabel();
@@ -264,33 +274,33 @@ export function AppSidebar({
           onClick={() => onNavigate("settings")}
           aria-label={
             collapsed
-              ? geminiOn
-                ? "Gemini ativo — abrir configurações"
+              ? ai.on
+                ? `IA: ${ai.name} — abrir configurações`
                 : "Modo local — abrir configurações"
               : undefined
           }
           title={
-            geminiOn
-              ? "Gemini conectado — abrir configurações"
-              : "Modo local ativo — configurar chave Gemini opcional"
+            ai.on
+              ? `IA ativa: ${ai.name} — abrir configurações`
+              : "Modo local ativo — escolher uma IA opcional"
           }
           className={`k-press rounded-xl text-xs font-semibold flex items-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-control)] ${
             collapsed ? "w-10 h-10 mx-auto justify-center px-0" : "w-full min-h-9 justify-between px-3"
           }`}
         >
           <span className="flex items-center gap-2 truncate">
-            {geminiOn ? (
+            {ai.on ? (
               <Sparkles size={14} strokeWidth={1.85} className="text-[var(--k-primary-text)] shrink-0" aria-hidden="true" />
             ) : (
               <Cpu size={14} strokeWidth={1.85} className="text-[var(--k-info)] shrink-0" aria-hidden="true" />
             )}
-            {!collapsed && <span>{geminiOn ? "Gemini ativo" : "Modo local"}</span>}
+            {!collapsed && <span className="truncate">{ai.on ? `IA: ${ai.name}` : "Modo local"}</span>}
           </span>
           {!collapsed && (
             <span
               aria-hidden="true"
               className={`w-2 h-2 rounded-full shrink-0 ${
-                geminiOn ? "bg-[var(--k-primary-bright)]" : "bg-[var(--k-info)]"
+                ai.on ? "bg-[var(--k-primary-bright)]" : "bg-[var(--k-info)]"
               }`}
             />
           )}
@@ -344,6 +354,7 @@ export function TopNav({
   onNavigate,
   newCount,
   geminiOn,
+  aiLabel,
   searchRunning,
   themeChoice,
   onToggleTheme,
@@ -351,6 +362,7 @@ export function TopNav({
   onStartSearch,
   onManual,
 }: ShellNavProps) {
+  const ai = resolveAiBadge(geminiOn, aiLabel);
   const ThemeIcon = THEME_ICON[themeChoice];
 
   return (
@@ -371,15 +383,15 @@ export function TopNav({
           <button
             type="button"
             onClick={() => onNavigate("settings")}
-            aria-label={geminiOn ? "Status da IA: Gemini ativo" : "Status da IA: Modo local"}
+            aria-label={ai.on ? `Status da IA: ${ai.name}` : "Status da IA: Modo local"}
             className="k-press hidden sm:inline-flex items-center gap-1.5 min-h-8 px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]"
           >
-            {geminiOn ? (
+            {ai.on ? (
               <Sparkles size={12} strokeWidth={1.85} className="text-[var(--k-primary-text)]" aria-hidden="true" />
             ) : (
               <Cpu size={12} strokeWidth={1.85} className="text-[var(--k-info)]" aria-hidden="true" />
             )}
-            <span>{geminiOn ? "Gemini" : "Local"}</span>
+            <span>{ai.on ? ai.name : "Local"}</span>
           </button>
         </div>
 

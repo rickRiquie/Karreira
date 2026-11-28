@@ -13,7 +13,7 @@ from typing import Any, Iterator
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from job_agent.http_security import UnsafeDestinationError, validate_external_http_url
-from job_agent.models import JobAnalysis, VALID_STATUSES
+from job_agent.models import AI_ANALYSIS_SOURCES, JobAnalysis, VALID_STATUSES, analysis_label
 
 _TRACKING_PARAM_PREFIXES = ("utm_",)
 _TRACKING_PARAM_NAMES = frozenset(
@@ -118,6 +118,7 @@ def _row_to_job_dict(row: sqlite3.Row) -> dict[str, Any]:
         "tags": _safe_json_loads(row["tags_json"], []),
         "match_score": row["match_score"],
         "analysis_source": row["analysis_source"],
+        "analysis_label": analysis_label(row["analysis_source"]),
         "ai_summary": row["ai_summary"],
         "ai_strengths": _safe_json_loads(row["ai_strengths_json"], []),
         "ai_gaps": _safe_json_loads(row["ai_gaps_json"], []),
@@ -332,12 +333,13 @@ class JobDatabase:
                 return int(cursor.lastrowid), True
 
             job_id = int(existing["id"])
-            preserve_gemini = (
-                existing["analysis_source"] == "gemini"
-                and incoming_analysis_src != "gemini"
+            # Nunca sobrescreve uma análise de IA (qualquer provedor) com a heurística da nova coleta.
+            preserve_ai = (
+                existing["analysis_source"] in AI_ANALYSIS_SOURCES
+                and incoming_analysis_src not in AI_ANALYSIS_SOURCES
             )
 
-            if preserve_gemini:
+            if preserve_ai:
                 conn.execute(
                     """
                     UPDATE jobs SET
@@ -657,18 +659,21 @@ class JobDatabase:
             ).fetchall()
             return [_row_to_job_dict(r) for r in rows]
 
-    def get_jobs_pending_ai(self, limit: int = 12) -> list[dict[str, Any]]:
-        """Retorna vagas ainda sem análise Gemini priorizadas pelo score heurístico."""
+    def get_jobs_pending_ai(self, limit: int = 12, min_score: int = 0) -> list[dict[str, Any]]:
+        """Retorna vagas ainda sem análise de IA priorizadas pelo score heurístico."""
         safe_limit = max(1, min(100, int(limit)))
+        safe_min = max(0, min(100, int(min_score)))
+        placeholders = ", ".join("?" for _ in AI_ANALYSIS_SOURCES)
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT * FROM jobs
-                WHERE analysis_source != 'gemini' AND status != 'ignorada'
+                WHERE analysis_source NOT IN ({placeholders}) AND status != 'ignorada'
+                  AND match_score >= ?
                 ORDER BY match_score DESC, created_at DESC
                 LIMIT ?
                 """,
-                (safe_limit,),
+                (*AI_ANALYSIS_SOURCES, safe_min, safe_limit),
             ).fetchall()
             return [_row_to_job_dict(r) for r in rows]
 
@@ -694,12 +699,20 @@ class JobDatabase:
                     "SELECT COUNT(*) FROM jobs WHERE analysis_source = 'gemini'"
                 ).fetchone()[0]
             )
-            heuristic_only = total - gemini_analyzed
+            placeholders = ", ".join("?" for _ in AI_ANALYSIS_SOURCES)
+            ai_analyzed = int(
+                conn.execute(
+                    f"SELECT COUNT(*) FROM jobs WHERE analysis_source IN ({placeholders})",
+                    AI_ANALYSIS_SOURCES,
+                ).fetchone()[0]
+            )
+            heuristic_only = total - ai_analyzed
 
         return {
             "total": total,
             "high_match": high_match,
             "gemini_analyzed": gemini_analyzed,
+            "ai_analyzed": ai_analyzed,
             "heuristic_only": heuristic_only,
             "by_status": by_status,
         }

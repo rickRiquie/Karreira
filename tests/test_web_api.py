@@ -9,7 +9,12 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
+from job_agent.ai_providers import STATUS_CACHE
+from job_agent.ai_providers.base import AIProviderError
+from job_agent.ai_providers.claude_cli import ClaudeCLIProvider
+from job_agent.ai_providers.cli_runner import CLIResult
 from job_agent.config import load_profile, save_profile
 from job_agent.db import JobDatabase
 from job_agent.web.server import WebAppContext, create_server
@@ -425,7 +430,8 @@ class TestWebAPI(unittest.TestCase):
             code, raw, _ = self._request("POST", f"/api/jobs/{job_id}/analyze", {})
         self.assertEqual(code, 200, raw)
         analyzed = json.loads(raw)["job"]
-        self.assertEqual(analyzed["salary_info"]["source"], "gemini")
+        self.assertEqual(analyzed["salary_info"]["source"], "ai")
+        self.assertEqual(analyzed["salary_info"]["ai_provider"], "gemini_api")
         self.assertEqual(analyzed["salary_info"]["source_label"], "Estimativa Gemini")
         self.assertEqual((analyzed["salary_info"]["min"], analyzed["salary_info"]["max"]), (5000, 7000))
 
@@ -448,6 +454,146 @@ class TestWebAPI(unittest.TestCase):
         self.assertEqual(noisy_job["salary"], "R$ 14,00")
         self.assertEqual(noisy_job["salary_info"]["source"], "local_benchmark")
         self.assertTrue(noisy_job["salary_info"]["is_estimate"])
+
+
+class TestAIProviderAPI(unittest.TestCase):
+    """Rotas e campos novos da IA multi-provedor (sem chamar o `claude` real)."""
+
+    _request = TestWebAPI._request
+
+    AUTH = {"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "pro",
+            "email": "pessoa@exemplo.com", "orgId": "org-secreto-1", "orgName": "Org da Pessoa"}
+
+    def setUp(self) -> None:
+        TestWebAPI.setUp(self)
+        STATUS_CACHE.clear()
+
+    def tearDown(self) -> None:
+        STATUS_CACHE.clear()
+        TestWebAPI.tearDown(self)
+
+    def _fake_status_cmd(self, _self, _binary, args):
+        if args == ["--version"]:
+            return CLIResult(0, "2.1.329 (Claude Code)", "")
+        if args == ["--help"]:
+            return CLIResult(0, "--json-schema --safe-mode --permission-prompts --no-session-persistence --strict-mcp-config --tools", "")
+        return CLIResult(0, json.dumps(self.AUTH), "")
+
+    def _claude_detected(self):
+        return (
+            patch("job_agent.ai_providers.claude_cli.resolve_binary", return_value="/usr/bin/claude"),
+            patch.object(ClaudeCLIProvider, "_run_status_cmd", autospec=True, side_effect=self._fake_status_cmd),
+        )
+
+    def test_put_key_and_provider_in_same_body_applies_key_first(self) -> None:
+        code, raw, _ = self._request("PUT", "/api/settings", {"ai_provider": "gemini_api"})
+        self.assertEqual(code, 400, raw)
+        self.assertIn("chave", json.loads(raw)["error"])
+        code, raw, _ = self._request(
+            "PUT", "/api/settings", {"gemini_api_key": "AIzaChaveNova12345", "ai_provider": "gemini_api"}
+        )
+        self.assertEqual(code, 200, raw)
+        self.assertEqual(json.loads(raw)["settings"]["ai_provider"], "gemini_api")
+        code, raw, _ = self._request(
+            "PUT", "/api/settings", {"gemini_api_key": "chave com espaço", "ai_provider": "gemini_api"}
+        )
+        self.assertEqual(code, 400, raw)
+
+    def test_put_ai_fields_whitelist(self) -> None:
+        ok = {"ai_provider": "claude_cli", "claude_model": "sonnet",
+              "ai_cli_max_analyses_per_run": 3, "ai_cli_min_local_score": 0}
+        code, raw, _ = self._request("PUT", "/api/settings", ok)
+        self.assertEqual(code, 200, raw)
+        settings = json.loads(raw)["settings"]
+        for key, value in ok.items():
+            self.assertEqual(settings[key], value)
+        env_text = self.env_path.read_text(encoding="utf-8")
+        self.assertIn("AI_PROVIDER=claude_cli", env_text)
+        for bad in ({"ai_provider": "auto"}, {"ai_provider": "codex_cli"}, {"ai_provider": "gemini_cli"},
+                    {"claude_model": "opus; rm -rf /"}, {"claude_model": 1},
+                    {"ai_cli_max_analyses_per_run": 0}, {"ai_cli_max_analyses_per_run": 21},
+                    {"ai_cli_max_analyses_per_run": True}, {"ai_cli_max_analyses_per_run": "5"},
+                    {"ai_cli_min_local_score": 101}, {"ai_cli_min_local_score": 2.5}):
+            code, raw, _ = self._request("PUT", "/api/settings", bad)
+            self.assertEqual(code, 400, f"{bad} -> {raw}")
+
+    def test_health_ai_fields(self) -> None:
+        code, raw, _ = self._request("GET", "/api/health")
+        health = json.loads(raw)
+        self.assertEqual((health["ai_provider"], health["ai_active"], health["ai_label"]), ("local", False, ""))
+        self.env_path.write_text("AI_PROVIDER=claude_cli\n", encoding="utf-8")
+        bin_patch, cmd_patch = self._claude_detected()
+        with bin_patch, cmd_patch:
+            code, raw, _ = self._request("GET", "/api/health")
+        health = json.loads(raw)
+        self.assertEqual((health["ai_provider"], health["ai_active"], health["ai_label"]), ("claude_cli", True, "Claude"))
+
+    def test_providers_endpoint_without_personal_data(self) -> None:
+        self.env_path.write_text("AI_PROVIDER=claude_cli\n", encoding="utf-8")
+        bin_patch, cmd_patch = self._claude_detected()
+        with bin_patch, cmd_patch, patch("job_agent.ai_providers.shutil.which", return_value=None):
+            code, raw, _ = self._request("GET", "/api/ai/providers")
+        self.assertEqual(code, 200, raw)
+        data = json.loads(raw)
+        self.assertEqual(data["active"], "claude_cli")
+        by_id = {p["id"]: p for p in data["providers"]}
+        self.assertEqual(set(by_id), {"gemini_api", "claude_cli", "codex_cli", "gemini_cli"})
+        self.assertEqual((by_id["claude_cli"]["state"], by_id["claude_cli"]["plan"]), ("ready", "pro"))
+        self.assertEqual(by_id["gemini_api"]["state"], "needs_key")
+        self.assertEqual(by_id["gemini_api"]["login_hint"], "")
+        for personal in ("pessoa@exemplo.com", "org-secreto-1", "Org da Pessoa"):
+            self.assertNotIn(personal, raw)
+
+    def test_provider_test_route_validation_and_csrf(self) -> None:
+        code, _, _ = self._request("POST", "/api/ai/providers/test", {"provider": "bash"})
+        self.assertEqual(code, 400)
+        req = urllib.request.Request(
+            f"{self.base_url}/api/ai/providers/test",
+            data=json.dumps({"provider": "claude_cli"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+        ctx.exception.close()
+        ready = {"id": "claude_cli", "label": "Claude", "kind": "cli", "state": "ready", "quota_blocked_until": None}
+        with patch.object(ClaudeCLIProvider, "status", return_value=dict(ready)) as mock_status:
+            code, raw, _ = self._request("POST", "/api/ai/providers/test", {"provider": "claude_cli"})
+        self.assertEqual(code, 200, raw)
+        self.assertEqual(json.loads(raw)["state"], "ready")
+        mock_status.assert_called_once_with(deep=True)
+
+    def test_analyze_maps_quota_to_429_with_kind(self) -> None:
+        job_id, _ = self.db.upsert_job({"source": "manual", "title": "Dev Python", "company": "X",
+                                        "url": "https://x.io/1", "description": "Python"})
+        self.env_path.write_text("AI_PROVIDER=claude_cli\n", encoding="utf-8")
+
+        class _Quota:
+            id = "claude_cli"
+
+            def evaluate_job(self, job, profile):
+                raise AIProviderError("Cota esgotada", kind="quota", provider="claude_cli")
+
+        with patch("job_agent.pipeline.get_provider", return_value=_Quota()):
+            code, raw, _ = self._request("POST", f"/api/jobs/{job_id}/analyze", {})
+        self.assertEqual(code, 429, raw)
+        body = json.loads(raw)
+        self.assertEqual((body["ai_error_kind"], body["provider"]), ("quota", "claude_cli"))
+        code, raw, _ = self._request("POST", f"/api/jobs/{job_id}/analyze", {})
+        self.assertEqual(code, 429, "bloqueio de 1 h vale sem chamar a CLI")
+        state_file = Path(self.tmp_dir.name) / "ai_state.json"
+        self.assertEqual(stat.S_IMODE(state_file.stat().st_mode), 0o600)
+
+        self.env_path.write_text("AI_PROVIDER=local\n", encoding="utf-8")
+        code, raw, _ = self._request("POST", f"/api/jobs/{job_id}/analyze", {})
+        self.assertEqual(code, 400)
+        self.assertEqual(json.loads(raw)["ai_error_kind"], "config")
+
+    def test_job_json_has_analysis_label(self) -> None:
+        self.db.upsert_job({"source": "manual", "title": "Dev", "company": "X", "url": "https://x.io/2"})
+        code, raw, _ = self._request("GET", "/api/jobs")
+        self.assertEqual(json.loads(raw)["jobs"][0]["analysis_label"], "Heurística")
 
 
 if __name__ == "__main__":
