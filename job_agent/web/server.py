@@ -24,6 +24,7 @@ from job_agent.config import (
     ENV_PATH,
     PROFILE_PATH,
     is_valid_model_name,
+    is_valid_optional_model_name,
     is_valid_secret_value,
     load_profile,
     load_settings,
@@ -124,6 +125,16 @@ def _collect_ai_settings_updates(body: dict[str, Any], updates: dict[str, str], 
         if not isinstance(model, str) or model not in CLAUDE_MODEL_CHOICES:
             return "claude_model deve ser haiku, sonnet ou opus."
         updates["CLAUDE_MODEL"] = model
+    if "agy_model" in body:
+        model = body["agy_model"]
+        if not is_valid_optional_model_name(model):
+            return "agy_model inválido."
+        updates["AGY_MODEL"] = model
+    if "codex_model" in body:
+        model = body["codex_model"]
+        if not is_valid_optional_model_name(model):
+            return "codex_model inválido."
+        updates["CODEX_MODEL"] = model
     if "ai_cli_max_analyses_per_run" in body:
         value = _strict_int(body["ai_cli_max_analyses_per_run"])
         low, high = AI_CLI_MAX_ANALYSES_RANGE

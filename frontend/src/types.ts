@@ -177,14 +177,16 @@ export interface PublicSettings {
   host: string;
   port: number;
   max_ai_analyses_per_run: number;
-  /* Multi-provedor (arquitetura-ia-multiprovedor.md §6): opcionais para funcionar com back-end antigo. */
+  /* Multi-provedor (arquitetura-ia-multiprovedor.md §6 e arquitetura-provedores-ia-cli.md §4): opcionais para back-end antigo. */
   ai_provider?: AiProviderId;
   claude_model?: ClaudeModel | string;
+  agy_model?: string;
+  codex_model?: string;
   ai_cli_max_analyses_per_run?: number;
   ai_cli_min_local_score?: number;
 }
 
-export type AiProviderId = "local" | "gemini_api" | "claude_cli" | "codex_cli" | "gemini_cli";
+export type AiProviderId = "local" | "gemini_api" | "claude_cli" | "agy_cli" | "codex_cli";
 export type ClaudeModel = "haiku" | "sonnet" | "opus";
 export type AiProviderState =
   | "ready"
@@ -207,6 +209,7 @@ export interface AiProviderStatus {
   plan?: string;
   quota_blocked_until?: string | null;
   last_error?: string;
+  notice?: string;
   checked_at?: string;
   capabilities?: string[];
   install_hint?: string;
@@ -226,6 +229,8 @@ export interface SettingsPayload {
   clear_gemini_key?: boolean;
   ai_provider?: AiProviderId;
   claude_model?: string;
+  agy_model?: string;
+  codex_model?: string;
   ai_cli_max_analyses_per_run?: number;
   ai_cli_min_local_score?: number;
 }

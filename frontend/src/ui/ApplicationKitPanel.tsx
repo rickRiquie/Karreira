@@ -127,7 +127,10 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
 function OriginBadge({ field, aiLabel }: { field: KitField; aiLabel: string }) {
   const map: Record<KitField["origin"], { text: string; Icon: typeof Cpu }> = {
-    ai: { text: `Sugerido pelo ${aiLabel || "IA"}`, Icon: Sparkles },
+    ai: {
+      text: !aiLabel || aiLabel === "IA" ? "Sugerido pela IA" : `Sugerido pelo ${aiLabel}`,
+      Icon: Sparkles,
+    },
     user: { text: "Editado por você", Icon: User },
     profile: { text: "Do seu perfil", Icon: FileText },
     local: { text: "Gerado localmente", Icon: Cpu },

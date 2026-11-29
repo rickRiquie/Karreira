@@ -259,12 +259,14 @@ export function geminiGroundingAvailable(health?: {
 
 const AI_SOURCE_LABELS: Record<string, string> = {
   gemini: "Gemini",
+  gemini_api: "Gemini",
   claude_cli: "Claude",
+  agy_cli: "Gemini",
   codex_cli: "Codex",
   gemini_cli: "Gemini CLI",
 };
 
-/** Nome do provedor que gerou a análise ("Claude", "Gemini"…) ou "" quando a nota é local.
+/** Nome do provedor que gerou a análise ("Claude", "Gemini", "Codex"…) ou "" quando a nota é local.
  *  Prefere `analysis_label` do back-end; qualquer origem diferente de "heuristic" conta como IA. */
 export function analysisProviderLabel(source?: string, label?: string): string {
   if (!source || source === "heuristic" || source === "local") return "";
@@ -275,7 +277,7 @@ export function analysisProviderLabel(source?: string, label?: string): string {
   return AI_SOURCE_LABELS[source] || "IA";
 }
 
-/** "do Claude", "do Gemini", "da IA" — para textos como "Análise do Claude concluída". */
+/** "do Claude", "do Gemini", "do Codex", "da IA" — para textos como "Análise do Claude concluída". */
 export function ofProvider(name: string): string {
   return !name || name === "IA" ? "da IA" : `do ${name}`;
 }
@@ -289,12 +291,12 @@ export function aiUnavailableReason(
   const id = health?.ai_provider;
   if (!id || id === "local") return `Nenhuma IA escolhida em Ajustes.${tail}`;
   const p = providers?.providers.find((x) => x.id === id);
-  const name = p?.label || "IA";
+  const name = p?.label || AI_SOURCE_LABELS[id] || "IA";
   switch (p?.state) {
     case "quota_exhausted":
-      return `Cota do ${name} esgotada; tente mais tarde.${tail}`;
+      return `Cota ${ofProvider(name)} esgotada; tente mais tarde.${tail}`;
     case "not_logged_in":
-      return `Entre na conta do ${name} (veja Ajustes).${tail}`;
+      return `Entre na conta ${ofProvider(name)} (veja Ajustes).${tail}`;
     case "not_installed":
       return `${name} não está instalado neste computador.${tail}`;
     case "needs_key":

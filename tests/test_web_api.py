@@ -501,6 +501,7 @@ class TestAIProviderAPI(unittest.TestCase):
 
     def test_put_ai_fields_whitelist(self) -> None:
         ok = {"ai_provider": "claude_cli", "claude_model": "sonnet",
+              "agy_model": "gemini-4-neon-medium", "codex_model": "gpt-5.4-mini",
               "ai_cli_max_analyses_per_run": 3, "ai_cli_min_local_score": 0}
         code, raw, _ = self._request("PUT", "/api/settings", ok)
         self.assertEqual(code, 200, raw)
@@ -509,8 +510,18 @@ class TestAIProviderAPI(unittest.TestCase):
             self.assertEqual(settings[key], value)
         env_text = self.env_path.read_text(encoding="utf-8")
         self.assertIn("AI_PROVIDER=claude_cli", env_text)
-        for bad in ({"ai_provider": "auto"}, {"ai_provider": "codex_cli"}, {"ai_provider": "gemini_cli"},
+        self.assertIn("AGY_MODEL=gemini-4-neon-medium", env_text)
+        self.assertIn("CODEX_MODEL=gpt-5.4-mini", env_text)
+
+        for provider_choice in ("agy_cli", "codex_cli"):
+            code, raw, _ = self._request("PUT", "/api/settings", {"ai_provider": provider_choice, "agy_model": "", "codex_model": ""})
+            self.assertEqual(code, 200, raw)
+            self.assertEqual(json.loads(raw)["settings"]["ai_provider"], provider_choice)
+
+        for bad in ({"ai_provider": "auto"}, {"ai_provider": "gemini_cli"},
                     {"claude_model": "opus; rm -rf /"}, {"claude_model": 1},
+                    {"agy_model": "--dangerously-skip-permissions"}, {"agy_model": "-bad"}, {"agy_model": "a\nb"}, {"agy_model": "a\u200bb"}, {"agy_model": 1},
+                    {"codex_model": "--sandbox=danger-full-access"}, {"codex_model": "-x"}, {"codex_model": "foo bar"}, {"codex_model": 1},
                     {"ai_cli_max_analyses_per_run": 0}, {"ai_cli_max_analyses_per_run": 21},
                     {"ai_cli_max_analyses_per_run": True}, {"ai_cli_max_analyses_per_run": "5"},
                     {"ai_cli_min_local_score": 101}, {"ai_cli_min_local_score": 2.5}):
@@ -531,16 +542,23 @@ class TestAIProviderAPI(unittest.TestCase):
     def test_providers_endpoint_without_personal_data(self) -> None:
         self.env_path.write_text("AI_PROVIDER=claude_cli\n", encoding="utf-8")
         bin_patch, cmd_patch = self._claude_detected()
-        with bin_patch, cmd_patch, patch("job_agent.ai_providers.shutil.which", return_value=None):
+        with (
+            bin_patch,
+            cmd_patch,
+            patch("job_agent.ai_providers.agy_cli.resolve_binary", return_value=None),
+            patch("job_agent.ai_providers.codex_cli.resolve_binary", return_value=None),
+        ):
             code, raw, _ = self._request("GET", "/api/ai/providers")
         self.assertEqual(code, 200, raw)
         data = json.loads(raw)
         self.assertEqual(data["active"], "claude_cli")
         by_id = {p["id"]: p for p in data["providers"]}
-        self.assertEqual(set(by_id), {"gemini_api", "claude_cli", "codex_cli", "gemini_cli"})
+        self.assertEqual(set(by_id), {"gemini_api", "claude_cli", "agy_cli", "codex_cli"})
         self.assertEqual((by_id["claude_cli"]["state"], by_id["claude_cli"]["plan"]), ("ready", "pro"))
         self.assertEqual(by_id["gemini_api"]["state"], "needs_key")
         self.assertEqual(by_id["gemini_api"]["login_hint"], "")
+        self.assertEqual(by_id["agy_cli"]["state"], "not_installed")
+        self.assertEqual(by_id["codex_cli"]["state"], "not_installed")
         for personal in ("pessoa@exemplo.com", "org-secreto-1", "Org da Pessoa"):
             self.assertNotIn(personal, raw)
 

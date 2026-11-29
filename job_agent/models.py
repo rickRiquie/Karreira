@@ -24,12 +24,13 @@ LEVEL_LABELS: dict[str, str] = {
 }
 
 # analysis_source gravado em jobs: "heuristic" (local) ou um provedor de IA.
-# "gemini" continua sendo a Gemini API (linhas antigas intactas).
-AI_ANALYSIS_SOURCES: tuple[str, ...] = ("gemini", "claude_cli", "codex_cli", "gemini_cli")
+# "gemini" continua sendo a Gemini API (linhas antigas intactas); "gemini_cli" fica como legado de leitura.
+AI_ANALYSIS_SOURCES: tuple[str, ...] = ("gemini", "claude_cli", "agy_cli", "codex_cli", "gemini_cli")
 ANALYSIS_LABELS: dict[str, str] = {
     "heuristic": "Heurística",
     "gemini": "Gemini",
     "claude_cli": "Claude",
+    "agy_cli": "Gemini",
     "codex_cli": "Codex",
     "gemini_cli": "Gemini CLI",
 }
@@ -37,6 +38,7 @@ ANALYSIS_LABELS: dict[str, str] = {
 ANALYSIS_SOURCE_PROVIDER: dict[str, str] = {
     "gemini": "gemini_api",
     "claude_cli": "claude_cli",
+    "agy_cli": "agy_cli",
     "codex_cli": "codex_cli",
     "gemini_cli": "gemini_cli",
 }
