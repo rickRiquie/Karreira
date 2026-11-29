@@ -14,7 +14,11 @@ export const LOCAL_NOTICE =
 export const LOCAL_PDF_NOTICE =
   "Leitura local do PDF (sem IA): vou reconhecer tecnologias, idiomas e cidade; se for PDF escaneado, configure uma IA em Ajustes ou envie em Word (.docx).";
 
-const AI_VENDOR: Record<string, string> = { Claude: "Anthropic", Codex: "OpenAI", "Gemini CLI": "Google" };
+const AI_VENDOR: Record<string, string> = {
+  Claude: "Anthropic",
+  Codex: "OpenAI",
+  "Gemini CLI": "Google",
+};
 
 /** Aviso antes de enviar o currículo: diz para qual provedor (e empresa) o texto vai. */
 export function aiImportNotice(aiLabel = "Gemini"): string {

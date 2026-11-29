@@ -18,7 +18,13 @@ from http import HTTPStatus
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
-from job_agent.ai_providers import PROVIDER_LABELS, AIProviderError, get_provider, resolve_provider_id
+from job_agent.ai_providers import (
+    PROVIDER_LABELS,
+    AIProviderError,
+    fallback_warning,
+    get_provider,
+    resolve_provider_id,
+)
 from job_agent.config import AppSettings, _clean_str_list, _clean_text
 from job_agent.filters import _UF_NAMES, normalize_text
 from job_agent.models import LEVELS
@@ -1290,6 +1296,9 @@ def _import_with_cli_provider(
                 if ai_state is not None:
                     ai_state.block_quota(provider.id)
                 warning = quota_warning
+            else:
+                # Mesmo aviso da busca e do pacote: diz o motivo (não instalado, sem login, tempo...).
+                warning = fallback_warning(exc, label, f"a leitura local do {kind_label}")
         except Exception:  # noqa: BLE001 - nunca deixa a importação quebrar por causa da IA
             pass
     return ImportResult(local_proposal(text), "local", [warning, LOCAL_ONLY_WARNING])

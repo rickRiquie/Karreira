@@ -174,6 +174,22 @@ class TestSanitizationFixes(unittest.TestCase):
             self.assertNotIn(secret, clean)
         self.assertIn("~/.config/x", clean)
 
+    def test_redacts_openai_keys_without_false_positives(self) -> None:
+        proj = "sk-proj-" + "Ab3_x-9Zq" * 12
+        legacy = "sk-" + "A1b2C3d4" * 6
+        admin = "sk-admin-" + "Q9w8E7r6" * 4
+        clean = redact_provider_message(f"chaves {proj}, {legacy} e {admin}; anthropic sk-ant-api03-AbC_12-xyz")
+        for secret in ("sk-proj-", legacy, "sk-admin-", "sk-ant-"):
+            self.assertNotIn(secret, clean)
+        self.assertEqual(clean.count("[token]"), 4)
+        for text in (
+            "Experiência com task-runner e risk-assessment-framework-completo",
+            "Uso de sk-learn e scikit-learn no projeto",
+            "Palavra sk-somente-letras-sem-digitos-e-bem-comprida",
+            "chave curta sk-abc123",
+        ):
+            self.assertEqual(redact_provider_message(text), text)
+
     def test_home_redaction_only_matches_whole_home_path(self) -> None:
         with patch("os.path.expanduser", return_value="/home/ana"):
             clean = redact_provider_message("erro em /home/ana/.claude e /home/anaz/y e /home/ana")

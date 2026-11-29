@@ -618,6 +618,32 @@ class TestResumeImportWithSubscriptionCLI(unittest.TestCase):
             self.assertEqual(r.source, "local")
             self.assertTrue(any("Claude" in w for w in r.warnings))
 
+    def test_cli_fallback_warning_uses_error_kind(self) -> None:
+        cases = {
+            "not_logged_in": ("O Gemini não está logado. Rode `agy` no terminal para entrar.",
+                              "O Gemini não está logado. Rode `agy` no terminal para entrar. "
+                              "Usei a leitura local do Word."),
+            "not_installed": ("CLI do Gemini (agy) não encontrada.",
+                              "CLI do Gemini (agy) não encontrada. Usei a leitura local do Word."),
+            "timeout": ("estourou", "O Gemini não respondeu a tempo; usei a leitura local do Word."),
+        }
+        agy_settings = AppSettings(ai_provider="agy_cli")
+        for kind, (message, expected) in cases.items():
+            fake = _FakeCLIProvider(AIProviderError(message, kind=kind, provider="agy_cli"))
+            fake.id = "agy_cli"
+            with patch("job_agent.resume_import.get_provider", return_value=fake):
+                r = import_resume("cv.docx", _b64(DOCX_PY), True, agy_settings)
+            self.assertEqual(r.source, "local", kind)
+            self.assertEqual(r.warnings[0], expected, kind)
+            self.assertNotIn("não respondeu agora", r.warnings[0], kind)
+
+    def test_cli_fallback_warning_redacts_secrets_in_error(self) -> None:
+        fake = _FakeCLIProvider(AIProviderError("falhou com sk-proj-" + "a1B2" * 10, kind="unknown"))
+        with patch("job_agent.resume_import.get_provider", return_value=fake):
+            r = import_resume("cv.docx", _b64(DOCX_PY), True, CLAUDE)
+        self.assertNotIn("sk-proj-", r.warnings[0])
+        self.assertIn("[token]", r.warnings[0])
+
     def test_use_ai_false_never_calls_cli(self) -> None:
         with patch("job_agent.resume_import.get_provider") as gp:
             r = import_resume("cv.docx", _b64(DOCX_PY), False, CLAUDE)

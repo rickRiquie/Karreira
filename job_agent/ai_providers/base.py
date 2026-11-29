@@ -7,19 +7,18 @@ from typing import Any, Literal, Protocol, Sequence
 
 from job_agent.models import JobAnalysis
 
-ProviderId = Literal["gemini_api", "claude_cli", "codex_cli", "gemini_cli"]
+ProviderId = Literal["gemini_api", "claude_cli", "agy_cli", "codex_cli"]
 
-PROVIDER_IDS: tuple[str, ...] = ("gemini_api", "claude_cli", "codex_cli", "gemini_cli")
-CLI_PROVIDER_IDS: frozenset[str] = frozenset({"claude_cli", "codex_cli", "gemini_cli"})
-# Conectores previstos para as Fases 2 e 3: aparecem em Ajustes, mas ainda não analisam.
-PLANNED_PROVIDER_IDS: frozenset[str] = frozenset({"codex_cli", "gemini_cli"})
+PROVIDER_IDS: tuple[str, ...] = ("gemini_api", "claude_cli", "agy_cli", "codex_cli")
+CLI_PROVIDER_IDS: frozenset[str] = frozenset({"claude_cli", "agy_cli", "codex_cli"})
+PLANNED_PROVIDER_IDS: frozenset[str] = frozenset()
 VALID_AI_PROVIDER_SETTINGS: tuple[str, ...] = ("local", *PROVIDER_IDS)
 
 PROVIDER_LABELS: dict[str, str] = {
     "gemini_api": "Gemini",
     "claude_cli": "Claude",
+    "agy_cli": "Gemini",
     "codex_cli": "Codex",
-    "gemini_cli": "Gemini CLI",
 }
 
 ERROR_KINDS: frozenset[str] = frozenset(
@@ -132,3 +131,22 @@ def make_status(
         "install_hint": install_hint,
         "login_hint": login_hint,
     }
+
+
+def fallback_warning(exc: AIProviderError, label: str, local_noun: str) -> str:
+    """Aviso amigável quando a IA falha e o Karreira segue no modo local, conforme o tipo do erro.
+
+    local_noun: o que foi usado no lugar, ex.: "o pacote local", "a leitura local".
+    """
+    if exc.kind == "quota":
+        return f"Cota do {label} esgotada; usei {local_noun}."
+    if exc.kind == "timeout":
+        return f"O {label} não respondeu a tempo; usei {local_noun}."
+    from job_agent.ai_providers.sanitize import redact_provider_message
+
+    detail = redact_provider_message(exc, max_len=300).rstrip()
+    if not detail:
+        return f"O {label} não respondeu agora; usei {local_noun}."
+    if detail[-1] not in ".!?":
+        detail += "."
+    return f"{detail} Usei {local_noun}."

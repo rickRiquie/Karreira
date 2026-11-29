@@ -272,7 +272,7 @@ describe("detalhe da vaga", () => {
       ai_pitch: "Olá, tenho interesse na vaga.",
     };
 
-    const pWithGemini = renderDetail({ job: localWithContent, geminiConfigured: true });
+    const pWithGemini = renderDetail({ job: localWithContent, geminiConfigured: true, aiLabel: "Gemini" });
     expect(screen.getByRole("tablist", { name: "Análise local" })).toBeInTheDocument();
     expect(screen.getByText("Leitura local (sem IA)")).toBeInTheDocument();
     const deepenBtn = screen.getByRole("button", { name: "Aprofundar com Gemini" });
@@ -304,6 +304,7 @@ describe("detalhe da vaga", () => {
     const p = renderDetail({
       job: { ...job, analysis_source: "gemini" },
       geminiConfigured: true,
+      aiLabel: "Gemini",
     });
     expect(screen.getByRole("tablist", { name: "Análise do Gemini" })).toBeInTheDocument();
     expect(screen.queryByText("Leitura local (sem IA)")).toBeNull();

@@ -60,7 +60,7 @@ describe("Pacote de candidatura · geração", () => {
         job={job}
         aiLabel="Claude"
         aiReady={false}
-        aiUnavailableReason="Entre na conta do Claude (veja Ajustes). O pacote local funciona sem IA."
+        aiUnavailableReason="Claude precisa entrar na conta (veja Ajustes). O pacote local funciona sem IA."
         analyzing={false}
         feedback={null}
         onChangeStatus={vi.fn()}
@@ -79,7 +79,7 @@ describe("Pacote de candidatura · geração", () => {
 
     const aiBtn = within(dialog).getByRole("button", { name: "Preparar com IA" });
     expect(aiBtn).toBeDisabled();
-    expect(aiBtn).toHaveAccessibleDescription(/Entre na conta do Claude/);
+    expect(aiBtn).toHaveAccessibleDescription(/Claude precisa entrar na conta/);
     expect(createKit).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Preparar no modo local" }));

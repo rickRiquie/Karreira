@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import {
   analysisProviderLabel,
+  chosenAiProvider,
   compareKanbanPosition,
   DIRECT_SEARCH_SOURCES,
   ofProvider,
@@ -294,6 +295,9 @@ export function useKarreira() {
   const aiActive =
     typeof health?.ai_active === "boolean" ? health.ai_active : Boolean(health?.gemini_configured);
   const aiLabel = aiActive ? health?.ai_label?.trim() || "Gemini" : "Local";
+  /* Provedor escolhido mas indisponível (ex.: Codex não instalado): a UI mostra o nome e o motivo, não "Modo local". */
+  const chosenAi = chosenAiProvider(health, aiProviders);
+  const aiUnavailableName = !aiActive && chosenAi ? chosenAi.name : undefined;
 
   const trackNames = Object.fromEntries(tracks.map((t) => [t.id, t.name]));
   const profileTrackIds = profile?.preferences?.tracks || [];
@@ -899,6 +903,7 @@ export function useKarreira() {
     settings,
     aiLabel,
     aiActive,
+    aiUnavailableName,
     aiProviders,
     loadAiProviders,
     handleTestAiProvider,

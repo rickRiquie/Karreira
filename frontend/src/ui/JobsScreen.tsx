@@ -517,6 +517,12 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                 aiLabel={k.aiLabel}
                 aiReady={k.aiActive}
                 aiUnavailableReason={aiUnavailableReason(k.health, k.aiProviders)}
+                aiChosenName={k.aiUnavailableName}
+                aiAnalyzeReason={aiUnavailableReason(
+                  k.health,
+                  k.aiProviders,
+                  " A leitura local continua disponível."
+                )}
                 onMarkKitSent={k.handleMarkKitSent}
                 onKitChange={k.setJobHasKit}
                 analyzing={k.analyzingJobId === k.selectedJob.id}
@@ -563,6 +569,12 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
             aiLabel={k.aiLabel}
                 aiReady={k.aiActive}
                 aiUnavailableReason={aiUnavailableReason(k.health, k.aiProviders)}
+                aiChosenName={k.aiUnavailableName}
+                aiAnalyzeReason={aiUnavailableReason(
+                  k.health,
+                  k.aiProviders,
+                  " A leitura local continua disponível."
+                )}
                 onMarkKitSent={k.handleMarkKitSent}
                 onKitChange={k.setJobHasKit}
             analyzing={k.analyzingJobId === k.selectedJob.id}

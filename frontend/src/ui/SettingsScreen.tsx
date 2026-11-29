@@ -40,25 +40,37 @@ interface ProviderOption {
   id: AiProviderId;
   title: string;
   subtitle: string;
-  /** Fase 1: Codex e Gemini CLI aparecem desabilitados. */
-  comingSoon?: boolean;
   /** Para quem os dados vão (aviso de privacidade); vazio no modo local. */
   vendor: string;
 }
 
-/** Ordem e textos fixos (arquitetura-ia-multiprovedor.md §7). */
+/** Ordem e textos fixos (arquitetura-ia-multiprovedor.md §7 e arquitetura-provedores-ia-cli.md §6). */
 export const PROVIDER_OPTIONS: ProviderOption[] = [
   { id: "local", title: "Modo local", subtitle: "Sem IA · tudo roda neste computador", vendor: "" },
-  { id: "gemini_api", title: "Gemini", subtitle: "Chave de API do Google AI Studio", vendor: "o Google" },
+  { id: "gemini_api", title: "Gemini (chave API)", subtitle: "Chave de API do Google AI Studio", vendor: "o Google" },
+  { id: "agy_cli", title: "Gemini (assinatura)", subtitle: "Sua conta Google, pela CLI (agy)", vendor: "o Google" },
   { id: "claude_cli", title: "Claude", subtitle: "Sua assinatura, pelo Claude Code instalado", vendor: "a Anthropic" },
-  { id: "codex_cli", title: "Codex", subtitle: "Sua assinatura do ChatGPT", vendor: "a OpenAI", comingSoon: true },
-  { id: "gemini_cli", title: "Gemini CLI", subtitle: "Sua conta Google", vendor: "o Google", comingSoon: true },
+  { id: "codex_cli", title: "Codex", subtitle: "Sua assinatura do ChatGPT, pelo Codex CLI", vendor: "a OpenAI" },
 ];
 
 const CLAUDE_MODELS = [
   { id: "haiku", label: "Haiku — mais leve, padrão" },
   { id: "sonnet", label: "Sonnet" },
   { id: "opus", label: "Opus" },
+];
+
+export const AGY_MODELS = [
+  { id: "", label: "Padrão da conta (recomendado)" },
+  { id: "gemini-3.8-flash-medium", label: "Gemini 3.8 Flash (econômico)" },
+  { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (equilibrado)" },
+  { id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon" },
+];
+
+export const CODEX_MODELS = [
+  { id: "", label: "Padrão da conta (recomendado)" },
+  { id: "gpt-5.4-mini", label: "GPT-5.4 Mini (econômico)" },
+  { id: "gpt-5-codex", label: "GPT-5 Codex" },
+  { id: "gpt-5.4", label: "GPT-5.4" },
 ];
 
 const STATE_UI: Record<
@@ -116,7 +128,7 @@ function CopyableCommand({ label, command }: { label: string; command: string })
     <div className="space-y-1">
       <p className="text-xs font-semibold text-[var(--k-ink-2)] m-0">{label}</p>
       <div className="flex items-stretch gap-1.5">
-        <code className="k-mono flex-1 min-w-0 overflow-x-auto whitespace-pre px-3 py-2 rounded-lg text-xs bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink)]">
+        <code className="k-mono flex-1 min-w-0 whitespace-pre-wrap break-all px-3 py-2 rounded-lg text-xs bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink)]">
           {command}
         </code>
         <button
@@ -157,6 +169,8 @@ export function SettingsScreen({
   const multiProvider = typeof settings?.ai_provider === "string";
   const [provider, setProvider] = useState<AiProviderId>("local");
   const [claudeModel, setClaudeModel] = useState("haiku");
+  const [agyModel, setAgyModel] = useState("");
+  const [codexModel, setCodexModel] = useState("");
   const [cliMax, setCliMax] = useState(5);
   const [cliMinScore, setCliMinScore] = useState(50);
   const [testingId, setTestingId] = useState<AiProviderId | null>(null);
@@ -176,6 +190,8 @@ export function SettingsScreen({
     setMaxAi(settings.max_ai_analyses_per_run);
     setProvider(settings.ai_provider ?? (settings.gemini_configured ? "gemini_api" : "local"));
     setClaudeModel(settings.claude_model || "haiku");
+    setAgyModel(settings.agy_model ?? "");
+    setCodexModel(settings.codex_model ?? "");
     setCliMax(settings.ai_cli_max_analyses_per_run ?? 5);
     setCliMinScore(settings.ai_cli_min_local_score ?? 50);
   }, [settings]);
@@ -195,13 +211,15 @@ export function SettingsScreen({
   };
 
   const selected = PROVIDER_OPTIONS.find((o) => o.id === provider) || PROVIDER_OPTIONS[0];
-  const isCli = provider === "claude_cli" || provider === "codex_cli" || provider === "gemini_cli";
+  const isCli = provider === "claude_cli" || provider === "agy_cli" || provider === "codex_cli";
 
   const aiPayload = (): SettingsPayload =>
     multiProvider
       ? {
           ai_provider: provider,
           claude_model: claudeModel,
+          agy_model: agyModel,
+          codex_model: codexModel,
           ai_cli_max_analyses_per_run: clampInt(cliMax, 1, 20, 5),
           ai_cli_min_local_score: clampInt(cliMinScore, 0, 100, 50),
         }
@@ -301,7 +319,9 @@ export function SettingsScreen({
     const saved = settings?.ai_provider;
     if (!saved || saved === "local") return "Modo local";
     const opt = PROVIDER_OPTIONS.find((o) => o.id === saved);
-    return `IA: ${opt?.title || saved}`;
+    const savedStatus = statusFor(saved);
+    const unavailable = Boolean(savedStatus && savedStatus.state !== "ready");
+    return `IA: ${opt?.title || saved}${unavailable ? " (indisponível)" : ""}`;
   })();
   const activeIsAi = activeLabel !== "Modo local";
 
@@ -455,18 +475,19 @@ export function SettingsScreen({
     const stateText =
       opt.id === "local"
         ? "Sempre disponível"
-        : opt.comingSoon
-          ? "Em breve"
-          : status
-              ? providerStateText(status)
-              : "Estado ainda não verificado";
-    const StateIcon = opt.id === "local" ? Cpu : opt.comingSoon ? Clock : stateUi?.Icon || HelpCircle;
+        : status
+          ? providerStateText(status)
+          : "Estado ainda não verificado";
+    const StateIcon = opt.id === "local" ? Cpu : stateUi?.Icon || HelpCircle;
     const stateTone =
-      opt.id === "local" || opt.comingSoon ? "text-[var(--k-ink-muted)]" : stateUi?.tone || "text-[var(--k-ink-muted)]";
+      opt.id === "local" ? "text-[var(--k-ink-muted)]" : stateUi?.tone || "text-[var(--k-ink-muted)]";
     const inputId = `k-ai-provider-${opt.id}`;
     const descId = `${inputId}-desc`;
     const msg = providerMsg[opt.id];
-    const canTest = Boolean(onTestProvider) && opt.id !== "local" && !opt.comingSoon;
+    const canTest = Boolean(onTestProvider) && opt.id !== "local";
+    /* Sem o programa instalado, testar não adianta e não gasta cota: botão desabilitado com motivo. */
+    const notInstalled = status?.state === "not_installed";
+    const testReasonId = `${inputId}-test-reason`;
 
     return (
       <li
@@ -476,19 +497,15 @@ export function SettingsScreen({
           checked
             ? "bg-[var(--k-surface-2)] border-[var(--k-border-strong)]"
             : "bg-[var(--k-surface)] border-[var(--k-border-subtle)]"
-        } ${opt.comingSoon ? "opacity-70" : ""}`}
+        }`}
       >
-        <label
-          htmlFor={inputId}
-          className={`flex items-start gap-3 min-h-11 ${opt.comingSoon ? "cursor-not-allowed" : "cursor-pointer"}`}
-        >
+        <label htmlFor={inputId} className="flex items-start gap-3 min-h-11 cursor-pointer">
           <input
             id={inputId}
             type="radio"
             name="k-ai-provider"
             value={opt.id}
             checked={checked}
-            disabled={opt.comingSoon}
             aria-describedby={descId}
             onChange={() => setProvider(opt.id)}
             className="mt-0.5 w-[1.125rem] h-[1.125rem] shrink-0 accent-[var(--k-primary)] cursor-[inherit]"
@@ -496,11 +513,6 @@ export function SettingsScreen({
           <span className="flex-1 min-w-0 space-y-0.5">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-sm font-bold text-[var(--k-ink)]">{opt.title}</span>
-              {opt.comingSoon && (
-                <span className="px-2 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)] text-[var(--k-ink-muted)]">
-                  Em breve
-                </span>
-              )}
             </span>
             <span id={descId} className="block text-xs text-[var(--k-ink-muted)] leading-relaxed">
               {opt.subtitle}
@@ -514,10 +526,13 @@ export function SettingsScreen({
           </span>
         </label>
 
-        {!opt.comingSoon && status && status.state !== "ready" && status.last_error?.trim() && (
+        {status?.notice?.trim() && (
+          <p className="text-xs text-[var(--k-warm-text)] m-0 leading-relaxed">{status.notice.trim()}</p>
+        )}
+        {status && status.state !== "ready" && status.last_error?.trim() && (
           <p className="text-xs text-[var(--k-ink-2)] m-0 leading-relaxed">{status.last_error.trim()}</p>
         )}
-        {!opt.comingSoon && status?.state === "needs_key" && (
+        {status?.state === "needs_key" && (
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs text-[var(--k-ink-2)] m-0">
               Cole sua chave do Google AI Studio no campo “Chave da API”.
@@ -535,10 +550,10 @@ export function SettingsScreen({
             </button>
           </div>
         )}
-        {!opt.comingSoon && status?.kind !== "api" && status?.state === "not_installed" && status.install_hint?.trim() && (
+        {status?.kind !== "api" && status?.state === "not_installed" && status.install_hint?.trim() && (
           <CopyableCommand label="Para instalar, rode no terminal:" command={status.install_hint.trim()} />
         )}
-        {!opt.comingSoon && status?.kind !== "api" && status?.state === "not_logged_in" && status.login_hint?.trim() && (
+        {status?.kind !== "api" && status?.state === "not_logged_in" && status.login_hint?.trim() && (
           <CopyableCommand label="Para entrar na sua conta, rode no terminal:" command={status.login_hint.trim()} />
         )}
 
@@ -547,8 +562,10 @@ export function SettingsScreen({
             <button
               type="button"
               onClick={() => void testProvider(opt.id, opt.title)}
-              disabled={testingId !== null}
-              aria-describedby={opt.id !== "gemini_api" ? `${inputId}-quota` : undefined}
+              disabled={testingId !== null || notInstalled}
+              aria-describedby={
+                notInstalled ? testReasonId : opt.id !== "gemini_api" ? `${inputId}-quota` : undefined
+              }
               className={`k-press min-h-11 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-55 disabled:cursor-not-allowed ${
                 testingId === opt.id ? "k-shimmer" : ""
               }`}
@@ -556,7 +573,11 @@ export function SettingsScreen({
               {testingId === opt.id ? "Testando..." : `Testar agora`}
               <span className="sr-only">{` ${opt.title}`}</span>
             </button>
-            {opt.id !== "gemini_api" && (
+            {notInstalled ? (
+              <small id={testReasonId} className="text-xs text-[var(--k-ink-2)]">
+                {`${status?.label || opt.title} não está instalado neste computador. Instale e depois teste.`}
+              </small>
+            ) : opt.id !== "gemini_api" && (
               <small id={`${inputId}-quota`} className="text-xs text-[var(--k-ink-muted)]">
                 Faz uma chamada curta e consome um pouco da cota da sua assinatura.
               </small>
@@ -621,8 +642,9 @@ export function SettingsScreen({
               Inteligência artificial
             </h2>
             <p className="text-xs text-[var(--k-ink-muted)] m-0 leading-relaxed max-w-[65ch]">
-              A IA é opcional: sem ela, tudo funciona no modo local. Se você já assina o Claude, o Karreira usa a
-              ferramenta instalada e logada neste computador, sem colar chave. A cota é a mesma da sua assinatura.
+              A IA é opcional: sem ela, tudo funciona no modo local. Se você já usa Claude, Gemini ou Codex por
+              assinatura, o Karreira usa a ferramenta instalada e logada neste computador, sem colar chave. A cota é a
+              mesma da sua assinatura.
             </p>
           </div>
 
@@ -650,7 +672,7 @@ export function SettingsScreen({
             </div>
           )}
 
-          {isCli && !selected.comingSoon && (
+          {isCli && (
             <div className="space-y-3">
               {provider === "claude_cli" && (
                 <div className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)] min-w-0 max-w-[22rem]">
@@ -670,6 +692,54 @@ export function SettingsScreen({
                   </select>
                   <small id="k-claude-model-hint" className="text-xs font-normal text-[var(--k-ink-muted)]">
                     Haiku gasta menos cota; Opus, mais
+                  </small>
+                </div>
+              )}
+              {provider === "agy_cli" && (
+                <div className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)] min-w-0 max-w-[22rem]">
+                  <label htmlFor="k-agy-model">Modelo do Gemini</label>
+                  <select
+                    id="k-agy-model"
+                    className="k-select w-full"
+                    value={agyModel}
+                    aria-describedby="k-agy-model-hint"
+                    onChange={(e) => setAgyModel(e.target.value)}
+                  >
+                    {AGY_MODELS.map((m) => (
+                      <option key={m.id || "default"} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                    {agyModel && !AGY_MODELS.some((m) => m.id === agyModel) && (
+                      <option value={agyModel}>{agyModel}</option>
+                    )}
+                  </select>
+                  <small id="k-agy-model-hint" className="text-xs font-normal text-[var(--k-ink-muted)]">
+                    Deixe no padrão da conta para evitar falhas quando os modelos mudarem
+                  </small>
+                </div>
+              )}
+              {provider === "codex_cli" && (
+                <div className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)] min-w-0 max-w-[22rem]">
+                  <label htmlFor="k-codex-model">Modelo do Codex</label>
+                  <select
+                    id="k-codex-model"
+                    className="k-select w-full"
+                    value={codexModel}
+                    aria-describedby="k-codex-model-hint"
+                    onChange={(e) => setCodexModel(e.target.value)}
+                  >
+                    {CODEX_MODELS.map((m) => (
+                      <option key={m.id || "default"} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                    {codexModel && !CODEX_MODELS.some((m) => m.id === codexModel) && (
+                      <option value={codexModel}>{codexModel}</option>
+                    )}
+                  </select>
+                  <small id="k-codex-model-hint" className="text-xs font-normal text-[var(--k-ink-muted)]">
+                    Deixe no padrão da conta para evitar falhas quando os modelos mudarem
                   </small>
                 </div>
               )}

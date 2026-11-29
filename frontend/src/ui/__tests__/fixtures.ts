@@ -105,6 +105,7 @@ export function makeKarreiraState(overrides: Partial<KarreiraState> = {}): Karre
     settings: null,
     aiLabel: "Gemini",
     aiActive: true,
+    aiUnavailableName: undefined,
     aiProviders: null,
     loadAiProviders: vi.fn().mockResolvedValue(undefined),
     handleTestAiProvider: vi.fn(),
@@ -188,6 +189,8 @@ export const multiSettings: PublicSettings = {
   ...legacySettings,
   ai_provider: "local",
   claude_model: "haiku",
+  agy_model: "",
+  codex_model: "",
   ai_cli_max_analyses_per_run: 5,
   ai_cli_min_local_score: 50,
 };
@@ -199,12 +202,35 @@ export const claudeReady: AiProviderStatus = {
   install_hint: "npm install -g @anthropic-ai/claude-code", login_hint: "claude auth login",
 };
 
-export function providersWith(claude: Partial<AiProviderStatus>, gemini: Partial<AiProviderStatus> = {}): AiProvidersResponse {
+export const agyReady: AiProviderStatus = {
+  id: "agy_cli", label: "Gemini", kind: "cli", state: "ready", installed: true,
+  version: "1.5.20", logged_in: true, plan: "", quota_blocked_until: null, last_error: "",
+  capabilities: ["evaluate_job", "extract_profile"],
+  install_hint: "Instale a CLI (agy) em antigravity.google/docs/install",
+  login_hint: "agy",
+};
+
+export const codexReady: AiProviderStatus = {
+  id: "codex_cli", label: "Codex", kind: "cli", state: "ready", installed: true,
+  version: "0.42.0", logged_in: true, plan: "plus", quota_blocked_until: null, last_error: "",
+  capabilities: ["evaluate_job", "extract_profile"],
+  install_hint: "npm install -g @openai/codex",
+  login_hint: "codex login",
+};
+
+export function providersWith(
+  claude: Partial<AiProviderStatus>,
+  gemini: Partial<AiProviderStatus> = {},
+  agy: Partial<AiProviderStatus> = {},
+  codex: Partial<AiProviderStatus> = {}
+): AiProvidersResponse {
   return {
     active: "local",
     providers: [
       { id: "gemini_api", label: "Gemini", kind: "api", state: "ready", ...gemini },
       { ...claudeReady, ...claude },
+      { ...agyReady, ...agy },
+      { ...codexReady, ...codex },
     ],
   };
 }

@@ -61,6 +61,8 @@ export interface ShellNavProps {
   geminiOn: boolean;
   /** Rótulo do provedor de IA ativo (health.ai_label). Sem ele, vale o comportamento antigo via geminiOn. */
   aiLabel?: string;
+  /** Provedor escolhido em Ajustes mas indisponível (ex.: "Codex"): o selo mostra "IA: Codex (indisponível)". */
+  aiUnavailableName?: string;
   searchRunning: boolean;
   query: string;
   themeChoice: ThemeChoice;
@@ -73,9 +75,15 @@ export interface ShellNavProps {
 }
 
 /** Selo de IA: usa o rótulo do provedor ativo quando vier; senão Gemini/Local pelo estado da chave. */
-function resolveAiBadge(geminiOn: boolean, aiLabel?: string) {
+function resolveAiBadge(geminiOn: boolean, aiLabel?: string, aiUnavailableName?: string) {
   const name = aiLabel?.trim() || (geminiOn ? "Gemini" : "Local");
-  return { name, on: name.toLowerCase() !== "local" };
+  const on = name.toLowerCase() !== "local";
+  const unavailable = !on && Boolean(aiUnavailableName?.trim());
+  return {
+    name: unavailable ? `${aiUnavailableName!.trim()} (indisponível)` : name,
+    on,
+    unavailable,
+  };
 }
 
 export function AppSidebar({
@@ -84,6 +92,7 @@ export function AppSidebar({
   newCount,
   geminiOn,
   aiLabel,
+  aiUnavailableName,
   searchRunning,
   query,
   themeChoice,
@@ -94,7 +103,7 @@ export function AppSidebar({
   profile,
   stats,
 }: ShellNavProps) {
-  const ai = resolveAiBadge(geminiOn, aiLabel);
+  const ai = resolveAiBadge(geminiOn, aiLabel, aiUnavailableName);
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const ThemeIcon = THEME_ICON[themeChoice];
   const shortcut = shortcutKeyLabel();
@@ -274,7 +283,7 @@ export function AppSidebar({
           onClick={() => onNavigate("settings")}
           aria-label={
             collapsed
-              ? ai.on
+              ? ai.on || ai.unavailable
                 ? `IA: ${ai.name} — abrir configurações`
                 : "Modo local — abrir configurações"
               : undefined
@@ -282,7 +291,9 @@ export function AppSidebar({
           title={
             ai.on
               ? `IA ativa: ${ai.name} — abrir configurações`
-              : "Modo local ativo — escolher uma IA opcional"
+              : ai.unavailable
+                ? `IA: ${ai.name} — abrir configurações para ver o motivo`
+                : "Modo local ativo — escolher uma IA opcional"
           }
           className={`k-press rounded-xl text-xs font-semibold flex items-center cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)] hover:border-[var(--k-border-control)] ${
             collapsed ? "w-10 h-10 mx-auto justify-center px-0" : "w-full min-h-9 justify-between px-3"
@@ -294,13 +305,19 @@ export function AppSidebar({
             ) : (
               <Cpu size={14} strokeWidth={1.85} className="text-[var(--k-info)] shrink-0" aria-hidden="true" />
             )}
-            {!collapsed && <span className="truncate">{ai.on ? `IA: ${ai.name}` : "Modo local"}</span>}
+            {!collapsed && (
+              <span className="truncate">{ai.on || ai.unavailable ? `IA: ${ai.name}` : "Modo local"}</span>
+            )}
           </span>
           {!collapsed && (
             <span
               aria-hidden="true"
               className={`w-2 h-2 rounded-full shrink-0 ${
-                ai.on ? "bg-[var(--k-primary-bright)]" : "bg-[var(--k-info)]"
+                ai.on
+                  ? "bg-[var(--k-primary-bright)]"
+                  : ai.unavailable
+                    ? "bg-[var(--k-ink-muted)]"
+                    : "bg-[var(--k-info)]"
               }`}
             />
           )}
@@ -355,6 +372,7 @@ export function TopNav({
   newCount,
   geminiOn,
   aiLabel,
+  aiUnavailableName,
   searchRunning,
   themeChoice,
   onToggleTheme,
@@ -362,7 +380,7 @@ export function TopNav({
   onStartSearch,
   onManual,
 }: ShellNavProps) {
-  const ai = resolveAiBadge(geminiOn, aiLabel);
+  const ai = resolveAiBadge(geminiOn, aiLabel, aiUnavailableName);
   const ThemeIcon = THEME_ICON[themeChoice];
 
   return (
@@ -383,7 +401,7 @@ export function TopNav({
           <button
             type="button"
             onClick={() => onNavigate("settings")}
-            aria-label={ai.on ? `Status da IA: ${ai.name}` : "Status da IA: Modo local"}
+            aria-label={ai.on || ai.unavailable ? `Status da IA: ${ai.name}` : "Status da IA: Modo local"}
             className="k-press hidden sm:inline-flex items-center gap-1.5 min-h-8 px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]"
           >
             {ai.on ? (
@@ -391,7 +409,7 @@ export function TopNav({
             ) : (
               <Cpu size={12} strokeWidth={1.85} className="text-[var(--k-info)]" aria-hidden="true" />
             )}
-            <span>{ai.on ? ai.name : "Local"}</span>
+            <span>{ai.on || ai.unavailable ? ai.name : "Local"}</span>
           </button>
         </div>
 
