@@ -17,7 +17,14 @@ _UNTRUSTED_TAG_RE = re.compile(
     r"</?\s*(?:untrusted_job_data|untrusted_resume|system_instruction)\b[^>]*>", re.IGNORECASE
 )
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}")
-_TOKEN_RE = re.compile(r"sk-ant-[\w-]+|AIza[\w-]{20,}|gh[pousr]_\w+|xox[abp]-[\w-]+")
+# Chaves: Anthropic (sk-ant-), OpenAI (sk-proj-/sk-svcacct-/sk-admin- e sk- legado, >= 20 caracteres e com
+# ao menos um dígito, para não pegar palavras hifenizadas), Google, GitHub e Slack.
+_TOKEN_RE = re.compile(
+    r"(?<![\w-])sk-ant-[\w-]+"
+    r"|(?<![\w-])sk-(?:proj|svcacct|admin)-[\w-]{20,}"
+    r"|(?<![\w-])sk-(?=[\w-]*\d)[\w-]{20,}"
+    r"|AIza[\w-]{20,}|gh[pousr]_\w+|xox[abp]-[\w-]+"
+)
 _HTML_TAG_RE = re.compile(r"<[^<>]*>")
 
 

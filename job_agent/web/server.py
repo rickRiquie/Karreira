@@ -39,6 +39,7 @@ from job_agent.ai_providers import (
     PROVIDER_LABELS,
     AIProviderError,
     active_provider_id,
+    fallback_warning,
     get_provider,
     list_provider_statuses,
     provider_status,
@@ -150,6 +151,8 @@ def _collect_ai_settings_updates(body: dict[str, Any], updates: dict[str, str], 
 
 
 KIT_AI_MIN_INTERVAL_SECONDS = 30.0
+# Provedor indisponível (sem chamada real): não conta no intervalo anti-abuso.
+KIT_AI_UNCOUNTED_ERROR_KINDS = frozenset({"config", "not_installed", "not_logged_in"})
 _KIT_ROUTE_RE = re.compile(r"^/api/jobs/(\d{1,12})/(kit|kit\.md|kit\.docx)$")
 
 
@@ -178,11 +181,7 @@ def _write_private_bytes(target: Path, data: bytes) -> None:
 
 
 def _kit_ai_warning(exc: AIProviderError, label: str) -> str:
-    if exc.kind == "quota":
-        return f"Cota do {label} esgotada; usei o pacote local."
-    if exc.kind == "timeout":
-        return f"O {label} não respondeu a tempo; usei o pacote local."
-    return f"{exc} Usei o pacote local."
+    return fallback_warning(exc, label, "o pacote local")
 
 
 def _generate_kit(ctx: Any, job: dict[str, Any], mode: str) -> tuple[HTTPStatus, dict[str, Any]]:
@@ -911,6 +910,14 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                         return
                     ctx.kit_ai_last[job_id] = now
             code, payload = _generate_kit(ctx, job, mode)
+            if mode == "ai" and payload.get("ai_error_kind") in KIT_AI_UNCOUNTED_ERROR_KINDS:
+                # Nenhuma chamada à IA aconteceu: o pedido não consome o intervalo de 30 s da vaga.
+                with ctx.kit_ai_lock:
+                    if ctx.kit_ai_last.get(job_id) == now:
+                        if last is None:
+                            ctx.kit_ai_last.pop(job_id, None)
+                        else:
+                            ctx.kit_ai_last[job_id] = last
             self._send_json(code, payload)
 
         def _handle_options(self) -> None:

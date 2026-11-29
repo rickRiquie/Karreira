@@ -105,6 +105,7 @@ export function makeKarreiraState(overrides: Partial<KarreiraState> = {}): Karre
     settings: null,
     aiLabel: "Gemini",
     aiActive: true,
+    aiUnavailableName: undefined,
     aiProviders: null,
     loadAiProviders: vi.fn().mockResolvedValue(undefined),
     handleTestAiProvider: vi.fn(),

@@ -48,6 +48,10 @@ interface JobDetailProps {
   aiReady?: boolean;
   /** Motivo exibido quando a IA não está pronta para o pacote. */
   aiUnavailableReason?: string;
+  /** Provedor escolhido em Ajustes mas não pronto (ex.: "Codex"); mostra o botão desabilitado com motivo. */
+  aiChosenName?: string;
+  /** Motivo específico para a análise da vaga quando o provedor escolhido não está pronto. */
+  aiAnalyzeReason?: string;
   /** "Marquei como enviada" (padrão: onChangeStatus para "aplicada"). */
   onMarkKitSent?: (jobId: number) => void | Promise<void>;
   /** Atualiza job.has_kit localmente depois de gerar/apagar o pacote. */
@@ -78,6 +82,8 @@ export function JobDetail({
   aiLabel = "",
   aiReady,
   aiUnavailableReason,
+  aiChosenName,
+  aiAnalyzeReason,
   onMarkKitSent,
   onKitChange,
   analyzing,
@@ -181,6 +187,48 @@ export function JobDetail({
   const analysisProvider = analysisProviderLabel(job.analysis_source, job.analysis_label);
   const isGemini = Boolean(analysisProvider);
   const activeAiName = aiLabel && aiLabel.toLowerCase() !== "local" ? aiLabel : "IA";
+  /* Provedor escolhido mas indisponível: botão desabilitado com motivo, nunca "Escolha uma IA". */
+  const chosenUnavailable = !geminiConfigured && Boolean(aiChosenName?.trim());
+  const analyzeReasonId = `${tabsBaseId}-ai-reason`;
+  const analyzeReason =
+    aiAnalyzeReason?.trim() ||
+    `${aiChosenName?.trim() || "A IA"} não está pronto agora (veja Ajustes). A leitura local continua disponível.`;
+  const renderUnavailableAi = (label: string, size: "sm" | "md") => (
+    <div className={`flex flex-col gap-1.5 min-w-0 ${size === "md" ? "items-end max-w-xs" : "items-start sm:items-center"}`}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          disabled
+          aria-describedby={analyzeReasonId}
+          className={`${
+            size === "md" ? "min-h-10 px-4 py-2" : "min-h-9 px-3.5 py-1.5"
+          } rounded-full text-xs font-semibold inline-flex items-center gap-1.5 bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-muted)] opacity-65 cursor-not-allowed shrink-0`}
+        >
+          <Sparkles size={size === "md" ? 14 : 13} strokeWidth={1.9} aria-hidden="true" />
+          {label}
+        </button>
+        {onOpenSettings && (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className={`k-press ${
+              size === "md" ? "min-h-10 px-4 py-2" : "min-h-9 px-3.5 py-1.5"
+            } rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] shrink-0`}
+          >
+            <SlidersHorizontal size={size === "md" ? 14 : 13} strokeWidth={1.85} aria-hidden="true" />
+            Configurar IA
+          </button>
+        )}
+      </div>
+      <p
+        id={analyzeReasonId}
+        data-ai-unavailable-reason
+        className={`text-[0.6875rem] text-[var(--k-ink-2)] m-0 leading-snug ${size === "md" ? "text-right" : "sm:text-center"}`}
+      >
+        {analyzeReason}
+      </p>
+    </div>
+  );
 
   /* Pacote de candidatura: só carrega quando o usuário abre o painel desta vaga. */
   const [kitOpen, setKitOpen] = useState(false);
@@ -419,6 +467,11 @@ export function JobDetail({
                     ? `Reanalisar com ${activeAiName}`
                     : `Aprofundar com ${activeAiName}`}
               </button>
+            ) : chosenUnavailable ? (
+              renderUnavailableAi(
+                isGemini ? `Reanalisar com ${aiChosenName!.trim()}` : `Aprofundar com ${aiChosenName!.trim()}`,
+                "sm"
+              )
             ) : (
               !isGemini &&
               onOpenSettings && (
@@ -596,7 +649,9 @@ export function JobDetail({
                   ? `Nota calculada localmente pelas skills da trilha. Analise com ${
                       activeAiName === "IA" ? "a IA" : `o ${activeAiName}`
                     } para gerar resumo, lacunas, dicas de CV e pitch.`
-                  : "Nota calculada localmente. Escolha uma IA em Ajustes (sua assinatura ou uma chave Gemini gratuita) se quiser leitura aprofundada e pitch."}
+                  : chosenUnavailable
+                    ? `Nota calculada localmente. Você escolheu ${aiChosenName!.trim()} em Ajustes, mas ele não está pronto agora.`
+                    : "Nota calculada localmente. Escolha uma IA em Ajustes (sua assinatura ou uma chave Gemini gratuita) se quiser leitura aprofundada e pitch."}
               </p>
             </div>
           </div>
@@ -613,6 +668,8 @@ export function JobDetail({
               <Sparkles size={14} strokeWidth={1.9} aria-hidden="true" />
               {analyzing ? "Analisando..." : `Analisar com ${activeAiName}`}
             </button>
+          ) : chosenUnavailable ? (
+            renderUnavailableAi(`Analisar com ${aiChosenName!.trim()}`, "md")
           ) : (
             onOpenSettings && (
               <button

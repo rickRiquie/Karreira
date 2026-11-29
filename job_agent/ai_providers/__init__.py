@@ -17,6 +17,7 @@ from job_agent.ai_providers.base import (
     VALID_AI_PROVIDER_SETTINGS,
     AIProvider,
     AIProviderError,
+    fallback_warning,
     make_status,
 )
 from job_agent.ai_providers.state import AI_STATE_FILENAME, STATUS_CACHE, AIStateStore
@@ -31,6 +32,7 @@ __all__ = [
     "PROVIDER_LABELS",
     "VALID_AI_PROVIDER_SETTINGS",
     "active_provider_id",
+    "fallback_warning",
     "get_provider",
     "list_provider_statuses",
     "provider_status",

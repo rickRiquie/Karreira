@@ -37,6 +37,7 @@ export function App() {
     newCount,
     geminiOn,
     aiLabel: k.aiLabel,
+    aiUnavailableName: k.aiUnavailableName,
     searchRunning: k.searchRunning,
     query: k.query,
     themeChoice,

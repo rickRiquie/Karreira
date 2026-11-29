@@ -282,21 +282,32 @@ export function ofProvider(name: string): string {
   return !name || name === "IA" ? "da IA" : `do ${name}`;
 }
 
-/** Por que a IA não pode gerar algo agora (botão desabilitado com motivo); o modo local sempre funciona. */
-export function aiUnavailableReason(
+/** Provedor de IA escolhido em Ajustes (nulo no modo local), pronto ou não. */
+export function chosenAiProvider(
   health?: { ai_provider?: string } | null,
   providers?: { providers: Array<{ id: string; label: string; state: string }> } | null
-): string {
-  const tail = " O pacote local funciona sem IA.";
+): { id: string; name: string; state?: string } | null {
   const id = health?.ai_provider;
-  if (!id || id === "local") return `Nenhuma IA escolhida em Ajustes.${tail}`;
+  if (!id || id === "local") return null;
   const p = providers?.providers.find((x) => x.id === id);
-  const name = p?.label || AI_SOURCE_LABELS[id] || "IA";
-  switch (p?.state) {
+  return { id, name: p?.label?.trim() || AI_SOURCE_LABELS[id] || "IA", state: p?.state };
+}
+
+/** Por que a IA não pode gerar algo agora (botão desabilitado com motivo); o modo local sempre funciona.
+ *  `tail` diz o que continua funcionando (pacote local, leitura local…). */
+export function aiUnavailableReason(
+  health?: { ai_provider?: string } | null,
+  providers?: { providers: Array<{ id: string; label: string; state: string }> } | null,
+  tail = " O pacote local funciona sem IA."
+): string {
+  const chosen = chosenAiProvider(health, providers);
+  if (!chosen) return `Nenhuma IA escolhida em Ajustes.${tail}`;
+  const { name } = chosen;
+  switch (chosen.state) {
     case "quota_exhausted":
       return `Cota ${ofProvider(name)} esgotada; tente mais tarde.${tail}`;
     case "not_logged_in":
-      return `Entre na conta ${ofProvider(name)} (veja Ajustes).${tail}`;
+      return `${name} precisa entrar na conta (veja Ajustes).${tail}`;
     case "not_installed":
       return `${name} não está instalado neste computador.${tail}`;
     case "needs_key":

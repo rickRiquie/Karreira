@@ -128,7 +128,7 @@ function CopyableCommand({ label, command }: { label: string; command: string })
     <div className="space-y-1">
       <p className="text-xs font-semibold text-[var(--k-ink-2)] m-0">{label}</p>
       <div className="flex items-stretch gap-1.5">
-        <code className="k-mono flex-1 min-w-0 overflow-x-auto whitespace-pre px-3 py-2 rounded-lg text-xs bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink)]">
+        <code className="k-mono flex-1 min-w-0 whitespace-pre-wrap break-all px-3 py-2 rounded-lg text-xs bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink)]">
           {command}
         </code>
         <button
@@ -319,7 +319,9 @@ export function SettingsScreen({
     const saved = settings?.ai_provider;
     if (!saved || saved === "local") return "Modo local";
     const opt = PROVIDER_OPTIONS.find((o) => o.id === saved);
-    return `IA: ${opt?.title || saved}`;
+    const savedStatus = statusFor(saved);
+    const unavailable = Boolean(savedStatus && savedStatus.state !== "ready");
+    return `IA: ${opt?.title || saved}${unavailable ? " (indisponível)" : ""}`;
   })();
   const activeIsAi = activeLabel !== "Modo local";
 
@@ -483,6 +485,9 @@ export function SettingsScreen({
     const descId = `${inputId}-desc`;
     const msg = providerMsg[opt.id];
     const canTest = Boolean(onTestProvider) && opt.id !== "local";
+    /* Sem o programa instalado, testar não adianta e não gasta cota: botão desabilitado com motivo. */
+    const notInstalled = status?.state === "not_installed";
+    const testReasonId = `${inputId}-test-reason`;
 
     return (
       <li
@@ -557,8 +562,10 @@ export function SettingsScreen({
             <button
               type="button"
               onClick={() => void testProvider(opt.id, opt.title)}
-              disabled={testingId !== null}
-              aria-describedby={opt.id !== "gemini_api" ? `${inputId}-quota` : undefined}
+              disabled={testingId !== null || notInstalled}
+              aria-describedby={
+                notInstalled ? testReasonId : opt.id !== "gemini_api" ? `${inputId}-quota` : undefined
+              }
               className={`k-press min-h-11 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-55 disabled:cursor-not-allowed ${
                 testingId === opt.id ? "k-shimmer" : ""
               }`}
@@ -566,7 +573,11 @@ export function SettingsScreen({
               {testingId === opt.id ? "Testando..." : `Testar agora`}
               <span className="sr-only">{` ${opt.title}`}</span>
             </button>
-            {opt.id !== "gemini_api" && (
+            {notInstalled ? (
+              <small id={testReasonId} className="text-xs text-[var(--k-ink-2)]">
+                {`${status?.label || opt.title} não está instalado neste computador. Instale e depois teste.`}
+              </small>
+            ) : opt.id !== "gemini_api" && (
               <small id={`${inputId}-quota`} className="text-xs text-[var(--k-ink-muted)]">
                 Faz uma chamada curta e consome um pouco da cota da sua assinatura.
               </small>

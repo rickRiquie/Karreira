@@ -777,6 +777,55 @@ class TestApplicationKitAPI(unittest.TestCase):
             code, raw, _ = self._post_kit({"mode": "ai"})
         self.assertEqual(code, 409, raw)
 
+    def test_unavailable_provider_does_not_consume_ai_rate_limit(self) -> None:
+        class _Unavailable:
+            def __init__(self, provider_id, kind):
+                self.id, self.kind, self.calls = provider_id, kind, 0
+
+            def generate_application_kit(self, job, profile, local_kit):
+                self.calls += 1
+                raise AIProviderError("indisponível", kind=self.kind, provider=self.id)
+
+        class _Agy:
+            id = "agy_cli"
+
+            def __init__(self):
+                self.calls = 0
+
+            def generate_application_kit(self, job, profile, local_kit):
+                self.calls += 1
+                return {"summary": "", "skill_order": [], "experience_order": [], "highlights": [],
+                        "recruiter_message": "", "answers": {}, "extra_requirements": []}
+
+        self.ctx.kit_ai_last.clear()
+        self.env_path.write_text("AI_PROVIDER=codex_cli\n", encoding="utf-8")
+        for kind in ("not_installed", "not_logged_in"):
+            with patch("job_agent.web.server.get_provider", return_value=_Unavailable("codex_cli", kind)):
+                code, raw, _ = self._post_kit({"mode": "ai"})
+            body = json.loads(raw)
+            self.assertEqual((code, body["ai_error_kind"]), (200, kind), raw)
+            self.assertNotIn(self.job_id, self.ctx.kit_ai_last, f"{kind} não conta no limite")
+        with patch("job_agent.web.server.get_provider", return_value=None):
+            code, raw, _ = self._post_kit({"mode": "ai"})
+        self.assertEqual((code, json.loads(raw)["ai_error_kind"]), (200, "config"), raw)
+        self.assertNotIn(self.job_id, self.ctx.kit_ai_last)
+
+        self.env_path.write_text("AI_PROVIDER=agy_cli\n", encoding="utf-8")
+        agy = _Agy()
+        with patch("job_agent.web.server.get_provider", return_value=agy):
+            code, raw, _ = self._post_kit({"mode": "ai"})
+            self.assertEqual(code, 200, raw)
+            self.assertEqual(agy.calls, 1)
+            code, raw, _ = self._post_kit({"mode": "ai"})
+            self.assertEqual(code, 429, "chamada real ao provedor continua contando no limite")
+
+        self.ctx.kit_ai_last.clear()
+        failing = _Unavailable("agy_cli", "timeout")
+        with patch("job_agent.web.server.get_provider", return_value=failing):
+            self._post_kit({"mode": "ai"})
+            code, _, _ = self._post_kit({"mode": "ai"})
+        self.assertEqual((code, failing.calls), (429, 1), "timeout chamou a IA: conta no limite")
+
     def test_deeply_nested_json_returns_400(self) -> None:
         payload = (b'{"a":' * 2000) + b"1" + (b"}" * 2000)
         req = urllib.request.Request(
