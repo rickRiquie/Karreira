@@ -18,6 +18,7 @@ const AI_VENDOR: Record<string, string> = {
   Claude: "Anthropic",
   Codex: "OpenAI",
   "Gemini CLI": "Google",
+  "Gemini (assinatura)": "Google",
 };
 
 /** Aviso antes de enviar o currículo: diz para qual provedor (e empresa) o texto vai. */

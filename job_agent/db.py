@@ -507,6 +507,14 @@ class JobDatabase:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def list_job_identities(self) -> list[dict[str, Any]]:
+        """Identidade leve de todas as vagas, para detectar republicação (somente leitura)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, source, company, title, fingerprint, created_at FROM jobs"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def update_job_user_fields(
         self, job_id: int, status: str | None = None, notes: str | None = None
     ) -> dict[str, Any] | None:

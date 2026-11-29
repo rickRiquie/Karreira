@@ -1184,7 +1184,7 @@ GEMINI_FALLBACK_WARNING = "O Gemini não respondeu agora; usei a leitura local d
 GEMINI_FALLBACK_PDF_WARNING = "O Gemini não respondeu agora; usei a leitura local do PDF."
 
 
-AI_FALLBACK_WARNING = "A IA ({label}) não respondeu agora; usei a leitura local do {kind}."
+AI_FALLBACK_WARNING = "O {label} não respondeu agora; usei a leitura local do {kind}."
 QUOTA_FALLBACK_WARNING = "Cota do {label} esgotada; usamos a leitura local."
 
 
@@ -1274,7 +1274,7 @@ def _import_with_cli_provider(
 ) -> ImportResult:
     """Ferramentas de linha de comando recebem só TEXTO: o PDF é lido localmente antes."""
     provider = get_provider(settings)
-    label = PROVIDER_LABELS.get(getattr(provider, "id", ""), "IA")
+    label = PROVIDER_LABELS.get(getattr(provider, "id", ""), "provedor de IA")
     kind_label = "PDF" if kind == "pdf" else "Word"
     text = extract_pdf_text(data) if kind == "pdf" else extract_docx_text(data)
     if kind == "pdf" and sum(ch.isalpha() for ch in text) < MIN_PDF_ALPHA_CHARS:

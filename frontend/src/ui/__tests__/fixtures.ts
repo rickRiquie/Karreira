@@ -106,6 +106,9 @@ export function makeKarreiraState(overrides: Partial<KarreiraState> = {}): Karre
     aiLabel: "Gemini",
     aiActive: true,
     aiUnavailableName: undefined,
+    hideStrongFlags: false,
+    setHideStrongFlags: vi.fn(),
+    hiddenByFlags: 0,
     aiProviders: null,
     loadAiProviders: vi.fn().mockResolvedValue(undefined),
     handleTestAiProvider: vi.fn(),
@@ -313,3 +316,40 @@ export function makeKit(overrides: Partial<ApplicationKit> = {}): ApplicationKit
     ...overrides,
   };
 }
+
+/** Vaga com sinais de alerta (contrato red_flags da Fase A). */
+export const flaggedJob: Job = {
+  ...job,
+  id: 21,
+  title: "Desenvolvedor Júnior",
+  red_flags: {
+    version: 1,
+    count: 2,
+    strong_count: 1,
+    level: "strong",
+    items: [
+      {
+        id: "dados_sensiveis_antecipados",
+        severity: "strong",
+        label: "Pede dados sensíveis antes da entrevista",
+        message: "A vaga pede CPF antes da entrevista.",
+        evidence: {
+          field: "description",
+          text: "Envie seu currículo junto com CPF e RG para análise.",
+          match_start: 30,
+          match_end: 33,
+        },
+        origin: "local",
+      },
+      {
+        id: "salario_a_combinar",
+        severity: "attention",
+        label: "Salário a combinar",
+        message: "A vaga não informa salário e diz 'a combinar'.",
+        evidence: { field: "salary", text: "Salário: a combinar", match_start: 9, match_end: 19 },
+        origin: "local",
+      },
+    ],
+  },
+  ai_red_flags: [],
+};

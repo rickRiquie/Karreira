@@ -257,11 +257,14 @@ export function geminiGroundingAvailable(health?: {
   return !health.ai_provider || health.ai_provider === "gemini_api";
 }
 
+/** Rótulo curto do Gemini pela assinatura (agy_cli): evita confundir com a Gemini API em selos e botões. */
+export const AGY_SHORT_LABEL = "Gemini (assinatura)";
+
 const AI_SOURCE_LABELS: Record<string, string> = {
   gemini: "Gemini",
   gemini_api: "Gemini",
   claude_cli: "Claude",
-  agy_cli: "Gemini",
+  agy_cli: AGY_SHORT_LABEL,
   codex_cli: "Codex",
   gemini_cli: "Gemini CLI",
 };
@@ -270,6 +273,7 @@ const AI_SOURCE_LABELS: Record<string, string> = {
  *  Prefere `analysis_label` do back-end; qualquer origem diferente de "heuristic" conta como IA. */
 export function analysisProviderLabel(source?: string, label?: string): string {
   if (!source || source === "heuristic" || source === "local") return "";
+  if (source === "agy_cli") return AGY_SHORT_LABEL;
   const fromApi = label?.trim();
   if (fromApi && fromApi.toLowerCase() !== "heurística" && fromApi.toLowerCase() !== "heuristica") {
     return fromApi;
@@ -282,6 +286,12 @@ export function ofProvider(name: string): string {
   return !name || name === "IA" ? "da IA" : `do ${name}`;
 }
 
+/** Nome curto do provedor para selos e botões. agy_cli vira "Gemini (assinatura)" mesmo que o back-end mande "Gemini". */
+export function providerShortLabel(id?: string | null, label?: string | null): string {
+  if (id === "agy_cli") return AGY_SHORT_LABEL;
+  return label?.trim() || (id ? AI_SOURCE_LABELS[id] || "" : "");
+}
+
 /** Provedor de IA escolhido em Ajustes (nulo no modo local), pronto ou não. */
 export function chosenAiProvider(
   health?: { ai_provider?: string } | null,
@@ -290,7 +300,7 @@ export function chosenAiProvider(
   const id = health?.ai_provider;
   if (!id || id === "local") return null;
   const p = providers?.providers.find((x) => x.id === id);
-  return { id, name: p?.label?.trim() || AI_SOURCE_LABELS[id] || "IA", state: p?.state };
+  return { id, name: providerShortLabel(id, p?.label) || "IA", state: p?.state };
 }
 
 /** Por que a IA não pode gerar algo agora (botão desabilitado com motivo); o modo local sempre funciona.

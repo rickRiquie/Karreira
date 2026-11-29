@@ -353,7 +353,7 @@ class TestSalaryAndDbWithNewSources(_PipelineCase):
         agy_info = estimate_salary(agy_job)
         self.assertEqual(
             (agy_info["source"], agy_info["ai_provider"], agy_info["source_label"]),
-            ("ai", "agy_cli", "Estimativa Gemini"),
+            ("ai", "agy_cli", "Estimativa Gemini (assinatura)"),
         )
 
     def test_db_preserves_any_ai_analysis_and_counts_it(self) -> None:
@@ -370,3 +370,24 @@ class TestSalaryAndDbWithNewSources(_PipelineCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAgySubscriptionLabel(unittest.TestCase):
+    """agy_cli aparece como "Gemini (assinatura)" em todo texto visível; gemini_api continua "Gemini"."""
+
+    def test_labels_everywhere(self) -> None:
+        from job_agent.ai_providers import PROVIDER_LABELS, fallback_warning
+        from job_agent.ai_providers.agy_cli import AgyCLIProvider
+        from job_agent.models import ANALYSIS_LABELS, analysis_label
+
+        self.assertEqual(PROVIDER_LABELS["agy_cli"], "Gemini (assinatura)")
+        self.assertEqual(PROVIDER_LABELS["gemini_api"], "Gemini")
+        self.assertEqual(ANALYSIS_LABELS["agy_cli"], "Gemini (assinatura)")
+        self.assertEqual(analysis_label("agy_cli"), "Gemini (assinatura)")
+        self.assertEqual(analysis_label("gemini"), "Gemini")
+        self.assertEqual(AgyCLIProvider.label, "Gemini (assinatura)")
+        label = PROVIDER_LABELS["agy_cli"]
+        self.assertEqual(fallback_warning(AIProviderError("x", kind="quota"), label, "o pacote local"),
+                         "Cota do Gemini (assinatura) esgotada; usei o pacote local.")
+        self.assertEqual(fallback_warning(AIProviderError("x", kind="timeout"), label, "a leitura local"),
+                         "O Gemini (assinatura) não respondeu a tempo; usei a leitura local.")

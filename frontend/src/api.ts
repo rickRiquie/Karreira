@@ -87,6 +87,8 @@ export const api = {
     query?: string;
     sort?: string;
     track?: string;
+    /** Oculta vagas com sinal de alerta forte (hide_flags=strong, o único valor aceito). */
+    hideStrongFlags?: boolean;
   }) => {
     const qs = new URLSearchParams();
     if (params.status) qs.set("status", params.status);
@@ -96,7 +98,8 @@ export const api = {
     if (params.query?.trim()) qs.set("q", params.query.trim());
     if (params.sort) qs.set("sort", params.sort);
     if (params.track) qs.set("track", params.track);
-    return apiFetch<{ jobs: Job[]; stats: Stats }>(`/api/jobs?${qs.toString()}`);
+    if (params.hideStrongFlags) qs.set("hide_flags", "strong");
+    return apiFetch<{ jobs: Job[]; stats: Stats; hidden_by_flags?: number }>(`/api/jobs?${qs.toString()}`);
   },
 
   getJob: (id: number) => apiFetch<{ job: Job }>(`/api/jobs/${id}`),

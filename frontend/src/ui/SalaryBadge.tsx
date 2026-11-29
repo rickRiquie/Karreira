@@ -1,5 +1,6 @@
 import { Cpu, Sparkles } from "lucide-react";
 import type { SalaryInfo, SalarySource } from "../types";
+import { AGY_SHORT_LABEL } from "../utils";
 
 export interface SalaryBadgeProps {
   salaryInfo?: SalaryInfo | null;
@@ -28,16 +29,19 @@ function resolveSalary(
     const isGemini = salaryInfo.source === "gemini";
     const isAi = salaryInfo.source === "ai";
     const rawLabel = salaryInfo.source_label?.trim() || "";
-    const aiProviderName = rawLabel.replace(/^Estimativa\s+(d[aeo]\s+)?/i, "").trim();
+    const isAgy = isAi && salaryInfo.ai_provider === "agy_cli";
+    const aiProviderName = isAgy
+      ? AGY_SHORT_LABEL
+      : rawLabel.replace(/^Estimativa\s+(d[aeo]\s+)?/i, "").trim();
     const shortOrigin = !isEstimate
       ? ""
       : isGemini
         ? "Est. Gemini"
         : isAi
-          ? `Est. ${aiProviderName && aiProviderName !== rawLabel ? aiProviderName : "IA"}`
+          ? `Est. ${aiProviderName && (isAgy || aiProviderName !== rawLabel) ? aiProviderName : "IA"}`
           : "Est. local";
     const sourceLabel =
-      rawLabel ||
+      (isAgy ? `Estimativa ${AGY_SHORT_LABEL}` : rawLabel) ||
       (!isEstimate
         ? "Informado na vaga"
         : isGemini

@@ -32,6 +32,7 @@ __all__ = [
     "PROVIDER_LABELS",
     "VALID_AI_PROVIDER_SETTINGS",
     "active_provider_id",
+    "cached_unavailable_error",
     "fallback_warning",
     "get_provider",
     "list_provider_statuses",
@@ -180,3 +181,18 @@ def active_provider_id(settings: Any, statuses: list[dict[str, Any]] | None = No
         if status.get("id") == configured:
             return configured if status.get("state") == "ready" else "local"
     return "local"
+
+
+def cached_unavailable_error(provider: Any, label: str) -> AIProviderError | None:
+    """Erro pronto quando o status em cache (60 s) já diz not_installed/not_logged_in: não roda a CLI."""
+    status = STATUS_CACHE.get(f"{getattr(provider, 'id', '')}:{getattr(provider, 'model', '')}")
+    state = (status or {}).get("state")
+    if state == "not_installed":
+        hint = str(status.get("install_hint") or "").strip().rstrip(".")
+        message = f"O {label} não está instalado neste computador." + (f" {hint}." if hint else "")
+    elif state == "not_logged_in":
+        hint = str(status.get("login_hint") or "").strip()
+        message = f"O {label} precisa entrar na conta." + (f" Rode `{hint}` no terminal." if hint else "")
+    else:
+        return None
+    return AIProviderError(message, kind=state, provider=getattr(provider, "id", ""))

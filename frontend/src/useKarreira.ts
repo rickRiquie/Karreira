@@ -6,6 +6,7 @@ import {
   compareKanbanPosition,
   DIRECT_SEARCH_SOURCES,
   ofProvider,
+  providerShortLabel,
   searchDefaultsFromHealth,
   STATUS_LABELS,
 } from "./utils";
@@ -134,6 +135,9 @@ export function useKarreira() {
   const [track, setTrack] = useState("");
   const [tracks, setTracks] = useState<TrackInfo[]>([]);
   const [minScore, setMinScore] = useState(0);
+  /* Filtro de sessão (sem persistência), como minScore. */
+  const [hideStrongFlags, setHideStrongFlags] = useState(false);
+  const [hiddenByFlags, setHiddenByFlags] = useState(0);
   const [sort, setSort] = useState("score");
 
   const [enabledSources, setEnabledSources] = useState<string[]>([...DIRECT_SEARCH_SOURCES]);
@@ -187,6 +191,7 @@ export function useKarreira() {
   const clearFilters = useCallback(() => {
     setActiveStatus("");
     setMinScore(0);
+    setHideStrongFlags(false);
     setModality("");
     setSource("");
     setTrack("");
@@ -226,10 +231,12 @@ export function useKarreira() {
       query: debouncedQuery,
       sort: effectiveSort,
       track: track || undefined,
+      hideStrongFlags,
     });
     setJobs(data.jobs);
     setStats(data.stats);
-  }, [viewMode, activeStatus, modality, source, track, minScore, debouncedQuery, sort]);
+    setHiddenByFlags(hideStrongFlags ? Math.max(0, Number(data.hidden_by_flags) || 0) : 0);
+  }, [viewMode, activeStatus, modality, source, track, minScore, hideStrongFlags, debouncedQuery, sort]);
 
   const loadRuns = useCallback(async () => {
     const data = await api.listRuns();
@@ -294,7 +301,7 @@ export function useKarreira() {
   /* Provedor de IA ativo: /api/health novo traz ai_active/ai_label; no antigo, vale a chave Gemini. */
   const aiActive =
     typeof health?.ai_active === "boolean" ? health.ai_active : Boolean(health?.gemini_configured);
-  const aiLabel = aiActive ? health?.ai_label?.trim() || "Gemini" : "Local";
+  const aiLabel = aiActive ? providerShortLabel(health?.ai_provider, health?.ai_label) || "Gemini" : "Local";
   /* Provedor escolhido mas indisponível (ex.: Codex não instalado): a UI mostra o nome e o motivo, não "Modo local". */
   const chosenAi = chosenAiProvider(health, aiProviders);
   const aiUnavailableName = !aiActive && chosenAi ? chosenAi.name : undefined;
@@ -924,6 +931,9 @@ export function useKarreira() {
     tracks,
     minScore,
     setMinScore,
+    hideStrongFlags,
+    setHideStrongFlags,
+    hiddenByFlags,
     sort,
     setSort,
     clearFilters,

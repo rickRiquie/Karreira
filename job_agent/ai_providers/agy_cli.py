@@ -125,11 +125,11 @@ def classify_failure(text: str) -> str:
 
 
 _FRIENDLY: dict[str, str] = {
-    "quota": "Cota da sua assinatura Gemini esgotada por enquanto.",
-    "rate_limited": "O Gemini está com limite de uso momentâneo; tente de novo em instantes.",
-    "not_logged_in": "O Gemini não está logado. Rode `agy` no terminal para entrar.",
-    "config": "O modelo escolhido para o Gemini não está disponível na sua conta.",
-    "unknown": "O Gemini não conseguiu responder agora.",
+    "quota": "Cota do Gemini (assinatura) esgotada por enquanto.",
+    "rate_limited": "O Gemini (assinatura) está com limite de uso momentâneo; tente de novo em instantes.",
+    "not_logged_in": "O Gemini (assinatura) não está logado. Rode `agy` no terminal para entrar.",
+    "config": "O modelo escolhido para o Gemini (assinatura) não está disponível na sua conta.",
+    "unknown": "O Gemini (assinatura) não conseguiu responder agora.",
 }
 
 
@@ -137,7 +137,7 @@ class AgyCLIProvider:
     """Provedor Gemini pela linha de comando oficial (`agy`)."""
 
     id = PROVIDER_ID
-    label = "Gemini"
+    label = "Gemini (assinatura)"
     kind = "cli"
     analysis_source = "agy_cli"
     supports_pdf = False
@@ -160,7 +160,7 @@ class AgyCLIProvider:
         path = resolve_binary(BINARY_NAME, which=self._which)
         if not path:
             raise AIProviderError(
-                f"CLI do Gemini (agy) não encontrada. {INSTALL_HINT}.",
+                f"CLI `agy` do Gemini (assinatura) não encontrada. {INSTALL_HINT}.",
                 kind="not_installed",
                 provider=self.id,
             )
@@ -225,7 +225,7 @@ class AgyCLIProvider:
             raise
         except Exception as exc:  # noqa: BLE001 - só AIProviderError escapa do adaptador
             raise AIProviderError(
-                f"Falha ao executar o Gemini ({type(exc).__name__}).", kind="unknown", provider=self.id
+                f"Falha ao executar o Gemini (assinatura): {type(exc).__name__}.", kind="unknown", provider=self.id
             ) from exc
         return self._parse_stream(result)
 
@@ -254,7 +254,7 @@ class AgyCLIProvider:
                 detail = f"{result.stderr} {result.stdout}".strip()
                 raise self._error(classify_failure(detail), detail)
             raise AIProviderError(
-                "Resposta do Gemini fora do formato JSON esperado.",
+                "Resposta do Gemini (assinatura) fora do formato JSON esperado.",
                 kind="invalid_output",
                 provider=self.id,
             )
@@ -278,7 +278,7 @@ class AgyCLIProvider:
             parsed = None
         if not isinstance(parsed, dict):
             raise AIProviderError(
-                "O Gemini não devolveu o JSON pedido.",
+                "O Gemini (assinatura) não devolveu o JSON pedido.",
                 kind="invalid_output",
                 provider=self.id,
             )
@@ -296,7 +296,7 @@ class AgyCLIProvider:
             raise AIProviderError(str(exc), kind=exc.kind, provider=self.id) from exc
         except Exception as exc:  # noqa: BLE001
             raise AIProviderError(
-                "Resposta do Gemini inválida ao avaliar vaga.", kind="invalid_output", provider=self.id
+                "Resposta do Gemini (assinatura) inválida ao avaliar vaga.", kind="invalid_output", provider=self.id
             ) from exc
 
     def extract_profile(
@@ -309,7 +309,7 @@ class AgyCLIProvider:
     ) -> dict[str, Any]:
         if pdf_bytes is not None or text is None:
             raise AIProviderError(
-                "O Gemini recebe só o texto do currículo (o PDF é lido localmente antes).",
+                "O Gemini (assinatura) recebe só o texto do currículo (o PDF é lido localmente antes).",
                 kind="config",
                 provider=self.id,
             )
@@ -334,7 +334,7 @@ class AgyCLIProvider:
         )
         if not isinstance(parsed, dict):
             raise AIProviderError(
-                "Resposta do Gemini inválida ao preparar a candidatura.",
+                "Resposta do Gemini (assinatura) inválida ao preparar a candidatura.",
                 kind="invalid_output",
                 provider=self.id,
             )
@@ -374,7 +374,7 @@ class AgyCLIProvider:
                 state="unavailable",
                 installed=True,
                 version=version,
-                last_error="Esta versão da CLI do Gemini (agy) não tem as opções necessárias. Atualize o agy.",
+                last_error="Esta versão da CLI `agy` do Gemini (assinatura) não tem as opções necessárias. Atualize o agy.",
                 **base,
             )
 
@@ -388,7 +388,7 @@ class AgyCLIProvider:
                     state="not_logged_in",
                     installed=True,
                     version=version,
-                    last_error="O Gemini não está logado.",
+                    last_error="O Gemini (assinatura) não está logado.",
                     **base,
                 )
             return make_status(
@@ -396,7 +396,7 @@ class AgyCLIProvider:
                 state="unknown",
                 installed=True,
                 version=version,
-                last_error=redact_provider_message(detail, max_len=200) or "Falha ao verificar login do Gemini.",
+                last_error=redact_provider_message(detail, max_len=200) or "Falha ao verificar login do Gemini (assinatura).",
                 **base,
             )
 
@@ -440,5 +440,5 @@ class AgyCLIProvider:
             return
         if not (isinstance(parsed, dict) and parsed.get("ok") is True):
             status["state"] = "unknown"
-            status["last_error"] = "O Gemini respondeu, mas fora do formato esperado."
+            status["last_error"] = "O Gemini (assinatura) respondeu, mas fora do formato esperado."
             status["test_error_kind"] = "invalid_output"

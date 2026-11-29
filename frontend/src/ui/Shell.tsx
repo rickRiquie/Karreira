@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  TriangleAlert,
   UserRound,
 } from "lucide-react";
 import { useState } from "react";
@@ -61,7 +62,7 @@ export interface ShellNavProps {
   geminiOn: boolean;
   /** Rótulo do provedor de IA ativo (health.ai_label). Sem ele, vale o comportamento antigo via geminiOn. */
   aiLabel?: string;
-  /** Provedor escolhido em Ajustes mas indisponível (ex.: "Codex"): o selo mostra "IA: Codex (indisponível)". */
+  /** Provedor escolhido em Ajustes mas indisponível (ex.: "Codex"): o selo mostra "IA: Codex · indisponível". */
   aiUnavailableName?: string;
   searchRunning: boolean;
   query: string;
@@ -79,8 +80,11 @@ function resolveAiBadge(geminiOn: boolean, aiLabel?: string, aiUnavailableName?:
   const name = aiLabel?.trim() || (geminiOn ? "Gemini" : "Local");
   const on = name.toLowerCase() !== "local";
   const unavailable = !on && Boolean(aiUnavailableName?.trim());
+  const fullName = unavailable ? `${aiUnavailableName!.trim()} · indisponível` : name;
   return {
-    name: unavailable ? `${aiUnavailableName!.trim()} (indisponível)` : name,
+    name: fullName,
+    /* Nome curto para a topbar do celular: sem o complemento entre parênteses. */
+    shortName: (unavailable ? aiUnavailableName!.trim() : name).split(" (")[0] || fullName,
     on,
     unavailable,
   };
@@ -393,23 +397,35 @@ export function TopNav({
             className="flex items-center gap-2 shrink-0 cursor-pointer bg-transparent border-0 p-1 min-h-11"
           >
             <LogoMark className="h-6 sm:h-7 w-auto" />
-            <span className="font-extrabold text-[0.9375rem] tracking-[0.06em] text-[var(--k-ink)]">
+            {/* No celular a marca fica só no símbolo, para caber o status da IA sem rolagem lateral. */}
+            <span className="hidden sm:inline font-extrabold text-[0.9375rem] tracking-[0.06em] text-[var(--k-ink)]">
               KARREIRA
             </span>
+            <span className="sr-only sm:hidden">Karreira</span>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate("settings")}
             aria-label={ai.on || ai.unavailable ? `Status da IA: ${ai.name}` : "Status da IA: Modo local"}
-            className="k-press hidden sm:inline-flex items-center gap-1.5 min-h-8 px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]"
+            title={ai.on || ai.unavailable ? `IA: ${ai.name}` : "Modo local"}
+            data-topnav-ai={ai.on ? "on" : ai.unavailable ? "unavailable" : "local"}
+            className="k-press inline-flex items-center gap-1.5 min-w-0 max-w-[9rem] sm:max-w-none min-h-11 sm:min-h-8 px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-2)]"
           >
             {ai.on ? (
-              <Sparkles size={12} strokeWidth={1.85} className="text-[var(--k-primary-text)]" aria-hidden="true" />
+              <Sparkles size={12} strokeWidth={1.85} className="text-[var(--k-primary-text)] shrink-0" aria-hidden="true" />
+            ) : ai.unavailable ? (
+              <TriangleAlert size={12} strokeWidth={2} className="text-[var(--k-ink-2)] shrink-0" aria-hidden="true" />
             ) : (
-              <Cpu size={12} strokeWidth={1.85} className="text-[var(--k-info)]" aria-hidden="true" />
+              <Cpu size={12} strokeWidth={1.85} className="text-[var(--k-info)] shrink-0" aria-hidden="true" />
             )}
-            <span>{ai.on || ai.unavailable ? ai.name : "Local"}</span>
+            {/* Celular: nome curto ("Codex", "Gemini"); o nome completo fica no aria-label e no title. */}
+            <span aria-hidden="true" className="sm:hidden truncate">
+              {ai.on || ai.unavailable ? ai.shortName : "Local"}
+            </span>
+            <span aria-hidden="true" className="hidden sm:inline truncate">
+              {ai.on || ai.unavailable ? ai.name : "Local"}
+            </span>
           </button>
         </div>
 

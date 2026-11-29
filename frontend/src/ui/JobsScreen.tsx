@@ -24,6 +24,7 @@ import { CapyGuide } from "./CapyGuide";
 import { JobDetail } from "./JobDetail";
 import { KanbanBoard } from "./KanbanBoard";
 import { ModalDialog, SlideDrawer } from "./Overlay";
+import { RedFlagBadge } from "./RedFlagBadge";
 import { SalaryBadge } from "./SalaryBadge";
 import { AnalysisOriginBadge, ScoreRing } from "./ScoreRing";
 import { Stamp } from "./Stamp";
@@ -96,6 +97,7 @@ export function JobRow({
           <span className="flex flex-col items-end gap-0.5 shrink-0 ml-1 pt-0.5">
             <ScoreRing score={job.match_score} variant="plain" />
             <AnalysisOriginBadge source={job.analysis_source} label={job.analysis_label} compact />
+            <RedFlagBadge flags={job.red_flags} />
           </span>
         </button>
 
@@ -166,6 +168,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
 
   const activeFilterCount =
     (k.minScore > 0 ? 1 : 0) +
+    (k.hideStrongFlags ? 1 : 0) +
     (k.modality ? 1 : 0) +
     (k.track ? 1 : 0) +
     (k.source ? 1 : 0) +
@@ -314,6 +317,20 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
               <span>Alto match 75%+</span>
             </button>
 
+            <button
+              type="button"
+              aria-pressed={k.hideStrongFlags}
+              onClick={() => k.setHideStrongFlags(!k.hideStrongFlags)}
+              className={`k-press min-h-11 sm:min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border ${
+                k.hideStrongFlags
+                  ? "bg-[var(--k-primary-soft)] border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
+                  : "bg-[var(--k-surface-2)] border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)]"
+              }`}
+            >
+              {k.hideStrongFlags && <Check size={12} strokeWidth={2.1} aria-hidden="true" />}
+              <span>Ocultar alerta forte</span>
+            </button>
+
             <select
               aria-label="Filtrar por modalidade"
               value={k.modality}
@@ -398,6 +415,13 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
           </div>
         </div>
       </div>
+
+      {/* Aviso do filtro de alerta forte (role=status: anuncia a mudança sem roubar foco) */}
+      <p role="status" aria-live="polite" className="m-0 text-xs text-[var(--k-ink-muted)] empty:hidden" data-hidden-by-flags>
+        {k.hideStrongFlags && k.hiddenByFlags > 0
+          ? `${k.hiddenByFlags} ${k.hiddenByFlags === 1 ? "vaga oculta" : "vagas ocultas"} por alerta forte.`
+          : ""}
+      </p>
 
       {/* Palco Principal: Estado Vazio Inteligente, Split-view ou Kanban */}
       {k.jobs.length === 0 ? (

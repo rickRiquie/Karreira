@@ -23,6 +23,7 @@ import {
 } from "../utils";
 import { avatarFor, FIT_TEXT, scoreTone } from "./brand";
 import { CandidacyTrail } from "./CandidacyTrail";
+import { RedFlagsSection } from "./RedFlagsSection";
 import { SalaryBadge } from "./SalaryBadge";
 import { AnalysisOriginBadge, analysisProviderLabel, ScoreRing } from "./ScoreRing";
 import { ApplicationKitPanel } from "./ApplicationKitPanel";
@@ -193,16 +194,23 @@ export function JobDetail({
   const analyzeReason =
     aiAnalyzeReason?.trim() ||
     `${aiChosenName?.trim() || "A IA"} não está pronto agora (veja Ajustes). A leitura local continua disponível.`;
+  /* Botões de IA: no celular ocupam a largura toda e quebram linha; nome do provedor nunca é cortado. */
+  const AI_BTN_FLUID = "w-full sm:w-auto max-w-full min-w-0 justify-center text-center whitespace-normal break-words";
   const renderUnavailableAi = (label: string, size: "sm" | "md") => (
-    <div className={`flex flex-col gap-1.5 min-w-0 ${size === "md" ? "items-end max-w-xs" : "items-start sm:items-center"}`}>
-      <div className="flex flex-wrap items-center gap-1.5">
+    <div
+      className={`flex flex-col gap-1.5 min-w-0 w-full sm:w-auto ${
+        size === "md" ? "items-stretch sm:items-end sm:max-w-xs" : "items-stretch sm:items-center"
+      }`}
+    >
+      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-1.5 min-w-0">
         <button
           type="button"
           disabled
           aria-describedby={analyzeReasonId}
           className={`${
-            size === "md" ? "min-h-10 px-4 py-2" : "min-h-9 px-3.5 py-1.5"
-          } rounded-full text-xs font-semibold inline-flex items-center gap-1.5 bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-muted)] opacity-65 cursor-not-allowed shrink-0`}
+            size === "md" ? "min-h-11 sm:min-h-10 px-4 py-2" : "min-h-11 sm:min-h-9 px-3.5 py-1.5"
+          } ${AI_BTN_FLUID} rounded-full text-xs font-semibold inline-flex items-center gap-1.5 bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-muted)] opacity-65 cursor-not-allowed`}
+          data-ai-action
         >
           <Sparkles size={size === "md" ? 14 : 13} strokeWidth={1.9} aria-hidden="true" />
           {label}
@@ -212,8 +220,9 @@ export function JobDetail({
             type="button"
             onClick={onOpenSettings}
             className={`k-press ${
-              size === "md" ? "min-h-10 px-4 py-2" : "min-h-9 px-3.5 py-1.5"
-            } rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] shrink-0`}
+              size === "md" ? "min-h-11 sm:min-h-10 px-4 py-2" : "min-h-11 sm:min-h-9 px-3.5 py-1.5"
+            } ${AI_BTN_FLUID} rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]`}
+            data-ai-action
           >
             <SlidersHorizontal size={size === "md" ? 14 : 13} strokeWidth={1.85} aria-hidden="true" />
             Configurar IA
@@ -223,7 +232,7 @@ export function JobDetail({
       <p
         id={analyzeReasonId}
         data-ai-unavailable-reason
-        className={`text-[0.6875rem] text-[var(--k-ink-2)] m-0 leading-snug ${size === "md" ? "text-right" : "sm:text-center"}`}
+        className={`text-[0.6875rem] text-[var(--k-ink-2)] m-0 leading-snug break-words ${size === "md" ? "sm:text-right" : "sm:text-center"}`}
       >
         {analyzeReason}
       </p>
@@ -394,6 +403,8 @@ export function JobDetail({
 
       <CandidacyTrail job={job} onChangeStatus={onChangeStatus} />
 
+      <RedFlagsSection flags={job.red_flags} />
+
       {/* Matriz de Skills (valor imediato mesmo em modo local offline) */}
       {job.tags && job.tags.length > 0 && (
         <div className="space-y-2">
@@ -436,7 +447,7 @@ export function JobDetail({
       {/* Aderência & Análise (Local ou Gemini, sem rotular leitura local como IA) */}
       {hasDetails ? (
         <div className="rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-12 gap-4 items-start bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)]">
-          <div className="sm:col-span-4 flex sm:flex-col items-center justify-between sm:justify-center gap-3 sm:border-r sm:border-[var(--k-border-subtle)] sm:pr-4">
+          <div className="sm:col-span-4 min-w-0 flex flex-col items-stretch sm:items-center sm:justify-center gap-3 sm:border-r sm:border-[var(--k-border-subtle)] sm:pr-4">
             <div className="flex sm:flex-col items-center gap-3 sm:gap-2">
               <ScoreRing score={job.match_score} size={70} />
               <div className="flex flex-col sm:items-center gap-0.5">
@@ -456,9 +467,10 @@ export function JobDetail({
                 type="button"
                 onClick={() => onAnalyze(job.id)}
                 disabled={analyzing}
-                className={`k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] disabled:opacity-65 ${
+                className={`k-press min-h-11 sm:min-h-9 px-3.5 py-1.5 ${AI_BTN_FLUID} rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] disabled:opacity-65 ${
                   analyzing ? "k-shimmer" : ""
                 }`}
+                data-ai-action
               >
                 <Sparkles size={13} strokeWidth={1.9} className="text-[var(--k-primary-text)]" aria-hidden="true" />
                 {analyzing
@@ -478,7 +490,8 @@ export function JobDetail({
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
+                  className={`k-press min-h-11 sm:min-h-9 px-3.5 py-1.5 ${AI_BTN_FLUID} rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]`}
+                  data-ai-action
                 >
                   <SlidersHorizontal size={13} strokeWidth={1.85} aria-hidden="true" />
                   Configurar IA
@@ -620,7 +633,7 @@ export function JobDetail({
                       <button
                         type="button"
                         onClick={copyPitch}
-                        className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-primary-soft)] border border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
+                        className="k-press min-h-11 sm:min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-primary-soft)] border border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
                       >
                         <Copy size={13} strokeWidth={1.9} aria-hidden="true" />
                         {copied ? "Copiado!" : "Copiar"}
@@ -661,9 +674,10 @@ export function JobDetail({
               type="button"
               onClick={() => onAnalyze(job.id)}
               disabled={analyzing}
-              className={`k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-strong)] text-[var(--k-primary-text)] hover:bg-[var(--k-surface-hover)] disabled:opacity-65 shrink-0 ${
+              className={`k-press min-h-11 sm:min-h-10 px-4 py-2 ${AI_BTN_FLUID} rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-strong)] text-[var(--k-primary-text)] hover:bg-[var(--k-surface-hover)] disabled:opacity-65 sm:shrink-0 ${
                 analyzing ? "k-shimmer" : ""
               }`}
+              data-ai-action
             >
               <Sparkles size={14} strokeWidth={1.9} aria-hidden="true" />
               {analyzing ? "Analisando..." : `Analisar com ${activeAiName}`}
@@ -675,7 +689,8 @@ export function JobDetail({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] shrink-0"
+                className={`k-press min-h-11 sm:min-h-10 px-4 py-2 ${AI_BTN_FLUID} rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] sm:shrink-0`}
+                data-ai-action
               >
                 <SlidersHorizontal size={14} strokeWidth={1.85} aria-hidden="true" />
                 Configurar IA
@@ -759,7 +774,7 @@ export function JobDetail({
               type="button"
               disabled={notes === (job.notes || "") || noteState === "saving"}
               onClick={() => void flushNotesNow(false)}
-              className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-45 disabled:cursor-not-allowed"
+              className="k-press min-h-11 sm:min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-45 disabled:cursor-not-allowed"
             >
               Salvar anotações
             </button>
@@ -769,14 +784,14 @@ export function JobDetail({
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="k-press min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)]"
+                  className="k-press min-h-11 sm:min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)]"
                 >
                   Cancelar
                 </button>
                 <button
                   type="button"
                   onClick={() => onDelete(job.id)}
-                  className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer bg-[var(--k-danger-soft)] border border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
+                  className="k-press min-h-11 sm:min-h-9 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer bg-[var(--k-danger-soft)] border border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
                 >
                   Confirmar exclusão
                 </button>
@@ -785,7 +800,7 @@ export function JobDetail({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                className="k-press min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-danger-soft)] border border-transparent text-[var(--k-danger-text)] hover:border-[var(--k-danger-text)]"
+                className="k-press min-h-11 sm:min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-danger-soft)] border border-transparent text-[var(--k-danger-text)] hover:border-[var(--k-danger-text)]"
               >
                 <Trash2 size={13} strokeWidth={1.85} aria-hidden="true" /> Excluir vaga
               </button>
