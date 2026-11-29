@@ -26,7 +26,7 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_MAX_AI_ANALYSES = 12
 # IA pela assinatura (CLIs): limites baixos porque a cota é compartilhada com outras ferramentas.
-AI_PROVIDER_CHOICES: tuple[str, ...] = ("local", "gemini_api", "claude_cli", "codex_cli", "gemini_cli")
+AI_PROVIDER_CHOICES: tuple[str, ...] = ("local", "gemini_api", "claude_cli", "agy_cli", "codex_cli")
 CLAUDE_MODEL_CHOICES: tuple[str, ...] = ("haiku", "sonnet", "opus")
 DEFAULT_CLAUDE_MODEL = "haiku"
 DEFAULT_AI_CLI_MAX_ANALYSES = 5
@@ -34,6 +34,7 @@ AI_CLI_MAX_ANALYSES_RANGE = (1, 20)
 DEFAULT_AI_CLI_MIN_LOCAL_SCORE = 50
 
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+OPTIONAL_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$", re.ASCII)
 # Chaves de API / tokens: apenas ASCII imprimível, sem espaços (impede injeção no .env)
 SECRET_VALUE_RE = re.compile(r"^[\x21-\x7e]{8,512}$")
 # Categorias Unicode proibidas em valores do .env: controles, formatação invisível,
@@ -62,6 +63,15 @@ ALLOWED_PROFILE_KEYS: frozenset[str] = frozenset(
 def is_valid_model_name(name: str) -> bool:
     """Valida formato seguro de identificador de modelo Gemini."""
     return bool(MODEL_NAME_RE.fullmatch((name or "").strip()))
+
+
+def is_valid_optional_model_name(name: Any) -> bool:
+    """Valida slug opcional de modelo CLI (vazio = padrão da conta; bloqueia flag injection e Unicode Cf)."""
+    if not isinstance(name, str):
+        return False
+    if name == "":
+        return True
+    return bool(OPTIONAL_MODEL_NAME_RE.fullmatch(name))
 
 
 def is_valid_secret_value(value: str) -> bool:
@@ -134,11 +144,17 @@ class AppSettings:
     max_ai_analyses_per_run: int = DEFAULT_MAX_AI_ANALYSES
     ai_provider: str = ""  # vazio = gemini_api se houver chave, senão local
     claude_model: str = DEFAULT_CLAUDE_MODEL
+    agy_model: str = ""
+    codex_model: str = ""
     ai_cli_max_analyses_per_run: int = DEFAULT_AI_CLI_MAX_ANALYSES
     ai_cli_min_local_score: int = DEFAULT_AI_CLI_MIN_LOCAL_SCORE
 
     def __post_init__(self) -> None:
         self.ai_provider = resolve_ai_provider_setting(self.ai_provider, self.gemini_api_key)
+        if not is_valid_optional_model_name(self.agy_model):
+            self.agy_model = ""
+        if not is_valid_optional_model_name(self.codex_model):
+            self.codex_model = ""
 
     def to_public_dict(self) -> dict[str, Any]:
         """Retorna configurações seguras para exibição na UI (chaves mascaradas)."""
@@ -153,6 +169,8 @@ class AppSettings:
             "max_ai_analyses_per_run": self.max_ai_analyses_per_run,
             "ai_provider": self.ai_provider,
             "claude_model": self.claude_model,
+            "agy_model": self.agy_model,
+            "codex_model": self.codex_model,
             "ai_cli_max_analyses_per_run": self.ai_cli_max_analyses_per_run,
             "ai_cli_min_local_score": self.ai_cli_min_local_score,
         }
@@ -298,6 +316,12 @@ def load_settings(env_path: Path = ENV_PATH) -> AppSettings:
     claude_model = get_val("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL).lower()
     if claude_model not in CLAUDE_MODEL_CHOICES:
         claude_model = DEFAULT_CLAUDE_MODEL
+    agy_model = get_val("AGY_MODEL", "")
+    if not is_valid_optional_model_name(agy_model):
+        agy_model = ""
+    codex_model = get_val("CODEX_MODEL", "")
+    if not is_valid_optional_model_name(codex_model):
+        codex_model = ""
 
     return AppSettings(
         gemini_api_key=gemini_api_key,
@@ -311,6 +335,8 @@ def load_settings(env_path: Path = ENV_PATH) -> AppSettings:
         ),
         ai_provider=resolve_ai_provider_setting(get_val("AI_PROVIDER", ""), gemini_api_key),
         claude_model=claude_model,
+        agy_model=agy_model,
+        codex_model=codex_model,
         ai_cli_max_analyses_per_run=_parse_bounded_int(
             get_val("AI_CLI_MAX_ANALYSES_PER_RUN", ""), DEFAULT_AI_CLI_MAX_ANALYSES, *AI_CLI_MAX_ANALYSES_RANGE
         ),

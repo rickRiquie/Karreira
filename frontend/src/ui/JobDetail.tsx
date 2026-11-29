@@ -16,6 +16,7 @@ import type { Job, JobStatus } from "../types";
 import {
   formatRelativeDate,
   modalityLabel,
+  ofProvider,
   safeHttpUrl,
   SENIORITY_LABELS,
   SOURCE_LABELS,
@@ -41,7 +42,7 @@ interface JobDetailProps {
   trackName?: string;
   candidateSkills?: string[];
   geminiConfigured?: boolean;
-  /** Nome do provedor de IA ativo (Claude, Gemini, Codex…); padrão "Gemini" para o back-end antigo. */
+  /** Nome do provedor de IA ativo (Claude, Antigravity, Codex, Gemini…); padrão "IA". */
   aiLabel?: string;
   /** IA pronta para gerar o pacote (padrão: geminiConfigured). */
   aiReady?: boolean;
@@ -74,7 +75,7 @@ export function JobDetail({
   trackName,
   candidateSkills = [],
   geminiConfigured = true,
-  aiLabel = "Gemini",
+  aiLabel = "",
   aiReady,
   aiUnavailableReason,
   onMarkKitSent,
@@ -179,7 +180,7 @@ export function JobDetail({
 
   const analysisProvider = analysisProviderLabel(job.analysis_source, job.analysis_label);
   const isGemini = Boolean(analysisProvider);
-  const activeAiName = aiLabel && aiLabel.toLowerCase() !== "local" ? aiLabel : "Gemini";
+  const activeAiName = aiLabel && aiLabel.toLowerCase() !== "local" ? aiLabel : "IA";
 
   /* Pacote de candidatura: só carrega quando o usuário abre o painel desta vaga. */
   const [kitOpen, setKitOpen] = useState(false);
@@ -437,7 +438,7 @@ export function JobDetail({
             <div
               className="flex flex-wrap gap-1"
               role="tablist"
-              aria-label={isGemini ? `Análise do ${analysisProvider}` : "Análise local"}
+              aria-label={isGemini ? `Análise ${ofProvider(analysisProvider)}` : "Análise local"}
             >
               {COPILOT_TABS.map((t, idx) => {
                 const active = copilotTab === t.id;
@@ -592,7 +593,9 @@ export function JobDetail({
               </p>
               <p className="text-xs text-[var(--k-ink-2)] m-0 leading-relaxed">
                 {geminiConfigured
-                  ? `Nota calculada localmente pelas skills da trilha. Analise com o ${activeAiName} para gerar resumo, lacunas, dicas de CV e pitch.`
+                  ? `Nota calculada localmente pelas skills da trilha. Analise com ${
+                      activeAiName === "IA" ? "a IA" : `o ${activeAiName}`
+                    } para gerar resumo, lacunas, dicas de CV e pitch.`
                   : "Nota calculada localmente. Escolha uma IA em Ajustes (sua assinatura ou uma chave Gemini gratuita) se quiser leitura aprofundada e pitch."}
               </p>
             </div>
@@ -608,7 +611,7 @@ export function JobDetail({
               }`}
             >
               <Sparkles size={14} strokeWidth={1.9} aria-hidden="true" />
-              {analyzing ? "Analisando..." : "Analisar com IA"}
+              {analyzing ? "Analisando..." : `Analisar com ${activeAiName}`}
             </button>
           ) : (
             onOpenSettings && (

@@ -8,6 +8,7 @@ timeout que mata o grupo de processos inteiro e um processo de IA por vez.
 from __future__ import annotations
 
 import os
+import re
 import selectors
 import shutil
 import signal
@@ -18,7 +19,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from job_agent.ai_providers.base import AIProviderError
 
@@ -27,6 +28,8 @@ MAX_STDERR_BYTES = 64 * 1024
 _READ_CHUNK = 65536
 _DRAIN_GRACE_SECONDS = 0.5
 _SYSTEM_PATH = ("/usr/local/bin", "/usr/bin", "/bin")
+_SAFE_BINARY_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$", re.ASCII)
+_SAFE_TEMP_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", re.ASCII)
 
 # Variáveis que nunca vão para a ferramenta: trocariam a assinatura por cobrança de API
 # ou vazariam segredos do Karreira. O ambiente já é por allowlist; isto é defesa extra.
@@ -36,6 +39,8 @@ _BLOCKED_ENV_NAMES = frozenset(
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_AUTH_TOKEN",
+        "ANTIGRAVITY_API_KEY",
+        "CODEX_API_KEY",
         "OPENAI_API_KEY",
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
@@ -54,23 +59,49 @@ class CLIResult:
     stderr: str
 
 
-def resolve_binary(name: str, which=shutil.which) -> str | None:
+def _is_regular_executable(path: str) -> bool:
+    try:
+        st = Path(path).resolve().stat()
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and os.access(path, os.X_OK)
+
+
+def resolve_binary(
+    name: str,
+    which=shutil.which,
+    *,
+    fallback_dirs: Sequence[Path] | None = None,
+) -> str | None:
     """Caminho absoluto do executável como o PATH do usuário o encontra (symlink preservado).
 
     O alvo real precisa ser arquivo regular executável, mas o caminho devolvido NÃO é resolvido:
     instalações via npm (bin/claude -> .../cli.js) dependem do diretório original no PATH.
+    Quando `which` padrão não encontra, tenta fallback seguro em `~/.local/bin/<name>` sem travessia.
     """
+    if not isinstance(name, str) or not _SAFE_BINARY_NAME_RE.fullmatch(name) or name in (".", ".."):
+        return None
     found = which(name)
-    if not found:
+    if found:
+        original = os.path.abspath(found)
+        return original if _is_regular_executable(original) else None
+
+    dirs: Sequence[Path]
+    if fallback_dirs is not None:
+        dirs = fallback_dirs
+    elif which is shutil.which:
+        dirs = (Path.home() / ".local" / "bin",)
+    else:
         return None
-    original = os.path.abspath(found)
-    try:
-        st = Path(original).resolve().stat()
-    except OSError:
-        return None
-    if not stat.S_ISREG(st.st_mode) or not os.access(original, os.X_OK):
-        return None
-    return original
+
+    for base_dir in dirs:
+        candidate = base_dir / name
+        if candidate.parent != base_dir:
+            continue
+        original = os.path.abspath(str(candidate))
+        if _is_regular_executable(original):
+            return original
+    return None
 
 
 def _node_dir(user_path: str | None, which=shutil.which) -> str | None:
@@ -116,6 +147,31 @@ def _kill_group(proc: subprocess.Popen) -> None:
             pass
 
 
+def _write_temp_files(tmpdir: str, temp_files: Mapping[str, str], provider: str) -> None:
+    """Grava arquivos auxiliares simples (0o600, sem travessia de caminho) dentro do tmpdir."""
+    root = Path(tmpdir)
+    for filename, content in temp_files.items():
+        if not isinstance(filename, str) or not _SAFE_TEMP_FILENAME_RE.fullmatch(filename):
+            raise AIProviderError("Nome de arquivo temporário inválido.", kind="config", provider=provider)
+        target = root / filename
+        if target.parent != root:
+            raise AIProviderError("Nome de arquivo temporário inválido.", kind="config", provider=provider)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(str(target), flags, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(str(content).encode("utf-8"))
+        except BaseException:
+            try:
+                os.unlink(target)
+            except OSError:
+                pass
+            raise
+        os.chmod(target, 0o600)
+
+
 def run_cli(
     argv: Sequence[str],
     *,
@@ -127,6 +183,7 @@ def run_cli(
     use_lock: bool = False,
     lock_timeout: float = 5.0,
     env_base: dict[str, str] | None = None,
+    temp_files: Mapping[str, str] | None = None,
 ) -> CLIResult:
     """Roda a ferramenta em diretório temporário vazio e devolve o resultado decodificado.
 
@@ -142,7 +199,10 @@ def run_cli(
         )
     tmpdir = tempfile.mkdtemp(prefix="karreira-ai-")
     try:
-        return _run_in(argv, tmpdir, stdin_text, timeout, provider, max_stdout, max_stderr, env_base)
+        if temp_files:
+            _write_temp_files(tmpdir, temp_files, provider)
+        resolved_argv = [arg.replace("{TMPDIR}", tmpdir) for arg in argv]
+        return _run_in(resolved_argv, tmpdir, stdin_text, timeout, provider, max_stdout, max_stderr, env_base)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
         if use_lock:

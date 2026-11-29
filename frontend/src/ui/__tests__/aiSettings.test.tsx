@@ -1,23 +1,32 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { ApplicationKitPanel } from "../ApplicationKitPanel";
 import { JobDetail } from "../JobDetail";
 import { aiImportNotice } from "../ResumeImport";
 import { SalaryBadge } from "../SalaryBadge";
 import { AnalysisOriginBadge, analysisProviderLabel } from "../ScoreRing";
 import { SearchScreen } from "../SearchScreen";
 import { SettingsScreen } from "../SettingsScreen";
-import { geminiGroundingAvailable, ofProvider, searchDefaultsFromHealth } from "../../utils";
+import {
+  aiUnavailableReason,
+  geminiGroundingAvailable,
+  ofProvider,
+  searchDefaultsFromHealth,
+} from "../../utils";
 import { renderHook } from "@testing-library/react";
 import { afterEach } from "vitest";
 import { api } from "../../api";
 import { useKarreira } from "../../useKarreira";
+import type { ApplicationKitState } from "../../useApplicationKit";
 import { ManualJobDialog } from "../ManualJobDialog";
-import { profile, tracks } from "./fixtures";
+import { makeKit, profile, tracks } from "./fixtures";
 import { AppSidebar, TopNav } from "../Shell";
 import type { AiProviderStatus, AiProvidersResponse, PublicSettings } from "../../types";
 import {
+  agyReady,
   aiSalaryInfo,
   claudeReady,
+  codexReady,
   job,
   legacySettings,
   multiSettings,
@@ -59,17 +68,122 @@ describe("Ajustes · IA multi-provedor", () => {
     expect(screen.getByText("Modo local")).toBeInTheDocument();
   });
 
-  it("seletor lista os 5 provedores, com Codex e Gemini CLI desabilitados como Em breve", () => {
+  it("seletor lista os 5 modos (local + 4 provedores ativos), todos habilitados e sem Em breve", () => {
     renderSettings();
     const group = screen.getByRole("group", { name: "Qual IA o Karreira usa" });
     const radios = within(group).getAllByRole("radio");
     expect(radios).toHaveLength(5);
     expect(screen.getByRole("radio", { name: /Modo local/ })).toBeChecked();
-    expect(screen.getByRole("radio", { name: /^Codex/ })).toBeDisabled();
-    expect(screen.getByRole("radio", { name: /^Gemini CLI/ })).toBeDisabled();
-    expect(within(card("codex_cli")).getAllByText("Em breve").length).toBeGreaterThan(0);
+    expect(screen.getByRole("radio", { name: /^Gemini/ })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: /^Claude/ })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: /^Antigravity/ })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: /^Codex/ })).toBeEnabled();
+    expect(screen.queryByText("Em breve")).toBeNull();
     expect(screen.getByText(/A IA é opcional: sem ela, tudo funciona no modo local/)).toBeInTheDocument();
+    expect(screen.getByText(/Claude, Antigravity ou Codex por assinatura/)).toBeInTheDocument();
     expect(screen.getByText(/A cota é a mesma da sua assinatura/)).toBeInTheDocument();
+  });
+
+  it("trocar para Antigravity e Codex mostra select de modelo, limites, privacidade e salva no payload", async () => {
+    const { onSave } = renderSettings();
+    fireEvent.click(screen.getByRole("radio", { name: /^Antigravity/ }));
+
+    const agySelect = screen.getByLabelText("Modelo do Antigravity");
+    expect(agySelect).toHaveValue("");
+    expect(Array.from(agySelect.querySelectorAll("option")).map((o) => o.getAttribute("value"))).toEqual([
+      "",
+      "gemini-3.8-flash-medium",
+      "gemini-4-neon-medium",
+      "gemini-4-carbon-medium",
+    ]);
+    expect(document.querySelector("[data-ai-privacy]")?.textContent).toContain(
+      "o currículo e o texto das vagas vão para o Google pela sua conta"
+    );
+
+    fireEvent.change(agySelect, { target: { value: "gemini-4-neon-medium" } });
+    fireEvent.click(screen.getByRole("button", { name: /Salvar configurações/ }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      ai_provider: "agy_cli",
+      agy_model: "gemini-4-neon-medium",
+      codex_model: "",
+    });
+
+    fireEvent.click(screen.getByRole("radio", { name: /^Codex/ }));
+    const codexSelect = screen.getByLabelText("Modelo do Codex");
+    expect(codexSelect).toHaveValue("");
+    expect(Array.from(codexSelect.querySelectorAll("option")).map((o) => o.getAttribute("value"))).toEqual([
+      "",
+      "gpt-5.4-mini",
+      "gpt-5-codex",
+      "gpt-5.4",
+    ]);
+    expect(document.querySelector("[data-ai-privacy]")?.textContent).toContain(
+      "o currículo e o texto das vagas vão para a OpenAI pela sua conta"
+    );
+
+    fireEvent.change(codexSelect, { target: { value: "gpt-5.4-mini" } });
+    fireEvent.click(screen.getByRole("button", { name: /Salvar configurações/ }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
+    expect(onSave.mock.calls[1][0]).toMatchObject({
+      ai_provider: "codex_cli",
+      agy_model: "gemini-4-neon-medium",
+      codex_model: "gpt-5.4-mini",
+    });
+  });
+
+  it("Antigravity e Codex exibem estados not_installed, not_logged_in, ready, quota_exhausted e comandos copiáveis", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const { rerender } = render(
+      <SettingsScreen
+        settings={multiSettings}
+        onSave={vi.fn()}
+        onTest={vi.fn()}
+        onClearKey={vi.fn()}
+        aiProviders={providersWith(
+          {},
+          {},
+          { state: "not_logged_in", logged_in: false },
+          { state: "not_installed", installed: false, logged_in: false, plan: "" }
+        )}
+        onTestProvider={vi.fn().mockResolvedValue(agyReady)}
+      />
+    );
+
+    const agyCard = card("agy_cli");
+    expect(agyCard.querySelector("[data-provider-state]")?.textContent).toBe("Precisa entrar na conta");
+    expect(agyCard.textContent).toContain("versão 1.5.20");
+    expect(within(agyCard).getByText("agy").tagName).toBe("CODE");
+
+    const codexCard = card("codex_cli");
+    expect(codexCard.querySelector("[data-provider-state]")?.textContent).toBe("Não instalado");
+    expect(within(codexCard).getByText("npm install -g @openai/codex").tagName).toBe("CODE");
+
+    await act(async () => {
+      fireEvent.click(within(codexCard).getByRole("button", { name: "Copiar comando: npm install -g @openai/codex" }));
+    });
+    expect(writeText).toHaveBeenCalledWith("npm install -g @openai/codex");
+
+    rerender(
+      <SettingsScreen
+        settings={multiSettings}
+        onSave={vi.fn()}
+        onTest={vi.fn()}
+        onClearKey={vi.fn()}
+        aiProviders={providersWith(
+          {},
+          {},
+          { state: "quota_exhausted", quota_blocked_until: "2026-11-29T18:00:00Z" },
+          { ...codexReady, notice: "Autenticado via chave de API; o uso pode ser cobrado fora da assinatura." }
+        )}
+        onTestProvider={vi.fn().mockResolvedValue(codexReady)}
+      />
+    );
+
+    expect(card("agy_cli").querySelector("[data-provider-state]")?.textContent).toMatch(/^Cota esgotada · tenta de novo às /);
+    expect(card("codex_cli").querySelector("[data-provider-state]")?.textContent).toBe("Conectado · Plus");
+    expect(card("codex_cli").textContent).toContain("Autenticado via chave de API");
   });
 
   it("trocar para Claude mostra modelo, limites e aviso de privacidade, e salva o provedor", async () => {
@@ -244,31 +358,106 @@ describe("Origem da análise e salário por IA", () => {
     expect(analysisProviderLabel("heuristic", "Heurística")).toBe("");
     expect(analysisProviderLabel("gemini")).toBe("Gemini");
     expect(analysisProviderLabel("claude_cli")).toBe("Claude");
+    expect(analysisProviderLabel("agy_cli")).toBe("Antigravity");
     expect(analysisProviderLabel("codex_cli", "Codex")).toBe("Codex");
 
-    render(<AnalysisOriginBadge source="claude_cli" label="Claude" />);
-    const badge = document.querySelector('[data-analysis-provider="Claude"]');
+    expect(aiUnavailableReason({ ai_provider: "agy_cli" }, providersWith({}, {}, { state: "not_logged_in" }))).toContain(
+      "Entre na conta do Antigravity"
+    );
+    expect(aiUnavailableReason({ ai_provider: "codex_cli" }, providersWith({}, {}, {}, { state: "not_installed" }))).toContain(
+      "Codex não está instalado"
+    );
+
+    render(<AnalysisOriginBadge source="agy_cli" label="Antigravity" />);
+    const badge = document.querySelector('[data-analysis-provider="Antigravity"]');
     expect(badge?.textContent).toContain("IA");
-    expect(badge).toHaveAttribute("title", expect.stringContaining("Análise Claude"));
+    expect(badge).toHaveAttribute("title", expect.stringContaining("Análise Antigravity"));
   });
 
-  it("ficha mostra a análise do provedor e oferece reanalisar com a IA ativa", () => {
-    render(
+  it("ficha mostra a análise do provedor, usa Analisar com <provedor> e cai para IA sem aiLabel", () => {
+    const baseProps = {
+      analyzing: false,
+      feedback: null,
+      onChangeStatus: vi.fn(),
+      onSaveNotes: vi.fn(),
+      onAnalyze: vi.fn(),
+      onDelete: vi.fn(),
+      open: true,
+      onClose: vi.fn(),
+    };
+    const { rerender } = render(
       <JobDetail
-        job={{ ...job, analysis_source: "claude_cli", analysis_label: "Claude" }}
-        aiLabel="Claude"
-        analyzing={false}
-        feedback={null}
-        onChangeStatus={vi.fn()}
-        onSaveNotes={vi.fn()}
-        onAnalyze={vi.fn()}
-        onDelete={vi.fn()}
-        open
-        onClose={vi.fn()}
+        {...baseProps}
+        job={{ ...job, analysis_source: "agy_cli", analysis_label: "Antigravity" }}
+        aiLabel="Antigravity"
       />
     );
-    expect(screen.getByRole("tablist", { name: "Análise do Claude" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reanalisar com Claude" })).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Análise do Antigravity" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reanalisar com Antigravity" })).toBeInTheDocument();
+
+    const localOnlyJob = {
+      ...job,
+      analysis_source: "heuristic",
+      analysis_label: "Heurística",
+      ai_summary: "",
+      ai_strengths: [],
+      ai_gaps: [],
+      ai_cv_tips: [],
+      ai_pitch: "",
+    };
+    rerender(<JobDetail {...baseProps} job={localOnlyJob} geminiConfigured aiLabel="Codex" />);
+    expect(screen.getByRole("button", { name: "Analisar com Codex" })).toBeInTheDocument();
+
+    rerender(<JobDetail {...baseProps} job={localOnlyJob} geminiConfigured />);
+    expect(screen.getByRole("button", { name: "Analisar com IA" })).toBeInTheDocument();
+    expect(screen.getByText(/Analise com a IA para gerar resumo/)).toBeInTheDocument();
+  });
+
+  it("ApplicationKitPanel exibe os rótulos do Antigravity e do Codex sem hardcode", () => {
+    const baseState: ApplicationKitState = {
+      kit: null,
+      remove: vi.fn().mockResolvedValue(true),
+      loaded: true,
+      loadError: "",
+      generating: null,
+      warnings: [],
+      aiErrorKind: "",
+      actionError: "",
+      conflict: null,
+      notice: "",
+      dismissConflict: vi.fn(),
+      saveState: "idle",
+      saveError: "",
+      edit: vi.fn(),
+      flush: vi.fn().mockResolvedValue(true),
+      generate: vi.fn().mockResolvedValue(undefined),
+    };
+    const { rerender } = render(
+      <ApplicationKitPanel
+        open
+        onClose={vi.fn()}
+        job={job}
+        state={baseState}
+        aiLabel="Antigravity"
+        aiReady
+        onMarkSent={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("button", { name: "Preparar com Antigravity" })).toBeInTheDocument();
+
+    rerender(
+      <ApplicationKitPanel
+        open
+        onClose={vi.fn()}
+        job={job}
+        state={{ ...baseState, kit: makeKit({ ai_provider: "codex_cli", ai_label: "Codex" }) }}
+        aiLabel="Codex"
+        aiReady
+        onMarkSent={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("button", { name: "Gerar de novo com Codex" })).toBeInTheDocument();
+    expect(screen.getAllByText("Sugerido pelo Codex").length).toBeGreaterThan(0);
   });
 
   it("SalaryBadge com source ai é estimativa de IA (tracejado, ~, rótulo do provedor)", () => {
@@ -298,6 +487,8 @@ describe("Origem da análise e salário por IA", () => {
   it("aviso de importação de currículo cita o provedor ativo", () => {
     expect(aiImportNotice("Gemini")).toContain("Google Gemini");
     expect(aiImportNotice("Claude")).toContain("Claude (Anthropic) pela sua conta");
+    expect(aiImportNotice("Antigravity")).toContain("Antigravity (Google) pela sua conta");
+    expect(aiImportNotice("Codex")).toContain("Codex (OpenAI) pela sua conta");
   });
 });
 

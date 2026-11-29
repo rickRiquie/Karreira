@@ -101,17 +101,31 @@ class TestSettingsMigration(unittest.TestCase):
         self.assertEqual((s.claude_model, s.ai_cli_max_analyses_per_run, s.ai_cli_min_local_score), ("haiku", 5, 50))
 
     def test_public_dict_has_new_fields(self) -> None:
-        public = AppSettings(ai_provider="claude_cli").to_public_dict()
-        for key in ("ai_provider", "claude_model", "ai_cli_max_analyses_per_run", "ai_cli_min_local_score"):
+        public = AppSettings(ai_provider="claude_cli", agy_model="gemini-4-neon-medium", codex_model="gpt-5.4-mini").to_public_dict()
+        for key in ("ai_provider", "claude_model", "agy_model", "codex_model", "ai_cli_max_analyses_per_run", "ai_cli_min_local_score"):
             self.assertIn(key, public)
+        self.assertEqual((public["agy_model"], public["codex_model"]), ("gemini-4-neon-medium", "gpt-5.4-mini"))
+
+    def test_agy_and_codex_models_and_legacy_gemini_cli(self) -> None:
+        s = self._load("AI_PROVIDER=agy_cli\nAGY_MODEL=gemini-3.8-flash-medium\nCODEX_MODEL=gpt-5-codex\n")
+        self.assertEqual((s.ai_provider, s.agy_model, s.codex_model), ("agy_cli", "gemini-3.8-flash-medium", "gpt-5-codex"))
+        bad = self._load("AI_PROVIDER=gemini_cli\nAGY_MODEL=--dangerously-skip-permissions\nCODEX_MODEL=-bad\n")
+        self.assertEqual((bad.ai_provider, bad.agy_model, bad.codex_model), ("local", "", ""))
 
     def test_resolution(self) -> None:
+        from job_agent.ai_providers.agy_cli import AgyCLIProvider
+        from job_agent.ai_providers.codex_cli import CodexCLIProvider
+
         self.assertIsNone(resolve_provider_id(AppSettings()))
         self.assertEqual(resolve_provider_id(AppSettings(gemini_api_key="AIzaChave123")), "gemini_api")
         self.assertIsNone(resolve_provider_id(AppSettings(ai_provider="gemini_api")))  # sem chave
-        self.assertIsNone(resolve_provider_id(AppSettings(ai_provider="codex_cli")))  # Fase 2
+        self.assertIsNone(resolve_provider_id(AppSettings(ai_provider="gemini_cli")))  # legado cai para local
         self.assertEqual(resolve_provider_id(AppSettings(ai_provider="claude_cli")), "claude_cli")
+        self.assertEqual(resolve_provider_id(AppSettings(ai_provider="agy_cli")), "agy_cli")
+        self.assertEqual(resolve_provider_id(AppSettings(ai_provider="codex_cli")), "codex_cli")
         self.assertIsInstance(get_provider(AppSettings(gemini_api_key="AIzaChave123")), GeminiAPIProvider)
+        self.assertIsInstance(get_provider(AppSettings(ai_provider="agy_cli")), AgyCLIProvider)
+        self.assertIsInstance(get_provider(AppSettings(ai_provider="codex_cli")), CodexCLIProvider)
 
     def test_gemini_schema_unchanged_by_refactor(self) -> None:
         schema = to_gemini_schema(EVALUATE_JOB_SCHEMA)
@@ -310,9 +324,10 @@ class TestStateAndStatus(unittest.TestCase):
         self.assertEqual(status["state"], "ready")
         self.assertIsNone(store.quota_blocked_until("claude_cli"))
 
-    def test_planned_providers_not_installed(self) -> None:
-        status = provider_status(AppSettings(), "codex_cli", which=lambda _n: None)
-        self.assertEqual((status["state"], status["installed"]), ("not_installed", False))
+    def test_cli_providers_not_installed(self) -> None:
+        for pid in ("agy_cli", "codex_cli"):
+            status = provider_status(AppSettings(), pid, which=lambda _n: None, use_cache=False)
+            self.assertEqual((status["state"], status["installed"]), ("not_installed", False))
         with self.assertRaises(ValueError):
             provider_status(AppSettings(), "rm -rf")
 
@@ -334,6 +349,12 @@ class TestSalaryAndDbWithNewSources(_PipelineCase):
                          ("ai", "claude_cli", "Estimativa Claude"))
         usd = dict(job, ai_salary_json=json.dumps({"min": 3000, "max": 5000, "currency": "USD"}))
         self.assertNotEqual(estimate_salary(usd)["source"], "ai", "moeda × modalidade continua valendo")
+        agy_job = dict(job, analysis_source="agy_cli")
+        agy_info = estimate_salary(agy_job)
+        self.assertEqual(
+            (agy_info["source"], agy_info["ai_provider"], agy_info["source_label"]),
+            ("ai", "agy_cli", "Estimativa Antigravity"),
+        )
 
     def test_db_preserves_any_ai_analysis_and_counts_it(self) -> None:
         (job_id,) = self._add_jobs([60])

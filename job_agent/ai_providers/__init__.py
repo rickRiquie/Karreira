@@ -19,7 +19,6 @@ from job_agent.ai_providers.base import (
     AIProviderError,
     make_status,
 )
-from job_agent.ai_providers.cli_runner import resolve_binary
 from job_agent.ai_providers.state import AI_STATE_FILENAME, STATUS_CACHE, AIStateStore
 
 __all__ = [
@@ -39,8 +38,6 @@ __all__ = [
     "state_store_for",
 ]
 
-_PLANNED_BINARIES = {"codex_cli": "codex", "gemini_cli": "gemini"}
-
 
 def state_store_for(data_dir: Path) -> AIStateStore:
     """Estado da IA fica junto do banco (data/ai_state.json)."""
@@ -52,9 +49,9 @@ def resolve_provider_id(settings: Any) -> str | None:
     configured = getattr(settings, "ai_provider", "local")
     if configured == "gemini_api":
         return "gemini_api" if getattr(settings, "gemini_api_key", "") else None
-    if configured == "claude_cli":
-        return "claude_cli"
-    return None  # "local", valores inválidos e conectores ainda não disponíveis
+    if configured in CLI_PROVIDER_IDS:
+        return configured
+    return None  # "local" ou valores inválidos
 
 
 def get_provider(settings: Any, *, batch: bool = False) -> Any | None:
@@ -75,18 +72,29 @@ def get_provider(settings: Any, *, batch: bool = False) -> Any | None:
             getattr(settings, "claude_model", "haiku"),
             lock_timeout=BATCH_LOCK_TIMEOUT if batch else INTERACTIVE_LOCK_TIMEOUT,
         )
+    if provider_id == "agy_cli":
+        from job_agent.ai_providers.agy_cli import (
+            BATCH_LOCK_TIMEOUT,
+            INTERACTIVE_LOCK_TIMEOUT,
+            AgyCLIProvider,
+        )
+
+        return AgyCLIProvider(
+            getattr(settings, "agy_model", ""),
+            lock_timeout=BATCH_LOCK_TIMEOUT if batch else INTERACTIVE_LOCK_TIMEOUT,
+        )
+    if provider_id == "codex_cli":
+        from job_agent.ai_providers.codex_cli import (
+            BATCH_LOCK_TIMEOUT,
+            INTERACTIVE_LOCK_TIMEOUT,
+            CodexCLIProvider,
+        )
+
+        return CodexCLIProvider(
+            getattr(settings, "codex_model", ""),
+            lock_timeout=BATCH_LOCK_TIMEOUT if batch else INTERACTIVE_LOCK_TIMEOUT,
+        )
     return None
-
-
-def _planned_status(provider_id: str, which: Callable[[str], str | None]) -> dict[str, Any]:
-    installed = bool(resolve_binary(_PLANNED_BINARIES[provider_id], which=which))
-    return make_status(
-        provider_id,
-        kind="cli",
-        state="unknown" if installed else "not_installed",
-        installed=installed,
-        last_error="Conector previsto para uma próxima versão do Karreira.",
-    )
 
 
 def provider_status(
@@ -101,18 +109,26 @@ def provider_status(
     """ProviderStatus de um provedor, com bloqueio de cota aplicado. Nunca lança exceção."""
     if provider_id not in PROVIDER_IDS:
         raise ValueError("Provedor de IA inválido.")
-    if provider_id in PLANNED_PROVIDER_IDS:
-        return _planned_status(provider_id, which)
 
     if provider_id == "gemini_api":
         from job_agent.ai_providers.gemini_api import GeminiAPIProvider
 
         adapter: Any = GeminiAPIProvider(settings.gemini_api_key, settings.gemini_model)
         cache_key = ""  # status da chave é barato: sem cache
-    else:
+    elif provider_id == "claude_cli":
         from job_agent.ai_providers.claude_cli import ClaudeCLIProvider
 
         adapter = ClaudeCLIProvider(getattr(settings, "claude_model", "haiku"), which=which)
+        cache_key = f"{provider_id}:{adapter.model}"
+    elif provider_id == "agy_cli":
+        from job_agent.ai_providers.agy_cli import AgyCLIProvider
+
+        adapter = AgyCLIProvider(getattr(settings, "agy_model", ""), which=which)
+        cache_key = f"{provider_id}:{adapter.model}"
+    else:
+        from job_agent.ai_providers.codex_cli import CodexCLIProvider
+
+        adapter = CodexCLIProvider(getattr(settings, "codex_model", ""), which=which)
         cache_key = f"{provider_id}:{adapter.model}"
 
     status = STATUS_CACHE.get(cache_key) if (cache_key and use_cache and not deep) else None

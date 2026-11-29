@@ -7,19 +7,18 @@ from typing import Any, Literal, Protocol, Sequence
 
 from job_agent.models import JobAnalysis
 
-ProviderId = Literal["gemini_api", "claude_cli", "codex_cli", "gemini_cli"]
+ProviderId = Literal["gemini_api", "claude_cli", "agy_cli", "codex_cli"]
 
-PROVIDER_IDS: tuple[str, ...] = ("gemini_api", "claude_cli", "codex_cli", "gemini_cli")
-CLI_PROVIDER_IDS: frozenset[str] = frozenset({"claude_cli", "codex_cli", "gemini_cli"})
-# Conectores previstos para as Fases 2 e 3: aparecem em Ajustes, mas ainda não analisam.
-PLANNED_PROVIDER_IDS: frozenset[str] = frozenset({"codex_cli", "gemini_cli"})
+PROVIDER_IDS: tuple[str, ...] = ("gemini_api", "claude_cli", "agy_cli", "codex_cli")
+CLI_PROVIDER_IDS: frozenset[str] = frozenset({"claude_cli", "agy_cli", "codex_cli"})
+PLANNED_PROVIDER_IDS: frozenset[str] = frozenset()
 VALID_AI_PROVIDER_SETTINGS: tuple[str, ...] = ("local", *PROVIDER_IDS)
 
 PROVIDER_LABELS: dict[str, str] = {
     "gemini_api": "Gemini",
     "claude_cli": "Claude",
+    "agy_cli": "Antigravity",
     "codex_cli": "Codex",
-    "gemini_cli": "Gemini CLI",
 }
 
 ERROR_KINDS: frozenset[str] = frozenset(
