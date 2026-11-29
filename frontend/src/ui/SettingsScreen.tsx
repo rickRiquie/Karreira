@@ -48,8 +48,8 @@ interface ProviderOption {
 export const PROVIDER_OPTIONS: ProviderOption[] = [
   { id: "local", title: "Modo local", subtitle: "Sem IA · tudo roda neste computador", vendor: "" },
   { id: "gemini_api", title: "Gemini (chave API)", subtitle: "Chave de API do Google AI Studio", vendor: "o Google" },
-  { id: "claude_cli", title: "Claude", subtitle: "Sua assinatura, pelo Claude Code instalado", vendor: "a Anthropic" },
   { id: "agy_cli", title: "Gemini (assinatura)", subtitle: "Sua conta Google, pela CLI (agy)", vendor: "o Google" },
+  { id: "claude_cli", title: "Claude", subtitle: "Sua assinatura, pelo Claude Code instalado", vendor: "a Anthropic" },
   { id: "codex_cli", title: "Codex", subtitle: "Sua assinatura do ChatGPT, pelo Codex CLI", vendor: "a OpenAI" },
 ];
 

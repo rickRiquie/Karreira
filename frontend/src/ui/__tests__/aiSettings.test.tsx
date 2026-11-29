@@ -73,6 +73,13 @@ describe("Ajustes · IA multi-provedor", () => {
     const group = screen.getByRole("group", { name: "Qual IA o Karreira usa" });
     const radios = within(group).getAllByRole("radio");
     expect(radios).toHaveLength(5);
+    expect(radios.map((r) => r.getAttribute("value"))).toEqual([
+      "local",
+      "gemini_api",
+      "agy_cli",
+      "claude_cli",
+      "codex_cli",
+    ]);
     expect(screen.getByRole("radio", { name: /Modo local/ })).toBeChecked();
     expect(screen.getByRole("radio", { name: /^Gemini \(chave API\)/ })).toBeEnabled();
     expect(screen.getByRole("radio", { name: /^Claude/ })).toBeEnabled();
