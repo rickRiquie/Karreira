@@ -48,6 +48,8 @@ export interface Job {
   ai_pitch: string;
   status: JobStatus;
   position?: number;
+  /** Vaga já tem pacote de candidatura salvo (botão "Abrir pacote"). */
+  has_kit?: boolean;
   notes: string;
   published_at: string;
   created_at: string;
@@ -242,4 +244,99 @@ export interface ToastMessage {
     label: string;
     onClick: () => void;
   };
+}
+
+/* ---------- Pacote de candidatura (arquitetura-pacote-candidatura.md §3.4, §4.1, §4.2) ---------- */
+
+export type KitOrigin = "profile" | "local" | "ai" | "user";
+
+/** Trecho que a IA escreveu e o perfil não confirma (não bloqueia; o usuário revisa). */
+export interface KitFlag {
+  field_path: string;
+  start: number;
+  end: number;
+  term: string;
+  /** Grupo do termo (ex.: "lideranca"), informativo. */
+  group?: string;
+  message: string;
+}
+
+export interface KitField {
+  text: string;
+  origin: KitOrigin;
+  edited: boolean;
+  flags?: KitFlag[];
+  /** Texto do perfil substituído; null quando é texto novo (mensagem, respostas). */
+  original?: string | null;
+  /** Índice do item no perfil (destaques). */
+  profile_index?: number;
+}
+
+export interface KitExperience {
+  profile_index?: number;
+  role: string;
+  company: string;
+  period: string;
+  highlights: KitField[];
+}
+
+export type KitAnswerId = "about_you" | "why_company" | "why_role" | "availability" | "salary" | "english";
+
+export interface KitAnswer {
+  id: KitAnswerId | string;
+  question: string;
+  answer: KitField;
+  needs_input: boolean;
+}
+
+export interface KitSalarySuggestion {
+  text: string;
+  min: number | null;
+  max: number | null;
+  currency: string;
+  regime: string;
+  source: string;
+  source_label: string;
+  requires_confirmation: boolean;
+}
+
+export interface KitChecklistItem {
+  requirement: string;
+  status: "met" | "gap" | "check";
+  evidence: string;
+  origin: "local" | "ai";
+}
+
+export interface ApplicationKit {
+  schema_version: number;
+  job_id: number;
+  source: "local" | "ai";
+  ai_provider: string;
+  ai_label: string;
+  generated_at: string;
+  updated_at: string;
+  cv: {
+    headline: KitField;
+    summary: KitField;
+    skills: string[];
+    skills_original_order?: number[];
+    experience: KitExperience[];
+    experience_original_order?: number[];
+    education: unknown[];
+    certifications: unknown[];
+    languages: Record<string, string>;
+  };
+  recruiter_message: KitField;
+  answers: KitAnswer[];
+  salary_suggestion: KitSalarySuggestion | null;
+  checklist: KitChecklistItem[];
+  warnings: string[];
+  /** Aviso fixo vindo do back-end ("Revise antes de enviar: a IA pode exagerar."). */
+  review_notice?: string;
+}
+
+export interface KitGenerateResponse {
+  kit: ApplicationKit;
+  warnings?: string[];
+  ai_error_kind?: string;
 }

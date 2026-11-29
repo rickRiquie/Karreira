@@ -72,6 +72,16 @@ class GeminiAPIProvider:
         except Exception as exc:  # noqa: BLE001
             raise self._wrap(exc) from exc
 
+    def generate_application_kit(
+        self, job: dict[str, Any], profile: dict[str, Any], local_kit: dict[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            return self._client().generate_application_kit(job, profile, local_kit)
+        except AIProviderError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise self._wrap(exc) from exc
+
     def status(self, *, deep: bool = False) -> dict[str, Any]:
         base = {
             "kind": "api",

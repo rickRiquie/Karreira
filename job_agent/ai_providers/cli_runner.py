@@ -130,14 +130,14 @@ def run_cli(
 ) -> CLIResult:
     """Roda a ferramenta em diretório temporário vazio e devolve o resultado decodificado.
 
-    Erros viram AIProviderError: not_installed, timeout, output_too_large, rate_limited (ocupado), unknown.
+    Erros viram AIProviderError: not_installed, timeout, output_too_large, busy (lock ocupado), unknown.
     """
     if not argv:
         raise AIProviderError("Comando vazio.", kind="config", provider=provider)
     if use_lock and not _AI_CALL_LOCK.acquire(timeout=lock_timeout):
         raise AIProviderError(
             "A IA já está analisando outra vaga. Tente de novo em instantes.",
-            kind="rate_limited",
+            kind="busy",
             provider=provider,
         )
     tmpdir = tempfile.mkdtemp(prefix="karreira-ai-")

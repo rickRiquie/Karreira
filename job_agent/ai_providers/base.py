@@ -33,6 +33,7 @@ ERROR_KINDS: frozenset[str] = frozenset(
         "output_too_large",
         "network",
         "config",
+        "busy",  # outro processo de IA em andamento (lock global)
         "unknown",
     }
 )
@@ -84,6 +85,12 @@ class AIProvider(Protocol):
         track_ids: Sequence[str],
         levels: Sequence[str],
     ) -> dict[str, Any]: ...
+
+    def generate_application_kit(
+        self, job: dict[str, Any], profile: dict[str, Any], local_kit: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Saída CRUA da IA para o pacote; quem valida é application_kit.merge_ai_kit."""
+        ...
 
     def status(self, *, deep: bool = False) -> dict[str, Any]: ...
 
