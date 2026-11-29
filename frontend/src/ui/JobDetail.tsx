@@ -42,7 +42,7 @@ interface JobDetailProps {
   trackName?: string;
   candidateSkills?: string[];
   geminiConfigured?: boolean;
-  /** Nome do provedor de IA ativo (Claude, Antigravity, Codex, Gemini…); padrão "IA". */
+  /** Nome do provedor de IA ativo (Claude, Gemini, Codex…); padrão "IA". */
   aiLabel?: string;
   /** IA pronta para gerar o pacote (padrão: geminiConfigured). */
   aiReady?: boolean;

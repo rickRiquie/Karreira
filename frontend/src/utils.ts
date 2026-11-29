@@ -261,12 +261,12 @@ const AI_SOURCE_LABELS: Record<string, string> = {
   gemini: "Gemini",
   gemini_api: "Gemini",
   claude_cli: "Claude",
-  agy_cli: "Antigravity",
+  agy_cli: "Gemini",
   codex_cli: "Codex",
   gemini_cli: "Gemini CLI",
 };
 
-/** Nome do provedor que gerou a análise ("Claude", "Antigravity", "Codex", "Gemini"…) ou "" quando a nota é local.
+/** Nome do provedor que gerou a análise ("Claude", "Gemini", "Codex"…) ou "" quando a nota é local.
  *  Prefere `analysis_label` do back-end; qualquer origem diferente de "heuristic" conta como IA. */
 export function analysisProviderLabel(source?: string, label?: string): string {
   if (!source || source === "heuristic" || source === "local") return "";
@@ -277,7 +277,7 @@ export function analysisProviderLabel(source?: string, label?: string): string {
   return AI_SOURCE_LABELS[source] || "IA";
 }
 
-/** "do Claude", "do Antigravity", "do Codex", "do Gemini", "da IA" — para textos como "Análise do Claude concluída". */
+/** "do Claude", "do Gemini", "do Codex", "da IA" — para textos como "Análise do Claude concluída". */
 export function ofProvider(name: string): string {
   return !name || name === "IA" ? "da IA" : `do ${name}`;
 }

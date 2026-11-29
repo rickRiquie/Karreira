@@ -47,9 +47,9 @@ interface ProviderOption {
 /** Ordem e textos fixos (arquitetura-ia-multiprovedor.md §7 e arquitetura-provedores-ia-cli.md §6). */
 export const PROVIDER_OPTIONS: ProviderOption[] = [
   { id: "local", title: "Modo local", subtitle: "Sem IA · tudo roda neste computador", vendor: "" },
-  { id: "gemini_api", title: "Gemini", subtitle: "Chave de API do Google AI Studio", vendor: "o Google" },
+  { id: "gemini_api", title: "Gemini (chave API)", subtitle: "Chave de API do Google AI Studio", vendor: "o Google" },
   { id: "claude_cli", title: "Claude", subtitle: "Sua assinatura, pelo Claude Code instalado", vendor: "a Anthropic" },
-  { id: "agy_cli", title: "Antigravity", subtitle: "Sua conta Google, pelo Antigravity CLI (agy)", vendor: "o Google" },
+  { id: "agy_cli", title: "Gemini (assinatura)", subtitle: "Sua conta Google, pela CLI (agy)", vendor: "o Google" },
   { id: "codex_cli", title: "Codex", subtitle: "Sua assinatura do ChatGPT, pelo Codex CLI", vendor: "a OpenAI" },
 ];
 
@@ -631,7 +631,7 @@ export function SettingsScreen({
               Inteligência artificial
             </h2>
             <p className="text-xs text-[var(--k-ink-muted)] m-0 leading-relaxed max-w-[65ch]">
-              A IA é opcional: sem ela, tudo funciona no modo local. Se você já usa Claude, Antigravity ou Codex por
+              A IA é opcional: sem ela, tudo funciona no modo local. Se você já usa Claude, Gemini ou Codex por
               assinatura, o Karreira usa a ferramenta instalada e logada neste computador, sem colar chave. A cota é a
               mesma da sua assinatura.
             </p>
@@ -686,7 +686,7 @@ export function SettingsScreen({
               )}
               {provider === "agy_cli" && (
                 <div className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--k-ink-2)] min-w-0 max-w-[22rem]">
-                  <label htmlFor="k-agy-model">Modelo do Antigravity</label>
+                  <label htmlFor="k-agy-model">Modelo do Gemini</label>
                   <select
                     id="k-agy-model"
                     className="k-select w-full"

@@ -16,7 +16,6 @@ export const LOCAL_PDF_NOTICE =
 
 const AI_VENDOR: Record<string, string> = {
   Claude: "Anthropic",
-  Antigravity: "Google",
   Codex: "OpenAI",
   "Gemini CLI": "Google",
 };

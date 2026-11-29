@@ -169,7 +169,7 @@ class TestAgyCLIProvider(unittest.TestCase):
     def test_status_states(self) -> None:
         # not_installed
         not_inst = AgyCLIProvider(which=lambda _n: None).status()
-        self.assertEqual((not_inst["state"], not_inst["installed"]), ("not_installed", False))
+        self.assertEqual((not_inst["state"], not_inst["installed"], not_inst["label"]), ("not_installed", False, "Gemini"))
 
         # unavailable (flag faltando)
         p_unavail, _ = self._provider([CLIResult(0, "agy 1.5.20", ""), CLIResult(0, "Usage: agy --model", "")])

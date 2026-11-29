@@ -39,7 +39,7 @@ export interface Job {
   tags: string[];
   match_score: number;
   analysis_source: string;
-  /** "Heurística" | "Gemini" | "Claude" | "Antigravity" | "Codex"… calculado pelo back-end na leitura. */
+  /** "Heurística" | "Gemini" | "Claude" | "Codex"… calculado pelo back-end na leitura. */
   analysis_label?: string;
   ai_summary: string;
   ai_strengths: string[];

@@ -202,10 +202,10 @@ export const claudeReady: AiProviderStatus = {
 };
 
 export const agyReady: AiProviderStatus = {
-  id: "agy_cli", label: "Antigravity", kind: "cli", state: "ready", installed: true,
+  id: "agy_cli", label: "Gemini", kind: "cli", state: "ready", installed: true,
   version: "1.5.20", logged_in: true, plan: "", quota_blocked_until: null, last_error: "",
   capabilities: ["evaluate_job", "extract_profile"],
-  install_hint: "Instale o Antigravity CLI (agy) em antigravity.google/docs/install",
+  install_hint: "Instale a CLI (agy) em antigravity.google/docs/install",
   login_hint: "agy",
 };
 

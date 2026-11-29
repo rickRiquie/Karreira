@@ -74,21 +74,21 @@ describe("Ajustes · IA multi-provedor", () => {
     const radios = within(group).getAllByRole("radio");
     expect(radios).toHaveLength(5);
     expect(screen.getByRole("radio", { name: /Modo local/ })).toBeChecked();
-    expect(screen.getByRole("radio", { name: /^Gemini/ })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: /^Gemini \(chave API\)/ })).toBeEnabled();
     expect(screen.getByRole("radio", { name: /^Claude/ })).toBeEnabled();
-    expect(screen.getByRole("radio", { name: /^Antigravity/ })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: /^Gemini \(assinatura\)/ })).toBeEnabled();
     expect(screen.getByRole("radio", { name: /^Codex/ })).toBeEnabled();
     expect(screen.queryByText("Em breve")).toBeNull();
     expect(screen.getByText(/A IA é opcional: sem ela, tudo funciona no modo local/)).toBeInTheDocument();
-    expect(screen.getByText(/Claude, Antigravity ou Codex por assinatura/)).toBeInTheDocument();
+    expect(screen.getByText(/Claude, Gemini ou Codex por assinatura/)).toBeInTheDocument();
     expect(screen.getByText(/A cota é a mesma da sua assinatura/)).toBeInTheDocument();
   });
 
-  it("trocar para Antigravity e Codex mostra select de modelo, limites, privacidade e salva no payload", async () => {
+  it("trocar para Gemini (assinatura) e Codex mostra select de modelo, limites, privacidade e salva no payload", async () => {
     const { onSave } = renderSettings();
-    fireEvent.click(screen.getByRole("radio", { name: /^Antigravity/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Gemini \(assinatura\)/ }));
 
-    const agySelect = screen.getByLabelText("Modelo do Antigravity");
+    const agySelect = screen.getByLabelText("Modelo do Gemini");
     expect(agySelect).toHaveValue("");
     expect(Array.from(agySelect.querySelectorAll("option")).map((o) => o.getAttribute("value"))).toEqual([
       "",
@@ -132,7 +132,7 @@ describe("Ajustes · IA multi-provedor", () => {
     });
   });
 
-  it("Antigravity e Codex exibem estados not_installed, not_logged_in, ready, quota_exhausted e comandos copiáveis", async () => {
+  it("Gemini (assinatura) e Codex exibem estados not_installed, not_logged_in, ready, quota_exhausted e comandos copiáveis", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
     const { rerender } = render(
@@ -214,7 +214,7 @@ describe("Ajustes · IA multi-provedor", () => {
   it("escolher Gemini mostra o bloco da chave (só nesse provedor)", () => {
     renderSettings();
     expect(screen.queryByLabelText("Chave da API")).toBeNull();
-    fireEvent.click(screen.getByRole("radio", { name: /^Gemini Chave/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Gemini \(chave API\)/ }));
     expect(screen.getByLabelText("Chave da API")).toBeInTheDocument();
     expect(document.querySelector("[data-ai-privacy]")?.textContent).toContain("o Google pela sua chave");
   });
@@ -358,20 +358,20 @@ describe("Origem da análise e salário por IA", () => {
     expect(analysisProviderLabel("heuristic", "Heurística")).toBe("");
     expect(analysisProviderLabel("gemini")).toBe("Gemini");
     expect(analysisProviderLabel("claude_cli")).toBe("Claude");
-    expect(analysisProviderLabel("agy_cli")).toBe("Antigravity");
+    expect(analysisProviderLabel("agy_cli")).toBe("Gemini");
     expect(analysisProviderLabel("codex_cli", "Codex")).toBe("Codex");
 
     expect(aiUnavailableReason({ ai_provider: "agy_cli" }, providersWith({}, {}, { state: "not_logged_in" }))).toContain(
-      "Entre na conta do Antigravity"
+      "Entre na conta do Gemini"
     );
     expect(aiUnavailableReason({ ai_provider: "codex_cli" }, providersWith({}, {}, {}, { state: "not_installed" }))).toContain(
       "Codex não está instalado"
     );
 
-    render(<AnalysisOriginBadge source="agy_cli" label="Antigravity" />);
-    const badge = document.querySelector('[data-analysis-provider="Antigravity"]');
+    render(<AnalysisOriginBadge source="agy_cli" label="Gemini" />);
+    const badge = document.querySelector('[data-analysis-provider="Gemini"]');
     expect(badge?.textContent).toContain("IA");
-    expect(badge).toHaveAttribute("title", expect.stringContaining("Análise Antigravity"));
+    expect(badge).toHaveAttribute("title", expect.stringContaining("Análise Gemini"));
   });
 
   it("ficha mostra a análise do provedor, usa Analisar com <provedor> e cai para IA sem aiLabel", () => {
@@ -388,12 +388,12 @@ describe("Origem da análise e salário por IA", () => {
     const { rerender } = render(
       <JobDetail
         {...baseProps}
-        job={{ ...job, analysis_source: "agy_cli", analysis_label: "Antigravity" }}
-        aiLabel="Antigravity"
+        job={{ ...job, analysis_source: "agy_cli", analysis_label: "Gemini" }}
+        aiLabel="Gemini"
       />
     );
-    expect(screen.getByRole("tablist", { name: "Análise do Antigravity" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reanalisar com Antigravity" })).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Análise do Gemini" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reanalisar com Gemini" })).toBeInTheDocument();
 
     const localOnlyJob = {
       ...job,
@@ -413,7 +413,7 @@ describe("Origem da análise e salário por IA", () => {
     expect(screen.getByText(/Analise com a IA para gerar resumo/)).toBeInTheDocument();
   });
 
-  it("ApplicationKitPanel exibe os rótulos do Antigravity e do Codex sem hardcode", () => {
+  it("ApplicationKitPanel exibe os rótulos do Gemini e do Codex sem hardcode", () => {
     const baseState: ApplicationKitState = {
       kit: null,
       remove: vi.fn().mockResolvedValue(true),
@@ -438,12 +438,12 @@ describe("Origem da análise e salário por IA", () => {
         onClose={vi.fn()}
         job={job}
         state={baseState}
-        aiLabel="Antigravity"
+        aiLabel="Gemini"
         aiReady
         onMarkSent={vi.fn()}
       />
     );
-    expect(screen.getByRole("button", { name: "Preparar com Antigravity" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preparar com Gemini" })).toBeInTheDocument();
 
     rerender(
       <ApplicationKitPanel
@@ -487,7 +487,6 @@ describe("Origem da análise e salário por IA", () => {
   it("aviso de importação de currículo cita o provedor ativo", () => {
     expect(aiImportNotice("Gemini")).toContain("Google Gemini");
     expect(aiImportNotice("Claude")).toContain("Claude (Anthropic) pela sua conta");
-    expect(aiImportNotice("Antigravity")).toContain("Antigravity (Google) pela sua conta");
     expect(aiImportNotice("Codex")).toContain("Codex (OpenAI) pela sua conta");
   });
 });
@@ -629,7 +628,7 @@ describe("Validação Fase 1 (Claude)", () => {
     expect(within(gemini).queryByText(/rode no terminal/)).toBeNull();
 
     fireEvent.click(within(gemini).getByRole("button", { name: "Ir para o campo da chave" }));
-    expect(screen.getByRole("radio", { name: /^Gemini Chave/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /^Gemini \(chave API\)/ })).toBeChecked();
     expect(screen.getByLabelText("Chave da API")).toHaveFocus();
   });
 

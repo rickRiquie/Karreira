@@ -353,7 +353,7 @@ class TestSalaryAndDbWithNewSources(_PipelineCase):
         agy_info = estimate_salary(agy_job)
         self.assertEqual(
             (agy_info["source"], agy_info["ai_provider"], agy_info["source_label"]),
-            ("ai", "agy_cli", "Estimativa Antigravity"),
+            ("ai", "agy_cli", "Estimativa Gemini"),
         )
 
     def test_db_preserves_any_ai_analysis_and_counts_it(self) -> None:
