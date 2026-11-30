@@ -86,11 +86,12 @@ class TestPjComCaraDeClt(RuleAssertions):
 
     def test_positive(self) -> None:
         f = self.assertFlag("Contratação PJ. Horário das 9h às 18h.", "attention")
-        self.assertEqual(f["message"], "A vaga é PJ, mas pede horário fixo, que é uma característica de CLT.")
+        self.assertEqual(f["message"], "A vaga é PJ e menciona horário fixo, comum em contratos CLT. Leia o trecho antes de decidir.")
         self.assertFlag("Modelo PJ com dedicação exclusiva ao projeto.", "attention")
         self.assertFlag("Contrato PJ, subordinado ao gerente de TI.", "attention")
         f = self.assertFlag("Vaga PJ. Segunda a sexta, das 8h às 17h, com dedicação exclusiva.", "strong")
-        self.assertIn("que são características de CLT", f["message"])
+        self.assertEqual(f["message"], "A vaga é PJ e menciona horário fixo e dedicação exclusiva, comuns em contratos "
+                         "CLT. Leia o trecho antes de decidir.")
         f = self.assertFlag("Pessoa jurídica. É preciso bater ponto todos os dias.", "strong")
         self.assertEqual(self.highlighted(f), "bater ponto")
 
@@ -176,7 +177,8 @@ class TestPagamentoAntecipado(RuleAssertions):
 
     def test_positive(self) -> None:
         f = self.assertFlag("Há uma taxa de inscrição de R$ 50.", "strong")
-        self.assertEqual(f["message"], "A vaga pede pagamento do candidato: 'taxa de inscrição'.")
+        self.assertEqual(f["message"], "A vaga menciona pagamento do candidato: 'taxa de inscrição'. "
+                         "Leia o trecho antes de decidir.")
         self.assertFlag("O candidato precisa pagar o curso de formação antes de começar.", "strong")
         self.assertFlag("Faça um Pix de R$ 30 para garantir a vaga.", "strong")
         self.assertFlag("Curso obrigatório pago para todos os candidatos.", "strong")
@@ -196,7 +198,7 @@ class TestDadosSensiveis(RuleAssertions):
 
     def test_positive(self) -> None:
         f = self.assertFlag("Envie seu currículo junto com CPF e RG para análise.", "strong")
-        self.assertEqual(f["message"], "A vaga pede CPF e RG antes da entrevista.")
+        self.assertEqual(f["message"], "A vaga menciona CPF e RG na candidatura. Leia o trecho antes de decidir.")
         self.assertEqual(self.highlighted(f), "CPF")
         self.assertFlag("Informe seus dados bancários no formulário.", "strong")
         self.assertFlag("Mande uma foto e a data de nascimento.", "attention")
@@ -217,9 +219,9 @@ class TestContatoInformal(RuleAssertions):
 
     def test_positive(self) -> None:
         f = self.assertFlag("Mande seu currículo pelo WhatsApp.", "attention")
-        self.assertEqual(f["message"], "A candidatura é por WhatsApp, não por canal da empresa.")
+        self.assertEqual(f["message"], "A vaga menciona contato por WhatsApp. Leia o trecho antes de decidir.")
         f = self.assertFlag("Envie o currículo para recrutamento.acme@gmail.com", "attention")
-        self.assertEqual(f["message"], "A candidatura é por e-mail pessoal (gmail.com), não por canal da empresa.")
+        self.assertEqual(f["message"], "A vaga menciona e-mail pessoal (gmail.com). Leia o trecho antes de decidir.")
         self.assertEqual(self.highlighted(f), "recrutamento.acme@gmail.com")
         self.assertFlag("Currículos para (11) 98765-4321.", "attention")
         self.assertFlag("Candidate-se pelo zap.")
@@ -326,7 +328,8 @@ class TestComissaoSemFixo(RuleAssertions):
 
     def test_positive(self) -> None:
         f = self.assertFlag("Remuneração 100% comissão sobre vendas.", "strong")
-        self.assertEqual(f["message"], "A remuneração é só comissão: '100% comissão'.")
+        self.assertEqual(f["message"], "A vaga menciona remuneração só por comissão: '100% comissão'. "
+                         "Leia o trecho antes de decidir.")
         self.assertFlag("Ganhos apenas por comissão.", "strong")
         self.assertFlag("Vaga sem salário fixo, ganhos por performance.", "strong")
         f = self.assertFlag("Ganhos por comissão nas vendas.", "attention")
@@ -372,6 +375,68 @@ class TestSentenceNegation(unittest.TestCase):
         self.assertSome("Não é necessário experiência, envie CPF junto com o currículo.", ds)
         self.assertSome("Não esqueça de enviar o CPF junto com o currículo.", ds)
 
+    def test_negation_does_not_hide_new_request(self) -> None:
+        pj, ds = "pj_com_cara_de_clt", "dados_sensiveis_antecipados"
+        for text in (
+            "Sem experiência? Envie seu CPF e RG pelo formulário.",
+            "Sem experiência! Envie CPF.",
+            "Sem experiência, envie seu CPF.",
+            "Sem experiência envie seu CPF.",
+            "Sem experiência\nEnvie seu CPF pelo formulário.",
+            "Não é necessário experiência, envie CPF e foto.",
+            "Não envie foto, envie CPF.",
+            "Não exigimos experiência, envie CPF, RG ou CNH.",
+            "Não é necessário experiência e é preciso enviar CPF.",
+        ):
+            self.assertSome(text, ds)
+        found = rule("Não é necessário experiência, envie CPF e foto.", ds)
+        self.assertEqual(found["severity"], "strong")
+        for text in (
+            "Contratação PJ, sem exigência de diploma, das 9h às 18h, segunda a sexta.",
+            "Contratação PJ, sem exigência de diploma, horário fixo.",
+            "Contratação PJ, sem exigência de diploma, com dedicação exclusiva.",
+            "Contratação PJ, sem exclusividade, horário fixo das 9h às 18h.",
+            "Contratação PJ, sem diploma, segunda a sexta, das 9h às 18h.",
+            "Contratação PJ\n- Sem exigência de diploma\n- Horário fixo",
+            "Contratação PJ\nSem exigência de diploma\nHorário fixo",
+            "Contratação PJ. Não exigimos diploma, dedicação exclusiva é obrigatória.",
+            "Contratação PJ. Não é necessário diploma e exigimos dedicação exclusiva.",
+            "Contratação PJ. Exigimos dedicação exclusiva.",
+        ):
+            self.assertSome(text, pj)
+
+    def test_negated_lists_stay_negated(self) -> None:
+        pj, ds = "pj_com_cara_de_clt", "dados_sensiveis_antecipados"
+        for text in (
+            "Não pedimos CPF, RG ou foto.",
+            "Não pedimos CPF, RG ou foto no currículo.",
+            "Não pedimos CPF, RG e foto no currículo.",
+            "Não pedimos que você envie CPF, RG ou foto.",
+            "Não envie CPF, RG ou foto no currículo.",
+            "Não é necessário enviar CPF, anexar RG ou mandar foto.",
+            "Jamais solicitamos que envie CPF.",
+            "Em nenhum momento pedimos que informe senha ou CPF.",
+        ):
+            self.assertNone(text, ds)
+        for text in (
+            "Contratação PJ. Não há exigência de exclusividade, horário fixo ou subordinação.",
+            "Contratação PJ. Não há exigência de exclusividade, horário fixo ou subordinado a gestor.",
+            "Contratação PJ, sem exigência de exclusividade, horário fixo ou controle de ponto.",
+            "Contratação PJ, sem exclusividade, horário fixo ou controle de ponto.",
+            "Contrato PJ sem horário fixo nem exclusividade.",
+            "Contratação PJ. Não há exigência\nde dedicação exclusiva.",  # linha só quebrada no meio da frase
+        ):
+            self.assertNone(text, pj)
+
+    def test_rules_revision_is_part_of_cache_key(self) -> None:
+        from unittest.mock import patch
+
+        from job_agent import red_flags
+
+        before = red_flags._cache_key(job("x"), NOT_REPORTED, TODAY)
+        with patch.object(red_flags, "RED_FLAGS_RULES_REVISION", red_flags.RED_FLAGS_RULES_REVISION + 1):
+            self.assertNotEqual(red_flags._cache_key(job("x"), NOT_REPORTED, TODAY), before)
+
     def test_other_rules_with_phrase_negation(self) -> None:
         self.assertNone("Não existe qualquer cobrança de taxa de inscrição.", "pagamento_antecipado")
         self.assertSome("Existe uma taxa de inscrição.", "pagamento_antecipado")
@@ -379,6 +444,196 @@ class TestSentenceNegation(unittest.TestCase):
         self.assertSome("Remuneração 100% comissão.", "comissao_sem_fixo")
         self.assertNone("Não aceitamos currículo pelo WhatsApp. Mande seu currículo pelo nosso site.", "contato_informal")
         self.assertSome("Mande seu currículo pelo WhatsApp.", "contato_informal")
+
+
+class TestNegationScope(unittest.TestCase):
+    """Verbos negados e negação posterior ("X não é obrigatório"): só para o próprio sujeito, na mesma oração."""
+
+    def test_negated_must_not_fire(self) -> None:
+        for rule_id, text in (
+            ("pagamento_antecipado", "Nós não realizamos cobrança de taxa de inscrição."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Não trabalhamos com horário fixo nem controle de jornada."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Não praticamos horário fixo nem controle de ponto."),
+            ("pj_com_cara_de_clt", "Contrato PJ. O prestador não terá subordinação a gestores nem dedicação exclusiva."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Não terá subordinado a gestores nem dedicação exclusiva."),
+            ("pj_com_cara_de_clt", "Contrato PJ. A exclusividade não é exigida."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Dedicação exclusiva não é obrigatória."),
+            ("contato_informal", "Não envie currículo pelo WhatsApp; use apenas a plataforma."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Horário fixo não será exigido."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Exclusividade ou horário fixo não são exigidos."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Exclusividade, horário fixo e controle de ponto não são exigidos."),
+            ("contato_informal", "Não realizamos contato pelo WhatsApp para envio de currículos."),
+            ("pagamento_antecipado", "Não cobramos taxa de inscrição nem curso pago."),
+        ):
+            with self.subTest(text):
+                self.assertIsNone(rule(text, rule_id))
+
+    def test_other_subject_must_still_fire(self) -> None:
+        for rule_id, text in (
+            ("pj_com_cara_de_clt", "Contrato PJ. Dedicação exclusiva é obrigatória, o inglês não é exigido."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Exclusividade exigida. Inglês não é obrigatório."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Não trabalhamos com contratação em carteira, mas há controle de ponto e dedicação exclusiva."),
+            ("contato_informal", "Não envie pelo site, envie pelo WhatsApp."),
+            ("contato_informal", "Não envie currículo pelo site, envie pelo WhatsApp."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Dedicação exclusiva e inglês não é exigido."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Dedicação exclusiva; inglês não é obrigatório."),
+            ("pj_com_cara_de_clt", "Contrato PJ, dedicação exclusiva, inglês não é obrigatório."),
+            ("pj_com_cara_de_clt", "Contrato PJ com dedicação exclusiva e o inglês não é exigido."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Dedicação exclusiva, experiência não é necessária."),
+            ("dados_sensiveis_antecipados", "Envie CPF e RG, foto não é necessária."),
+            ("dados_sensiveis_antecipados", "Envie seu CPF no currículo. Foto não é obrigatória."),
+            ("dados_sensiveis_antecipados", "Envie CPF, o RG não é obrigatório."),
+            ("dados_sensiveis_antecipados", "Envie CPF. Não é opcional."),
+            ("dados_sensiveis_antecipados", "O envio de CPF no currículo não é opcional."),
+            ("contato_informal", "Mande currículo pelo WhatsApp, carta não é necessária."),
+            ("pagamento_antecipado", "Taxa de inscrição de R$ 20, experiência não é necessária."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Dedicação exclusiva não é negociável."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Horário fixo das 9h às 18h e experiência não é exigida."),
+            ("contato_informal", "Não trabalhamos com plataformas, mande currículo pelo WhatsApp."),
+            ("pj_com_cara_de_clt", "Contrato PJ. Não trabalhamos com home office, horário fixo das 9h às 18h."),
+            ("dados_sensiveis_antecipados", "Envie CPF e foto, que não é obrigatória."),
+            ("contato_informal", "Não usamos plataforma e envie o currículo pelo WhatsApp."),
+            ("contato_informal", "Envie o currículo pelo WhatsApp, não por e-mail."),
+        ):
+            with self.subTest(text):
+                self.assertIsNotNone(rule(text, rule_id))
+
+    def test_posterior_negation_never_hides_strong_alerts(self) -> None:
+        for rule_id, text in (
+            ("pagamento_antecipado", "Para garantir a vaga, faça um PIX de R$ 50 (não é aceito boleto)."),
+            ("pagamento_antecipado", "Para participar, pague a taxa de inscrição de R$ 50 não é aceito cartão."),
+            ("dados_sensiveis_antecipados", "Necessário anexar CPF no currículo não é permitido atraso."),
+            ("dados_sensiveis_antecipados", "O candidato deve informar CPF no currículo (não é aceito após sexta)."),
+            ("pj_com_cara_de_clt", "Vaga PJ. Obrigatório bater ponto no sistema não é permitido atraso."),
+            ("comissao_sem_fixo", "Remuneração 100% comissão por vendas (não é permitido desconto)."),
+            ("pj_com_cara_de_clt", "Vaga PJ. Obrigatório bater ponto, diploma não é exigido."),
+            ("pj_com_cara_de_clt", "Vaga PJ. Bater ponto não é permitido atraso."),
+            ("pj_com_cara_de_clt", "Vaga PJ. Bater ponto não é obrigatório apenas no sábado."),
+            ("pj_com_cara_de_clt", "Vaga PJ. Bater ponto não é obrigatório, só no sábado."),
+            ("pj_com_cara_de_clt", "Vaga PJ. Exigimos dedicação exclusiva não é obrigatória."),
+        ):
+            with self.subTest(text):
+                self.assertEqual((rule(text, rule_id) or {}).get("severity"),
+                                 "attention" if "exclusiva" in text else "strong")
+
+    def test_negation_before_request_does_not_hide_it(self) -> None:
+        for rule_id, text in (
+            ("pagamento_antecipado", "Não cobramos nada, apenas pague a taxa de inscrição de R$ 50."),
+            ("dados_sensiveis_antecipados", "Não é golpe: envie CPF e RG."),
+            ("pagamento_antecipado", "Não realizamos entrevista sem antes receber o PIX da inscrição."),
+            ("dados_sensiveis_antecipados", "Não é golpe, envie CPF e RG."),
+            ("pagamento_antecipado", "Não perca tempo, pague a taxa de inscrição."),
+            ("pagamento_antecipado", "Não deixe de pagar a taxa de inscrição."),
+            ("pagamento_antecipado", "Não esqueça de pagar a taxa de inscrição."),
+            ("pagamento_antecipado", "Não há cobrança, só a taxa de inscrição."),
+            ("pagamento_antecipado", "Não cobramos nada além da taxa de inscrição."),
+            ("pagamento_antecipado", "Não cobramos nada exceto a taxa de inscrição."),
+            ("pagamento_antecipado", "Não cobramos mensalidade, pague a taxa de inscrição."),
+            ("pagamento_antecipado", "Não cobramos mensalidade e a taxa de inscrição é de R$ 50."),
+            ("pagamento_antecipado", "Não aceitamos candidato sem taxa de inscrição paga."),
+            ("dados_sensiveis_antecipados", "Não aceitamos inscrição sem CPF no currículo."),
+            ("dados_sensiveis_antecipados", "Sem CPF no currículo não avaliamos."),
+            ("pagamento_antecipado", "Sem pagar a taxa de inscrição, a candidatura é cancelada."),
+            ("dados_sensiveis_antecipados", "Nenhum candidato será chamado sem enviar CPF e RG."),
+            ("dados_sensiveis_antecipados", "Candidatos que não enviarem CPF no currículo serão eliminados."),
+            ("dados_sensiveis_antecipados", "Não avaliamos quem não envia CPF junto com o currículo."),
+            ("pagamento_antecipado", "Não realizamos entrevista antes do PIX da inscrição."),
+            ("pagamento_antecipado", "Não é necessário experiência, basta o PIX da inscrição."),
+            ("pagamento_antecipado", "Não é necessário experiência, faça um PIX para garantir a vaga."),
+            ("pagamento_antecipado", "Não é necessário experiência (faça um PIX para garantir a vaga)."),
+            ("dados_sensiveis_antecipados", "Não exigimos experiência (envie CPF e RG)."),
+            ("pagamento_antecipado", "Sem experiência (taxa de inscrição de R$ 20)."),
+            ("pagamento_antecipado", "Dispensa experiência, pague a taxa de inscrição."),
+            ("comissao_sem_fixo", "Não temos salário, remuneração 100% comissão."),
+            ("comissao_sem_fixo", "Não há salário fixo, remuneração 100% comissão."),
+            ("comissao_sem_fixo", "Não existe salário, remuneração somente comissão."),
+            ("comissao_sem_fixo", "Não oferecemos benefícios, remuneração apenas comissão."),
+            ("comissao_sem_fixo", "Não trabalhamos com salário: 100% comissão."),
+            ("comissao_sem_fixo", "Não trabalhamos com salário, 100% comissão."),
+            ("comissao_sem_fixo", "Não trabalhamos com salário e sim 100% comissão."),
+            ("pj_com_cara_de_clt", "Vaga PJ. Não há atraso tolerado, bater ponto."),
+            ("pj_com_cara_de_clt", "Vaga PJ. Não é permitido deixar de bater ponto."),
+            ("pj_com_cara_de_clt", "Vaga PJ. Não é permitido trabalhar sem bater ponto."),
+            ("pj_com_cara_de_clt", "Vaga PJ. Não toleramos atraso no registro de ponto."),
+            ("pj_com_cara_de_clt", "Vaga PJ. Não abrimos mão de controle de ponto."),
+            ("pj_com_cara_de_clt", "Vaga PJ. Não há flexibilidade, controle de ponto."),
+            ("dados_sensiveis_antecipados", "Não receberá resposta se não enviar CPF no currículo."),
+            ("dados_sensiveis_antecipados", "Não é opcional enviar CPF no currículo."),
+            ("pagamento_antecipado", "Não cobramos pelo curso mas pague a taxa de inscrição."),
+            ("dados_sensiveis_antecipados", "Não é obrigatório diploma porém envie CPF no currículo."),
+            ("pagamento_antecipado", "Não há custo e o candidato paga a taxa de inscrição."),
+            ("pagamento_antecipado", "Não se trata de golpe e a taxa de inscrição é devolvida."),
+            ("pagamento_antecipado", "Nunca pedimos dinheiro, só um PIX para garantir a vaga."),
+            ("pagamento_antecipado", "Jamais cobramos, mas faça PIX para garantir a vaga."),
+            ("pagamento_antecipado", "Não exigimos nada e cobramos taxa de inscrição."),
+            ("pagamento_antecipado", "Sem burocracia e taxa de inscrição de R$ 10."),
+            ("pagamento_antecipado", "Não exigimos diploma ou taxa de inscrição antiga, pague um curso pago."),
+            ("comissao_sem_fixo", "Sem salário e 100% comissão."),
+            ("dados_sensiveis_antecipados", "Não pedimos RG e sim CPF no currículo."),
+            ("dados_sensiveis_antecipados", "Não exigimos nada (envie CPF)."),
+        ):
+            with self.subTest(text):
+                self.assertIsNotNone(rule(text, rule_id))
+
+    def test_accepted_false_positives_show_the_excerpt(self) -> None:
+        """Decisão de produto (revisão 4): na dúvida, o alerta aparece com o trecho."""
+        for rule_id, severity, text in (
+            ("dados_sensiveis_antecipados", "attention", "O envio de foto é opcional e não deve ser feito no currículo."),
+            ("dados_sensiveis_antecipados", "strong", "O envio de CPF no currículo não é necessário."),
+            ("dados_sensiveis_antecipados", "strong", "Enviar CPF no currículo não é obrigatório."),
+            ("pagamento_antecipado", "strong", "Taxa de inscrição não é cobrada."),
+            ("pj_com_cara_de_clt", "attention", "Contrato PJ. Dedicação exclusiva ao projeto não é necessária."),
+            ("dados_sensiveis_antecipados", "strong", "Não pedimos documentos (CPF, RG) no currículo."),
+            ("pagamento_antecipado", "strong", "Não cobramos nenhum valor (taxa de inscrição, curso pago)."),
+        ):
+            filler = "Trabalho remoto com Python e bancos de dados. " * 12
+            for description in (text, f"{filler}Contrato PJ. {text} {filler}"):
+                with self.subTest(description[:80] + text):
+                    found = rule(description, rule_id) or {}
+                    self.assertEqual(found.get("severity"), severity)
+                    self.assertIn(text.removeprefix("Contrato PJ. "), found["evidence"]["text"], "negação inteira no trecho")
+                    self.assertTrue(found["message"].endswith("Leia o trecho antes de decidir."))
+
+    def test_mention_texts_never_state_a_demand(self) -> None:
+        import re as _re
+
+        cases = {
+            "pagamento_antecipado": ("Há uma taxa de inscrição de R$ 50.", "Taxa de inscrição não é cobrada.",
+                                     "Faça um Pix para garantir a vaga.", "O candidato deve adquirir o kit."),
+            "dados_sensiveis_antecipados": ("Envie CPF.", "Envie CPF, RG e CNH.", "Mande uma foto.",
+                                            "Informe seus dados bancários."),
+            "pj_com_cara_de_clt": ("Contrato PJ, bater ponto.", "Contrato PJ, horário fixo e dedicação exclusiva.",
+                                   "Contrato PJ, subordinado ao gerente."),
+        }
+        for rule_id, texts in cases.items():
+            for text in texts:
+                with self.subTest(text):
+                    f = rule(text, rule_id)
+                    shown = f"{f['label']} {f['message']}"
+                    self.assertIsNone(_re.search(r"pede|exige|antes da entrevista", shown, _re.IGNORECASE), shown)
+                    self.assertIn("menciona", f["message"])
+        self.assertEqual(rule("Envie CPF.", "dados_sensiveis_antecipados")["message"],
+                         "A vaga menciona CPF na candidatura. Leia o trecho antes de decidir.")
+
+    def test_contact_and_commission_texts_only_mention(self) -> None:
+        for rule_id, text in (
+            ("contato_informal", "Candidatura por WhatsApp não é aceita."),
+            ("contato_informal", "Não envie para rh.vagas@gmail.com, esse e-mail é golpe."),
+            ("comissao_sem_fixo", "Remuneração 100% comissão não é o nosso modelo: pagamos fixo."),
+        ):
+            with self.subTest(text):
+                f = rule(text, rule_id)
+                self.assertIsNotNone(f)
+                shown = f"{f['label']} {f['message']}"
+                self.assertNotIn("é por", shown)
+                self.assertNotIn("é só", shown)
+                self.assertTrue(f["message"].startswith("A vaga menciona "), shown)
+                self.assertTrue(f["message"].endswith("Leia o trecho antes de decidir."), shown)
+                self.assertIn(text, f["evidence"]["text"], "negação visível no trecho")
+
+    def test_clt_and_pj_together_keep_regime_unknown(self) -> None:
+        text = "Contrato PJ. Não trabalhamos com CLT, mas há controle de ponto e dedicação exclusiva."
+        self.assertIsNone(rule(text, "pj_com_cara_de_clt"), "regime nao_informado: decisão de detect_regime")
 
 
 class TestStacksOverlap(unittest.TestCase):
@@ -550,6 +805,8 @@ class TestEngine(unittest.TestCase):
 
     def test_adversarial_inputs_are_fast(self) -> None:
         payloads = ("a" * RED_FLAGS_MAX_CHARS, "9" * RED_FLAGS_MAX_CHARS, " " * RED_FLAGS_MAX_CHARS,
+                    "\n" * RED_FLAGS_MAX_CHARS, "nao pedimos cpf, " * 1200, "cpf no curriculo nao " * 900,
+                    "PJ " + "exclusividade, " * 1300, "PJ " + "horario fixo e " * 1300, "( sem cpf ) " * 1600,
                     "comissao " * 2500, "cpf envie " * 2000, "x@gmail.com " * 1700, "PJ das 9h às 18h " * 1200)
         for payload in payloads:
             start = time.perf_counter()

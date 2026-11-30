@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import { NoteDrafts } from "../../noteDrafts";
 import type { KarreiraState } from "../../useKarreira";
 import type { ApplicationKit, AiProviderStatus, AiProvidersResponse, Job, Profile, PublicSettings, SalaryInfo, TrackInfo } from "../../types";
 
@@ -116,6 +117,7 @@ export function makeKarreiraState(overrides: Partial<KarreiraState> = {}): Karre
     selectedJob: job,
     detailOpen: false,
     setDetailOpen: vi.fn(),
+    closeDetail: vi.fn(),
     activeStatus: "",
     setActiveStatus: vi.fn(),
     query: "",
@@ -160,6 +162,7 @@ export function makeKarreiraState(overrides: Partial<KarreiraState> = {}): Karre
     handleChangeJobStatus: vi.fn().mockResolvedValue(undefined),
     handleReorderKanban: vi.fn().mockResolvedValue(undefined),
     handleSaveNotes: vi.fn().mockResolvedValue(undefined),
+    noteDrafts: new NoteDrafts(() => undefined),
     handleAnalyzeAi: vi.fn().mockResolvedValue(undefined),
     handleDeleteJob: vi.fn().mockResolvedValue(undefined),
     handlePruneJobs: vi.fn().mockResolvedValue(undefined),
@@ -331,8 +334,8 @@ export const flaggedJob: Job = {
       {
         id: "dados_sensiveis_antecipados",
         severity: "strong",
-        label: "Pede dados sensíveis antes da entrevista",
-        message: "A vaga pede CPF antes da entrevista.",
+        label: "Menciona dados sensíveis na candidatura",
+        message: "A vaga menciona CPF e RG na candidatura. Leia o trecho antes de decidir.",
         evidence: {
           field: "description",
           text: "Envie seu currículo junto com CPF e RG para análise.",

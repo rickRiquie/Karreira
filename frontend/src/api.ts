@@ -21,6 +21,9 @@ interface FetchOptions extends RequestInit {
   timeoutMs?: number;
 }
 
+export const NETWORK_ERROR =
+  "Sem conexão com o servidor local do Karreira. Confira se ele está aberto e tente de novo.";
+
 /** Erro HTTP com status e corpo (ex.: 409 do pacote com edições, 429 de frequência). */
 export class ApiError extends Error {
   status: number;
@@ -39,6 +42,7 @@ export async function apiFetch<T>(url: string, options: FetchOptions = {}): Prom
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
   let res: Response;
+  let rawText: string;
   try {
     res = await fetch(url, {
       headers: {
@@ -49,16 +53,18 @@ export async function apiFetch<T>(url: string, options: FetchOptions = {}): Prom
       signal: controller.signal,
       ...rest,
     });
+    rawText = await res.text();
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
       throw new Error("Tempo limite excedido ao aguardar resposta do servidor.");
     }
+    // fetch sinaliza queda de rede com TypeError e texto em inglês do navegador ("Failed to fetch")
+    if (err instanceof TypeError) throw new Error(NETWORK_ERROR);
     throw err;
   } finally {
     window.clearTimeout(timer);
   }
 
-  const rawText = await res.text();
   let parsed: Record<string, unknown> = {};
   try {
     parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};

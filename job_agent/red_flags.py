@@ -35,7 +35,10 @@ EVIDENCE_MAX_CHARS = 160
 PUBLISHED_AT_MAX_CHARS = 200
 MAX_MATCHES_PER_PATTERN = 40  # teto de achados examinados por regex: texto repetitivo não vira custo quadrático
 
-RED_FLAGS_VERSION = 1
+RED_FLAGS_VERSION = 1  # contrato com o front
+RED_FLAGS_RULES_REVISION = 7  # suba ao mudar regra: invalida o cache sem mudar o contrato
+# Regras que podem acertar um trecho negado: o texto descreve a menção e manda ler, sem afirmar exigência.
+READ_EXCERPT_HINT = "Leia o trecho antes de decidir."
 SEVERITIES = ("attention", "strong")
 RED_FLAG_RULES: tuple[str, ...] = (
     "pj_com_cara_de_clt",
@@ -50,34 +53,37 @@ RED_FLAG_RULES: tuple[str, ...] = (
     "comissao_sem_fixo",
 )
 RED_FLAG_LABELS: dict[str, str] = {
-    "pj_com_cara_de_clt": "PJ com características de CLT",
+    "pj_com_cara_de_clt": "PJ com menção a regras de CLT",
     "salario_a_combinar": "Salário a combinar",
     "senioridade_incoerente": "Experiência acima do nível da vaga",
     "excesso_de_stacks": "Muitas tecnologias pedidas",
-    "pagamento_antecipado": "Pede pagamento do candidato",
-    "dados_sensiveis_antecipados": "Pede dados sensíveis antes da entrevista",
-    "contato_informal": "Candidatura por canal informal",
+    "pagamento_antecipado": "Menciona pagamento do candidato",
+    "dados_sensiveis_antecipados": "Menciona dados sensíveis na candidatura",
+    "contato_informal": "Menciona canal informal",
     "vaga_antiga": "Vaga antiga",
     "possivel_republicacao": "Possível republicação",
-    "comissao_sem_fixo": "Comissão sem salário fixo",
+    "comissao_sem_fixo": "Menciona comissão na remuneração",
 }
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _NEGATIONS = frozenset({"nao", "sem", "nunca", "jamais", "nenhum", "nenhuma", "isento", "isenta"})
 _SENTENCE_SEP_RE = re.compile(r"[.;!?\n•|]")
-# Negação de frase ("não há exigência de", "não pedimos que", "sem necessidade de", "dispensa"): vale na mesma
-# frase, até NEGATION_WINDOW_CHARS antes do achado, sem cruzar ponto final, ":" nem "mas/porém".
+# Negação: vale na mesma oração, até NEGATION_WINDOW_CHARS antes do achado, sem cruzar pontuação final, ":",
+# travessão, quebra de linha nem "mas/porém". Depois de vírgula, só alcança o achado se for lista negada.
 NEGATION_WINDOW_CHARS = 90
-_CLAUSE_BREAK_RE = re.compile(r"[.;!?\n•|:]|\b(?:mas|porem|contudo|entretanto|todavia)\b")
+_CLAUSE_BREAK_RE = re.compile(r"[.;!?\n•|:()]|\s[-–—*]\s|\b(?:mas|porem|contudo|entretanto|todavia)\b")
 _PHRASE_NEGATION_RE = re.compile(
     r"\bnao\s{1,3}(?:ha|existe|existira|havera|teremos|temos)\s{1,3}(?:(?:qualquer|nenhuma?)\s{1,3})?"
     r"(?:exigencia|necessidade|obrigatoriedade|obrigacao|requisito|cobranca)"
     r"|\bnao\s{1,3}(?:pedimos|solicitamos|exigimos|requeremos|cobramos|precisamos|aceitamos"
     r"|e\s{1,3}(?:necessari[oa]|obrigatori[oa]|precis[oa]|exigid[oa])|sera\s{1,3}(?:necessari[oa]|exigid[oa])"
     r"|precisa|e\s{1,3}preciso)\b"
+    r"|\b(?:nunca|jamais|em\s{1,3}nenhum\s{1,3}momento)\s{1,3}(?:pedimos|solicitamos|exigimos|cobramos)\b"
     r"|\bsem\s{1,3}(?:(?:qualquer|nenhuma?)\s{1,3})?(?:exigencia|necessidade|obrigatoriedade|obrigacao|cobranca)\b"
-    r"|\bdispensa(?:mos|d[oa]s?)?\b|\bnao\s{1,3}e\s{1,3}(?:um\s{1,3})?requisito\b"
+    r"|(?<!nao )\bdispensa(?:mos|d[oa]s?)?\b|\bnao\s{1,3}e\s{1,3}(?:um\s{1,3})?requisito\b"
+    r"|(?P<weak>\bnao\s{1,3}(?:trabalhamos\s{1,3}com|praticamos|adotamos|utilizamos|realizamos|fazemos|efetuamos"
+    r"|tera|terao|havera)\b)"
 )
 
 
@@ -111,29 +117,157 @@ def _matches(pattern: re.Pattern[str], text: str) -> Iterable[re.Match[str]]:
     return islice(pattern.finditer(text), MAX_MATCHES_PER_PATTERN)
 
 
-_RENEWED_REQUEST_RE = re.compile(
-    r"\b(?:envie|mande|informe|anexe|encaminhe|basta|exigimos|pedimos|solicitamos|obrigatori[oa]|necessari[oa])\b"
+_BARE_NEGATION_RE = re.compile(
+    r"\b(?:" + "|".join(sorted(_NEGATIONS)) + r")\b"
+    r"(?!\s{1,3}(?:esquec|deix|so\b|somente\b|apenas\b|dispens|abr\w{1,6}\s{1,3}mao|e\s{1,3}(?:opcional|facultativ)))"
 )
+WEAK_NEGATION_MAX_WORDS = 4  # "não realizamos contato pelo WhatsApp", "não envie currículo pelo WhatsApp"
+BARE_NEGATION_MAX_WORDS = 2  # palavras entre a negação simples e o achado ("não cobramos a taxa")
+LIST_ITEM_MAX_WORDS = 4
+_IMPERATIVE = r"(?:envi[ae]m?|mand[ae]m?|inform[ae]m?|anex[ae]m?|encaminh[ae]m?|apresent[ae]m?|cham[ae]m?|basta|paguem?|facam?|depositem?)"
+_IMPERATIVE_RE = re.compile(rf"\b{_IMPERATIVE}\b")
+# Pedido novo depois da negação: "..., envie CPF", "e exigimos dedicação", "CPF é obrigatório".
+_RENEWED_REQUEST_RE = re.compile(
+    rf"(?<!\bque )(?<!\bque voce )(?<!\bque o candidato )\b{_IMPERATIVE}\b"
+    r"|\be\s{1,3}(?:e\s{1,3})?(?:preciso|deve[mr]?|sim)\b|\bso\b"
+    r"|\b(?:exigimos|pedimos|solicitamos|requeremos|cobramos|obrigatori[oa]s?|necessari[oa]s?|apenas|somente)\b"
+    r"|\b(?:alem\s{1,3}d|exceto|salvo|senao|a\s{1,3}nao\s{1,3}ser|antes\s{1,3}d|enquanto)"
+)
+# "não aceitamos currículo SEM foto": dupla negação é exigência.
+_OUTER_NEGATION_RE = re.compile(r"\b(?:nao|nunca|jamais|nenhum|nenhuma)\b")
+_NOT_IS_RE = re.compile(r"\bnao\s{1,3}e\b")
+_AND_RE = re.compile(r"\be\b")
+# "se/quem/caso não enviar CPF": condição, não dispensa.
+_CONDITION_RE = re.compile(r"\b(?:se|caso|quem)\s{1,3}(?:(?:voce|o\s{1,3}candidato|a\s{1,3}pessoa)\s{1,3})?$")
+# "sem CPF não avaliamos", "que não enviarem CPF serão eliminados": a falta do dado elimina o candidato.
+_CONSEQUENCE_RE = re.compile(
+    r"\b(?:cancelad|eliminad|desclassific|desconsiderad|descartad|reprovad|excluid)"
+    r"|\bnao\s{1,3}(?:sera(?:o)?\s{1,3})?(?:avali|analis|aceit|consider|chama|contrat|convoca|particip|prossegu|avanc)"
+)
+# "... e a taxa de inscrição é de R$ 50": o achado é sujeito de uma afirmação.
+_AFFIRMED_AFTER_RE = re.compile(
+    r"\s{0,3}(?:(?:e|sera)\s{1,3}(?:de\s{1,3}r\$|r\$|obrigatori|exigid|necessari|cobrad)|custa\b|deve\s{1,3}ser\b)"
+)
+_AFTER_REQUIRED_RE = re.compile(
+    r"^[^,]{0,40}\b(?:e|sao|sera|serao|fica|ficam)\s{1,3}(?:obrigatori|necessari|exigid)|^[^,]{0,40}\bdeve(?:m|ra|rao)?\b"
+)
+_INFINITIVE_REQUEST_RE = re.compile(r"\b(?:enviar|mandar|informar|anexar|encaminhar|apresentar)\b")
+_SEGMENT_SPLIT_RE = re.compile(r",|\be\s{1,3}(?=com\b)")
+_NEW_ADJUNCT_RE = re.compile(r"^\s{0,3}(?:com|das|de\s{1,3}(?:segunda|\d)|segunda|em\s{1,3}regime|no\s{1,3}regime|para)\b")
+_LIST_HEAD_RE = re.compile(
+    r"exclusiv|horario|\bponto\b|jornada|subordin|\bcpf\b|\brg\b|\bcnh\b|bancari|\bsenha|\bfotos?\b|fotografia|selfie"
+    r"|nascimento|estado\s{1,3}civil|\btaxa|deposito|\bpix\b|whats|\bzap\b|comiss"
+)
+_LIST_CONJ_BEFORE_RE = re.compile(r"\b(ou|nem|e)\s{1,3}(?:(?:o|a|os|as|de|do|da|um|uma|seu|sua)\s{1,3}){0,2}$")
+_LIST_CONJ_AFTER_RE = re.compile(r"\b(ou|nem|e)\b")
 
 
-def _negated(folded: str, start: int, *, phrase: bool = True) -> bool:
-    """Negação em até 3 palavras antes ("sem foto") ou, com phrase=True, construção negativa na mesma oração."""
-    words = _WORD_RE.findall(folded[max(0, start - 40) : start])[-3:]
-    for i, w in enumerate(words):
-        # "não esqueça de enviar" / "não deixe de enviar" reforçam o pedido: não são negação.
-        if w in _NEGATIONS and not (i + 1 < len(words) and words[i + 1].startswith(("esquec", "deix"))):
-            return True
-    if not phrase:
+def _last_negation(clause: str) -> tuple[str, int] | None:
+    """(tipo, fim) da última negação da oração: "verbal", "weak", "sem_frase", "nao" ou "sem"."""
+    last: tuple[str, int] | None = None
+    for m in _PHRASE_NEGATION_RE.finditer(clause):
+        kind = "weak" if m.group("weak") else "sem_frase" if m.group(0).startswith("sem") else "verbal"
+        last = (kind, m.end())
+    for m in _BARE_NEGATION_RE.finditer(clause):
+        if last is None or m.start() >= last[1]:
+            last = ("sem" if m.group(0) in ("sem", "isento", "isenta") else "nao", m.end())
+    return last
+
+
+def _in_negated_list(kind: str, segments: list[str], after: str) -> bool:
+    """Depois da vírgula, a negação só alcança itens nominais curtos coordenados ("CPF, RG ou foto")."""
+    head, rest = segments[0], segments[1:]
+    head_infinitive = _INFINITIVE_REQUEST_RE.search(head) is not None
+    for segment in rest:
+        if _NEW_ADJUNCT_RE.search(segment) or len(_WORD_RE.findall(segment)) > LIST_ITEM_MAX_WORDS:
+            return False
+        if _INFINITIVE_REQUEST_RE.search(segment) and not head_infinitive:
+            return False
+    if _AFTER_REQUIRED_RE.search(after):
         return False
-    clause = _CLAUSE_BREAK_RE.split(folded[max(0, start - NEGATION_WINDOW_CHARS) : start])[-1]
-    neg = None
-    for neg in _PHRASE_NEGATION_RE.finditer(clause):
+    conj = _LIST_CONJ_BEFORE_RE.search(rest[-1]) or _LIST_CONJ_AFTER_RE.search(after)
+    head_is_indicator = _LIST_HEAD_RE.search(head) is not None
+    if conj is None:
+        return kind == "verbal" and head_is_indicator  # "Não pedimos CPF, RG, foto."
+    if conj.group(1) in ("ou", "nem"):
+        return kind not in ("nao", "weak") or head_is_indicator
+    return kind == "verbal" or (kind != "sem" and head_is_indicator)
+
+
+_COORD_RE = re.compile(r",|\b(?:e|ou|nem)\b")
+def _contradicts_negation(kind: str, clause: str, after: str) -> bool:
+    """A oração usa a negação para EXIGIR o achado (dupla negação, condição ou eliminação)?"""
+    if kind not in ("nao", "sem", "sem_frase"):
+        return False
+    last = None
+    for last in _BARE_NEGATION_RE.finditer(clause):
         pass
-    if neg is None:
+    if last is None:
         return False
-    # "Não é necessário experiência, envie CPF": um novo pedido depois da vírgula anula a negação.
-    tail = clause[neg.end():]
-    return not any(_RENEWED_REQUEST_RE.search(part) for part in tail.split(",")[1:])
+    outer = clause[: last.start()]
+    if kind != "nao":  # só a negação do mesmo sintagma: depois da última vírgula e do último "e" (menos "não é")
+        same_phrase = _AND_RE.split(_NOT_IS_RE.sub("nao", outer.rpartition(",")[2]))[-1]
+        if _OUTER_NEGATION_RE.search(same_phrase):
+            return True
+    if kind == "nao" and _CONDITION_RE.search(outer):
+        return True
+    return _CONSEQUENCE_RE.search(after) is not None
+
+
+def _negated(folded: str, start: int, end: int | None = None, *, phrase: bool = True) -> bool:
+    """O achado está no sintagma (ou na lista) negado ANTES dele, na mesma oração? Na dúvida, False: o alerta aparece.
+
+    `end` permite ver o que segue o achado; phrase=False: só negação simples ("não envie"), para o verbo de pedido.
+    """
+    clause = _CLAUSE_BREAK_RE.split(folded[max(0, start - NEGATION_WINDOW_CHARS) : start])[-1]
+    negation = _last_negation(clause)
+    if negation is None:
+        return False
+    kind, neg_end = negation
+    bare = kind in ("nao", "sem")
+    if not (bare or phrase):
+        return False
+    tail = clause[neg_end:]
+    after = _CLAUSE_BREAK_RE.split(folded[start : start + NEGATION_WINDOW_CHARS])[0]
+    if _contradicts_negation(kind, clause, after) or (end is not None and _AFFIRMED_AFTER_RE.match(folded, end)):
+        return False
+    if kind in ("sem", "sem_frase") and _IMPERATIVE_RE.match(folded, start):
+        return False  # "sem experiência, envie ...": "sem" não nega um imperativo
+    # O verbo colado na negação é o próprio negado ("não envie foto"); daí em diante é pedido novo.
+    first = re.match(rf"\s{{1,3}}{_IMPERATIVE}\b", tail) if kind == "nao" else None
+    if _RENEWED_REQUEST_RE.search(tail[first.end() :] if first else tail):
+        return False
+    segments = _SEGMENT_SPLIT_RE.split(tail)
+    head = re.split(r"\b(?:ou|nem)\b", segments[0])[0]  # "sem horário fixo nem exclusividade": mede só o 1º item
+    max_words = WEAK_NEGATION_MAX_WORDS if kind == "weak" or first else BARE_NEGATION_MAX_WORDS
+    if (bare or kind == "weak") and len(_WORD_RE.findall(head)) > max_words:
+        return False
+    and_head = _AND_RE.split(tail.lstrip().removeprefix("e "))  # o "e " inicial é "é" sem acento ("não é ...")
+    if len(and_head) > 1 and "," not in and_head[0] and not _LIST_HEAD_RE.search(and_head[0]):
+        return False  # "sem burocracia e taxa de inscrição": o segundo item não herda a negação
+    if kind == "weak":
+        items = _COORD_RE.split(tail)  # "não trabalhamos com home office e dedicação": só lista de indicadores
+        if len(items) > 1 and not _LIST_HEAD_RE.search(items[0]):
+            return False
+    if len(segments) == 1:
+        return True
+    match_start = re.match(r"\S+(?:\s+\S+)?", folded[start : start + 40])
+    if match_start and _NEW_ADJUNCT_RE.search(match_start.group(0)):
+        return False  # ", das 9h às 18h": adjunto novo, fora da lista
+    return _in_negated_list(kind, segments, after)
+
+
+_NEW_LINE_RE = re.compile(r"\n(?=[ \t\r]{0,12}(?:\n|[-–—*•]|\d{1,2}[.)]|[A-ZÀ-Ú][a-zà-ú]))")
+
+
+def _negation_text(raw: Any, cleaned: str) -> str:
+    """Texto dobrado com as quebras de linha que abrem item ou frase (mesmos offsets do texto limpo)."""
+    if not isinstance(raw, str) or "\n" not in raw:
+        return _fold(cleaned)
+    marked = list(_clean(raw.replace("\n", "")))
+    for m in _NEW_LINE_RE.finditer("".join(marked).replace("", "\n")):
+        marked[m.start()] = "\n"
+    return _fold("".join(marked).replace("", " "))
 
 
 def _sentence_window(folded: str, start: int, end: int, size: int = 60) -> tuple[str, str]:
@@ -194,6 +328,7 @@ class _JobText:
         self.title = _clean(job.get("title"))
         self.fold_description = _fold(self.description)
         self.fold_salary = _fold(self.salary)
+        self.negation_text = _negation_text(job.get("description"), self.description)
 
 
 # ---------------------------------------------------------------- regras
@@ -211,6 +346,25 @@ _PJ_INDICATORS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("dedicação exclusiva", re.compile(r"\bdedicacao\s{1,3}exclusiva\b|\bexclusividade\b")),
     ("subordinação direta", re.compile(r"\bsubordinad[oa]s?\s{1,3}(?:a|ao|aos|as)\b")),
 )
+# Negação DEPOIS do achado, só nesta regra: "dedicação exclusiva não é obrigatória." O achado (ou uma lista só de
+# indicadores) é o sujeito, o predicado é de exigência e a oração termina ali. Fora disso, o alerta aparece.
+_PJ_ANY = "|".join(f"(?:{pattern.pattern})" for _, pattern in _PJ_INDICATORS)
+_PJ_NOT_REQUIRED_RE = re.compile(
+    rf"(?:(?P<list>(?:\s{{0,3}},\s{{0,3}}|\s{{1,3}}(?:e|ou|nem)\s{{1,3}})(?:[ao]\s{{1,3}})?(?:{_PJ_ANY})){{1,4}})?"
+    r"\s{1,3}nao\s{1,3}(?P<verb>e|sao|sera|serao)\s{1,3}(?:exigid|obrigatori|necessari|requerid)[oa]s?"
+    r"\s{0,3}(?=$|[.;!?\n•|,:()])(?!\s{0,3}[,(]\s{0,3}(?:apenas|somente|so|exceto|salvo|antes|no|na|ate|e\s{1,3}sim)\b)"
+)
+_PJ_DEMAND_BEFORE_RE = re.compile(r"obrigatori|necessari|\bexig|\bpedimos|\bsolicit|\brequer|\bdeve|\bprecis|\btera\b|\bcumpri")
+
+
+def _pj_not_required_after(folded: str, start: int, end: int) -> bool:
+    m = _PJ_NOT_REQUIRED_RE.match(folded, end)
+    if m is None or (m.group("list") and m.group("verb") not in ("sao", "serao")):
+        return False
+    before = _CLAUSE_BREAK_RE.split(folded[max(0, start - NEGATION_WINDOW_CHARS) : start])[-1]
+    return _PJ_DEMAND_BEFORE_RE.search(before) is None
+
+
 _PJ_HINT_RE = re.compile(r"\bpj\b|pessoa\s+juridica|cooperado|contractor")
 _PJ_BENEFIT_RE = re.compile(r"desconto|acesso|beneficio|clube|parceri|cliente|produto|conteudo")
 
@@ -223,7 +377,8 @@ def _rule_pj_com_cara_de_clt(job: Mapping[str, Any], t: _JobText, ctx: dict[str,
     found: list[tuple[str, re.Match[str]]] = []
     for name, pattern in _PJ_INDICATORS:
         for m in _matches(pattern, t.fold_description):
-            if _negated(t.fold_description, m.start()):
+            neg = t.negation_text
+            if _negated(neg, m.start(), m.end()) or _pj_not_required_after(neg, m.start(), m.end()):
                 continue
             if name == "dedicação exclusiva":
                 before, _ = _sentence_window(t.fold_description, m.start(), m.end(), 40)
@@ -239,8 +394,8 @@ def _rule_pj_com_cara_de_clt(job: Mapping[str, Any], t: _JobText, ctx: dict[str,
     return _flag(
         "pj_com_cara_de_clt",
         "strong" if strong else "attention",
-        f"A vaga é PJ, mas pede {_join_pt(names)}, "
-        + ("que são características de CLT." if len(names) > 1 else "que é uma característica de CLT."),
+        f"A vaga é PJ e menciona {_join_pt(names)}, {'comuns' if len(names) > 1 else 'comum'} em contratos CLT. "
+        + READ_EXCERPT_HINT,
         _evidence("description", t.description, best.start(), best.end()),
     )
 
@@ -415,7 +570,7 @@ def _rule_pagamento_antecipado(job: Mapping[str, Any], t: _JobText, ctx: dict[st
     candidates = [(m, False) for m in _matches(_PAYMENT_DIRECT_RE, fold)]
     candidates += [(m, True) for m in _matches(_PAYMENT_CONTEXT_RE, fold)]
     for m, needs_ctx in sorted(candidates, key=lambda c: c[0].start()):
-        if _negated(fold, m.start()):
+        if _negated(t.negation_text, m.start(), m.end()):
             continue
         before, after = _sentence_window(fold, m.start(), m.end())
         if _BENEFIT_RE.search(before[-40:]) or _BENEFIT_RE.search(after[:40]):
@@ -424,7 +579,7 @@ def _rule_pagamento_antecipado(job: Mapping[str, Any], t: _JobText, ctx: dict[st
             continue
         return _flag(
             "pagamento_antecipado", "strong",
-            f"A vaga pede pagamento do candidato: '{t.description[m.start():m.end()]}'.",
+            f"A vaga menciona pagamento do candidato: '{t.description[m.start():m.end()]}'. {READ_EXCERPT_HINT}",
             _evidence("description", t.description, m.start(), m.end()),
         )
     return None
@@ -464,14 +619,14 @@ def _rule_dados_sensiveis(job: Mapping[str, Any], t: _JobText, ctx: dict[str, An
             before, after = _sentence_window(fold, m.start(), m.end())
             if _ADMISSION_RE.search(before) or _ADMISSION_RE.search(after):
                 continue
-            if _negated(fold, m.start()):
+            if _negated(t.negation_text, m.start(), m.end()):
                 continue
             verb = None
             for v in _matches(_REQUEST_VERB_RE, before):
                 verb = v
             if verb is not None:
                 # Só "não envie": a negação de frase já foi avaliada no próprio dado.
-                if _negated(fold, m.start() - len(before) + verb.start(), phrase=False):
+                if _negated(t.negation_text, m.start() - len(before) + verb.start(), phrase=False):
                     continue
             elif not _REQUEST_VERB_RE.search(after):
                 continue
@@ -486,7 +641,7 @@ def _rule_dados_sensiveis(job: Mapping[str, Any], t: _JobText, ctx: dict[str, An
     return _flag(
         "dados_sensiveis_antecipados",
         "strong" if strong else "attention",
-        f"A vaga pede {_join_pt(names)} antes da entrevista.",
+        f"A vaga menciona {_join_pt(names)} na candidatura. {READ_EXCERPT_HINT}",
         _evidence("description", t.description, first.start(), first.end()),
     )
 
@@ -505,11 +660,11 @@ def _rule_contato_informal(job: Mapping[str, Any], t: _JobText, ctx: dict[str, A
     fold = t.fold_description
     for m in _matches(_WHATSAPP_RE, fold):
         before, after = _sentence_window(fold, m.start(), m.end())
-        if _negated(fold, m.start()) or not (_SEND_VERB_RE.search(before) or _SEND_VERB_RE.search(after)):
+        if _negated(t.negation_text, m.start(), m.end()) or not (_SEND_VERB_RE.search(before) or _SEND_VERB_RE.search(after)):
             continue
         return _flag(
             "contato_informal", "attention",
-            "A candidatura é por WhatsApp, não por canal da empresa.",
+            f"A vaga menciona contato por WhatsApp. {READ_EXCERPT_HINT}",
             _evidence("description", t.description, m.start(), m.end()),
         )
     for m in _matches(_GENERIC_EMAIL_RE, fold):
@@ -524,7 +679,7 @@ def _rule_contato_informal(job: Mapping[str, Any], t: _JobText, ctx: dict[str, A
         domain = fold[m.start(1) : m.end()]
         return _flag(
             "contato_informal", "attention",
-            f"A candidatura é por e-mail pessoal ({domain}), não por canal da empresa.",
+            f"A vaga menciona e-mail pessoal ({domain}). {READ_EXCERPT_HINT}",
             _evidence("description", t.description, start, m.end()),
         )
     return None
@@ -686,21 +841,21 @@ _REMUNERATION_RE = re.compile(r"salari|remunera|ganho|renda|receb|pagamento|vari
 def _rule_comissao_sem_fixo(job: Mapping[str, Any], t: _JobText, ctx: dict[str, Any]) -> dict[str, Any] | None:
     fold = t.fold_description
     for m in _matches(_COMMISSION_ONLY_RE, fold):
-        if _negated(fold, m.start()):
+        if _negated(t.negation_text, m.start(), m.end()):
             continue
         before, after = _sentence_window(fold, m.start(), m.end())
         if m.group(0).startswith("sem") and not _REMUNERATION_RE.search(before + " " + after):
             continue
         return _flag(
             "comissao_sem_fixo", "strong",
-            f"A remuneração é só comissão: '{t.description[m.start():m.end()]}'.",
+            f"A vaga menciona remuneração só por comissão: '{t.description[m.start():m.end()]}'. {READ_EXCERPT_HINT}",
             _evidence("description", t.description, m.start(), m.end()),
         )
     if not _COMMISSION_RE.search(fold) or _salary_reported(job, t, ctx.get("salary_info")):
         return None
     for m in _matches(_COMMISSION_RE, fold):
         before, after = _sentence_window(fold, m.start(), m.end())
-        if _COMMISSION_OTHER_RE.search(after) or _negated(fold, m.start()):
+        if _COMMISSION_OTHER_RE.search(after) or _negated(t.negation_text, m.start(), m.end()):
             continue
         if not (_REMUNERATION_RE.search(before) or _REMUNERATION_RE.search(after)):
             continue
@@ -751,7 +906,7 @@ def _cache_key(job: Mapping[str, Any], salary_info: Any, today: date) -> str | N
         payload = json.dumps(
             [[job.get(f) for f in _CACHE_FIELDS],
              salary_info.get("source") if isinstance(salary_info, Mapping) else None,
-             today.isoformat(), RED_FLAGS_VERSION],
+             today.isoformat(), RED_FLAGS_VERSION, RED_FLAGS_RULES_REVISION],
             ensure_ascii=False, default=str,
         )
     except (TypeError, ValueError):

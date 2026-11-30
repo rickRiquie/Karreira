@@ -65,9 +65,9 @@ describe("Sinais de alerta · ficha", () => {
     render(<JobDetail {...detailProps} job={flaggedJob} />);
     const section = screen.getByRole("region", { name: "Sinais de alerta" });
     const strong = section.querySelector('[data-red-flag="dados_sensiveis_antecipados"]') as HTMLElement;
-    expect(within(strong).getByText("Pede dados sensíveis antes da entrevista").tagName).toBe("STRONG");
+    expect(within(strong).getByText("Menciona dados sensíveis na candidatura").tagName).toBe("STRONG");
     expect(within(strong).getByText("Forte")).toBeInTheDocument();
-    expect(within(strong).getByText("A vaga pede CPF antes da entrevista.")).toBeInTheDocument();
+    expect(within(strong).getByText("A vaga menciona CPF e RG na candidatura. Leia o trecho antes de decidir.")).toBeInTheDocument();
     const quote = strong.querySelector("blockquote") as HTMLElement;
     expect(quote.textContent).toBe("Envie seu currículo junto com CPF e RG para análise.");
     expect(quote.querySelector("mark")?.textContent).toBe("CPF");
@@ -117,8 +117,8 @@ describe("Sinais de alerta · ficha", () => {
     const flags: RedFlagSummary = {
       version: 1, count: 1, strong_count: 1, level: "strong",
       items: [{
-        id: "pagamento_antecipado", severity: "strong", label: "Pede pagamento",
-        message: "A vaga pede pagamento do candidato.",
+        id: "pagamento_antecipado", severity: "strong", label: "Menciona pagamento do candidato",
+        message: "A vaga menciona pagamento do candidato: 'pagar taxa'. Leia o trecho antes de decidir.",
         evidence: { field: "description", text: evil, match_start: start, match_end: start + 11 },
         origin: "local",
       }],

@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useRef } from "react";
 import type { Job, JobStatus, Profile, Stats, TrackInfo } from "../types";
 import type { KarreiraState, ViewMode } from "../useKarreira";
 import {
@@ -179,6 +180,14 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
     Boolean(k.selectedJob) &&
     k.detailOpen &&
     (k.viewMode !== "split" || !isDesktop);
+
+  /* Ficha fixa do desktop: devolve o foco à vaga de origem antes de desmontar a ficha. */
+  const listRef = useRef<HTMLElement | null>(null);
+  const closeDetailPanel = () => {
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-job-card="${k.selectedJob?.id}"] button`);
+    (row ?? listRef.current)?.focus();
+    k.closeDetail();
+  };
 
   const handleQuickSave = (job: Job) => {
     if (job.status === "aplicada" || job.status === "entrevista") return;
@@ -515,6 +524,8 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
         /* MODO 1: LISTA + FICHA EM DOIS PAINÉIS SEPARADOS (Pedra & Areia) */
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(320px,38%)_1fr] 2xl:grid-cols-[minmax(380px,36%)_1fr] gap-3.5 lg:gap-4 lg:h-[calc(100dvh-9.5rem)] lg:min-h-[34rem]">
           <section
+            ref={listRef}
+            tabIndex={-1}
             aria-label="Lista de vagas"
             className="k-panel overflow-hidden lg:h-full lg:overflow-y-auto k-scroll divide-y divide-[var(--k-border-subtle)]"
           >
@@ -553,11 +564,13 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
                 feedback={k.detailFeedback}
                 onChangeStatus={k.handleChangeJobStatus}
                 onSaveNotes={k.handleSaveNotes}
+            noteDrafts={k.noteDrafts}
                 onAnalyze={k.handleAnalyzeAi}
                 onDelete={k.handleDeleteJob}
                 onOpenSettings={() => k.setActiveTab("settings")}
                 open={k.detailOpen}
-                onClose={() => k.setDetailOpen(false)}
+                onClose={closeDetailPanel}
+                escToClose={isDesktop}
               />
             ) : (
               <div className="py-20 text-center text-sm text-[var(--k-ink-muted)]">
@@ -605,6 +618,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
             feedback={k.detailFeedback}
             onChangeStatus={k.handleChangeJobStatus}
             onSaveNotes={k.handleSaveNotes}
+            noteDrafts={k.noteDrafts}
             onAnalyze={k.handleAnalyzeAi}
             onDelete={k.handleDeleteJob}
             onOpenSettings={() => {
