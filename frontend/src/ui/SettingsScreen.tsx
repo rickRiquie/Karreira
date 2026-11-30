@@ -321,7 +321,7 @@ export function SettingsScreen({
     const opt = PROVIDER_OPTIONS.find((o) => o.id === saved);
     const savedStatus = statusFor(saved);
     const unavailable = Boolean(savedStatus && savedStatus.state !== "ready");
-    return `IA: ${opt?.title || saved}${unavailable ? " (indisponível)" : ""}`;
+    return `IA: ${opt?.title || saved}${unavailable ? " · indisponível" : ""}`;
   })();
   const activeIsAi = activeLabel !== "Modo local";
 

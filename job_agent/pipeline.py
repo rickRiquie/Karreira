@@ -13,6 +13,7 @@ from job_agent.ai_providers import (
     CLI_PROVIDER_IDS,
     PROVIDER_LABELS,
     AIProviderError,
+    cached_unavailable_error,
     AIStateStore,
     get_provider,
     resolve_provider_id,
@@ -307,6 +308,10 @@ class JobSearchPipeline:
             raise AIProviderError(
                 f"Cota do {label} esgotada; tente de novo em ~1 h.", kind="quota", provider=provider.id
             )
+        if provider.id in CLI_PROVIDER_IDS:
+            unavailable = cached_unavailable_error(provider, label)
+            if unavailable is not None:  # status em cache: CLI ausente ou sem login, nem executa
+                raise unavailable
         try:
             analysis = provider.evaluate_job(job, self.profile)
         except AIProviderError as exc:

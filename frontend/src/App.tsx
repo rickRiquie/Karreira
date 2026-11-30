@@ -144,6 +144,8 @@ export function App() {
           onImportResume={k.openResumeImport}
           totalJobs={k.stats?.total ?? k.jobs.length}
           onOpenPrune={k.openPruneDialog}
+          hideStrongFlags={k.hideStrongFlags}
+          onToggleHideStrongFlags={() => k.setHideStrongFlags(!k.hideStrongFlags)}
         />
 
         {k.manualModalOpen && (

@@ -169,7 +169,7 @@ class TestAgyCLIProvider(unittest.TestCase):
     def test_status_states(self) -> None:
         # not_installed
         not_inst = AgyCLIProvider(which=lambda _n: None).status()
-        self.assertEqual((not_inst["state"], not_inst["installed"], not_inst["label"]), ("not_installed", False, "Gemini"))
+        self.assertEqual((not_inst["state"], not_inst["installed"], not_inst["label"]), ("not_installed", False, "Gemini (assinatura)"))
 
         # unavailable (flag faltando)
         p_unavail, _ = self._provider([CLIResult(0, "agy 1.5.20", ""), CLIResult(0, "Usage: agy --model", "")])
@@ -186,6 +186,7 @@ class TestAgyCLIProvider(unittest.TestCase):
         )
         st = p_login.status()
         self.assertEqual((st["state"], st["logged_in"]), ("not_logged_in", False))
+        self.assertIn("Gemini (assinatura)", st["last_error"])
 
         # ready + deep ok
         p_ready, runner = self._provider(
@@ -281,3 +282,13 @@ class TestAgyCLIProvider(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAgyUserFacingLabel(unittest.TestCase):
+    def test_friendly_messages_use_subscription_label(self) -> None:
+        from job_agent.ai_providers import agy_cli
+
+        for kind, message in agy_cli._FRIENDLY.items():
+            self.assertIn("Gemini (assinatura)", message, kind)
+        self.assertEqual(agy_cli._FRIENDLY["not_logged_in"],
+                         "O Gemini (assinatura) não está logado. Rode `agy` no terminal para entrar.")

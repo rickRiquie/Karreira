@@ -17,7 +17,7 @@ VALID_AI_PROVIDER_SETTINGS: tuple[str, ...] = ("local", *PROVIDER_IDS)
 PROVIDER_LABELS: dict[str, str] = {
     "gemini_api": "Gemini",
     "claude_cli": "Claude",
-    "agy_cli": "Gemini",
+    "agy_cli": "Gemini (assinatura)",
     "codex_cli": "Codex",
 }
 

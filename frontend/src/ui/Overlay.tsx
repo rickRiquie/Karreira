@@ -21,16 +21,24 @@ let openOverlayCount = 0;
  *  O fundo do overlay do topo já cobre a tela, então o de baixo não recebe cliques. */
 const overlayStack: Array<RefObject<HTMLElement | null>> = [];
 
+/** Há modal ou gaveta aberta? Quem está embaixo não deve reagir ao Esc. */
+export function hasOpenOverlay(): boolean {
+  return overlayStack.length > 0;
+}
+
 function useOverlayAccessibility({
   open,
   onClose,
   panelRef,
   initialFocusRef,
+  ignoreEscInFields = false,
 }: {
   open: boolean;
   onClose: () => void;
   panelRef: RefObject<HTMLElement | null>;
   initialFocusRef?: RefObject<HTMLElement | null>;
+  /** Esc dentro de um campo não fecha (ficha com anotações). */
+  ignoreEscInFields?: boolean;
 }) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -69,6 +77,13 @@ function useOverlayAccessibility({
       if (overlayStack[overlayStack.length - 1] !== panelRef) return;
       if (e.key === "Escape") {
         e.stopPropagation();
+        if (
+          ignoreEscInFields &&
+          e.target instanceof Element &&
+          e.target.closest('input, textarea, select, [contenteditable="true"]')
+        ) {
+          return;
+        }
         onCloseRef.current();
         return;
       }
@@ -116,7 +131,7 @@ function useOverlayAccessibility({
         previousFocus.focus();
       }
     };
-  }, [open, panelRef, initialFocusRef]);
+  }, [open, panelRef, initialFocusRef, ignoreEscInFields]);
 }
 
 interface ModalDialogProps {
@@ -189,7 +204,7 @@ interface SlideDrawerProps {
 
 export function SlideDrawer({ open, onClose, ariaLabel, children }: SlideDrawerProps) {
   const panelRef = useRef<HTMLElement | null>(null);
-  useOverlayAccessibility({ open, onClose, panelRef });
+  useOverlayAccessibility({ open, onClose, panelRef, ignoreEscInFields: true });
 
   if (!open) return null;
 

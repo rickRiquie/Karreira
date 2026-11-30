@@ -21,6 +21,9 @@ interface FetchOptions extends RequestInit {
   timeoutMs?: number;
 }
 
+export const NETWORK_ERROR =
+  "Sem conexão com o servidor local do Karreira. Confira se ele está aberto e tente de novo.";
+
 /** Erro HTTP com status e corpo (ex.: 409 do pacote com edições, 429 de frequência). */
 export class ApiError extends Error {
   status: number;
@@ -39,6 +42,7 @@ export async function apiFetch<T>(url: string, options: FetchOptions = {}): Prom
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
   let res: Response;
+  let rawText: string;
   try {
     res = await fetch(url, {
       headers: {
@@ -49,16 +53,18 @@ export async function apiFetch<T>(url: string, options: FetchOptions = {}): Prom
       signal: controller.signal,
       ...rest,
     });
+    rawText = await res.text();
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
       throw new Error("Tempo limite excedido ao aguardar resposta do servidor.");
     }
+    // fetch sinaliza queda de rede com TypeError e texto em inglês do navegador ("Failed to fetch")
+    if (err instanceof TypeError) throw new Error(NETWORK_ERROR);
     throw err;
   } finally {
     window.clearTimeout(timer);
   }
 
-  const rawText = await res.text();
   let parsed: Record<string, unknown> = {};
   try {
     parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
@@ -87,6 +93,8 @@ export const api = {
     query?: string;
     sort?: string;
     track?: string;
+    /** Oculta vagas com sinal de alerta forte (hide_flags=strong, o único valor aceito). */
+    hideStrongFlags?: boolean;
   }) => {
     const qs = new URLSearchParams();
     if (params.status) qs.set("status", params.status);
@@ -96,7 +104,8 @@ export const api = {
     if (params.query?.trim()) qs.set("q", params.query.trim());
     if (params.sort) qs.set("sort", params.sort);
     if (params.track) qs.set("track", params.track);
-    return apiFetch<{ jobs: Job[]; stats: Stats }>(`/api/jobs?${qs.toString()}`);
+    if (params.hideStrongFlags) qs.set("hide_flags", "strong");
+    return apiFetch<{ jobs: Job[]; stats: Stats; hidden_by_flags?: number }>(`/api/jobs?${qs.toString()}`);
   },
 
   getJob: (id: number) => apiFetch<{ job: Job }>(`/api/jobs/${id}`),

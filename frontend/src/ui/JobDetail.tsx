@@ -11,7 +11,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { NoteDrafts, type NoteDraft } from "../noteDrafts";
 import type { Job, JobStatus } from "../types";
 import {
   formatRelativeDate,
@@ -23,6 +24,8 @@ import {
 } from "../utils";
 import { avatarFor, FIT_TEXT, scoreTone } from "./brand";
 import { CandidacyTrail } from "./CandidacyTrail";
+import { hasOpenOverlay } from "./Overlay";
+import { RedFlagsSection } from "./RedFlagsSection";
 import { SalaryBadge } from "./SalaryBadge";
 import { AnalysisOriginBadge, analysisProviderLabel, ScoreRing } from "./ScoreRing";
 import { ApplicationKitPanel } from "./ApplicationKitPanel";
@@ -60,11 +63,15 @@ interface JobDetailProps {
   feedback: { text: string; type: "success" | "error" } | null;
   onChangeStatus: (jobId: number, status: JobStatus) => void;
   onSaveNotes: (jobId: number, notes: string, opts?: { silent?: boolean }) => void | Promise<void>;
+  /** Rascunhos compartilhados do app (sobrevivem à ficha). Sem ele, a ficha usa um próprio com onSaveNotes. */
+  noteDrafts?: NoteDrafts;
   onAnalyze: (jobId: number) => void;
   onDelete: (jobId: number) => void;
   onOpenSettings?: () => void;
   open: boolean;
   onClose: () => void;
+  /** Esc fecha a ficha fixa da Lista no desktop (na gaveta, quem trata o Esc é o SlideDrawer). */
+  escToClose?: boolean;
   inDrawer?: boolean;
 }
 
@@ -90,14 +97,14 @@ export function JobDetail({
   feedback,
   onChangeStatus,
   onSaveNotes,
+  noteDrafts,
   onAnalyze,
   onDelete,
   onOpenSettings,
   onClose,
+  escToClose = false,
   inDrawer = false,
 }: JobDetailProps) {
-  const [notes, setNotes] = useState(job.notes || "");
-  const [noteState, setNoteState] = useState<"idle" | "dirty" | "saving" | "saved">("idle");
   const [copied, setCopied] = useState(false);
   const [copilotTab, setCopilotTab] = useState<CopilotTab>("summary");
   const [descExpanded, setDescExpanded] = useState(false);
@@ -108,70 +115,80 @@ export function JobDetail({
   const onSaveNotesRef = useRef(onSaveNotes);
   onSaveNotesRef.current = onSaveNotes;
 
-  const pendingNoteRef = useRef<{ jobId: number; value: string; serverValue: string }>({
-    jobId: job.id,
-    value: job.notes || "",
-    serverValue: job.notes || "",
-  });
+  /* O texto digitado vive em NoteDrafts, fora da ficha, e tem prioridade sobre job.notes até ser confirmado. */
+  const [ownDrafts] = useState(() => new NoteDrafts((id, text, opts) => onSaveNotesRef.current(id, text, opts)));
+  const drafts = noteDrafts ?? ownDrafts;
+  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(job.id));
+  const notes = draft?.text ?? job.notes ?? "";
 
-  // Se o usuário trocar de vaga ou fechar a ficha com rascunho pendente, salva antes de descartar
+  // "Salvo automaticamente" depois que o rascunho desta vaga é confirmado
+  const [noteSaved, setNoteSaved] = useState(false);
+  const lastDraftRef = useRef<{ jobId: number; state?: NoteDraft["state"] }>({ jobId: job.id });
   useEffect(() => {
-    const prev = pendingNoteRef.current;
-    if (prev.jobId !== job.id && prev.value !== prev.serverValue) {
-      void onSaveNotesRef.current(prev.jobId, prev.value, { silent: true });
-    }
-    const initial = job.notes || "";
-    pendingNoteRef.current = { jobId: job.id, value: initial, serverValue: initial };
-    setNotes(initial);
-    setNoteState("idle");
+    const last = lastDraftRef.current;
+    if (draft || last.jobId !== job.id) setNoteSaved(false);
+    else if (last.state === "saving") setNoteSaved(true);
+    lastDraftRef.current = { jobId: job.id, state: draft?.state };
+  }, [draft, job.id]);
+
+  const currentJobIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    currentJobIdRef.current = job.id;
     setCopied(false);
     setDescExpanded(false);
     setConfirmDelete(false);
-  }, [job.id]);
-
-  // Sincroniza quando o servidor confirma a gravação da mesma vaga
-  useEffect(() => {
-    pendingNoteRef.current.serverValue = job.notes || "";
-  }, [job.notes]);
-
-  // Flush ao desmontar componente (ex.: trocar de aba principal)
-  useEffect(() => {
     return () => {
-      const cur = pendingNoteRef.current;
-      if (cur.value !== cur.serverValue) {
-        void onSaveNotesRef.current(cur.jobId, cur.value, { silent: true });
-      }
+      // Trocou de vaga ou saiu da ficha: salva já; se falhar, o rascunho continua guardado
+      currentJobIdRef.current = null;
+      void drafts.flush(job.id);
     };
-  }, []);
+  }, [job.id, drafts]);
 
-  // Auto-save com debounce de 700ms
-  useEffect(() => {
-    if (notes === (job.notes || "")) return;
-    setNoteState("dirty");
-    const timer = window.setTimeout(async () => {
-      setNoteState("saving");
-      try {
-        await onSaveNotesRef.current(job.id, notes, { silent: true });
-        pendingNoteRef.current.serverValue = notes;
-        setNoteState("saved");
-      } catch {
-        setNoteState("dirty");
-      }
-    }, 700);
-    return () => window.clearTimeout(timer);
-  }, [notes, job.id, job.notes]);
-
-  const flushNotesNow = async (silent = true) => {
-    if (notes === pendingNoteRef.current.serverValue) return;
-    setNoteState("saving");
-    try {
-      await onSaveNotes(job.id, notes, { silent });
-      pendingNoteRef.current.serverValue = notes;
-      setNoteState("saved");
-    } catch {
-      setNoteState("dirty");
-    }
+  /* Cancelar a exclusão devolve o foco ao botão que a abriu. */
+  const deleteBtnRef = useRef<HTMLButtonElement | null>(null);
+  const refocusDeleteRef = useRef(false);
+  const cancelDelete = () => {
+    refocusDeleteRef.current = true;
+    setConfirmDelete(false);
   };
+  useEffect(() => {
+    if (confirmDelete || !refocusDeleteRef.current) return;
+    refocusDeleteRef.current = false;
+    deleteBtnRef.current?.focus();
+  }, [confirmDelete]);
+
+  /* Esc na ficha fixa do desktop. Modais e gavetas tratam o próprio Esc antes; campos e menus ficam de fora. */
+  const handleEscRef = useRef<(e: globalThis.KeyboardEvent) => void>(() => undefined);
+  handleEscRef.current = (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || hasOpenOverlay()) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (
+      target?.closest(
+        'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]'
+      )
+    ) {
+      return;
+    }
+    if (confirmDelete) {
+      cancelDelete();
+      return;
+    }
+    if (!draft) {
+      onClose();
+      return;
+    }
+    // Anotação pendente: só fecha depois de salvar; se falhar, a ficha fica aberta com o texto
+    const jobId = job.id;
+    void drafts.flush(jobId).then((saved) => {
+      if (saved && currentJobIdRef.current === jobId && !drafts.get(jobId) && !hasOpenOverlay()) onClose();
+    });
+  };
+  useEffect(() => {
+    if (!escToClose) return;
+    const onKeyDown = (e: globalThis.KeyboardEvent) => handleEscRef.current(e);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [escToClose]);
 
   const avatar = avatarFor(job.company);
   const tone = scoreTone(job.match_score);
@@ -193,16 +210,23 @@ export function JobDetail({
   const analyzeReason =
     aiAnalyzeReason?.trim() ||
     `${aiChosenName?.trim() || "A IA"} não está pronto agora (veja Ajustes). A leitura local continua disponível.`;
+  /* Botões de IA: no celular ocupam a largura toda e quebram linha; nome do provedor nunca é cortado. */
+  const AI_BTN_FLUID = "w-full sm:w-auto max-w-full min-w-0 justify-center text-center whitespace-normal break-words";
   const renderUnavailableAi = (label: string, size: "sm" | "md") => (
-    <div className={`flex flex-col gap-1.5 min-w-0 ${size === "md" ? "items-end max-w-xs" : "items-start sm:items-center"}`}>
-      <div className="flex flex-wrap items-center gap-1.5">
+    <div
+      className={`flex flex-col gap-1.5 min-w-0 w-full sm:w-auto ${
+        size === "md" ? "items-stretch sm:items-end sm:max-w-xs" : "items-stretch sm:items-center"
+      }`}
+    >
+      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-1.5 min-w-0">
         <button
           type="button"
           disabled
           aria-describedby={analyzeReasonId}
           className={`${
-            size === "md" ? "min-h-10 px-4 py-2" : "min-h-9 px-3.5 py-1.5"
-          } rounded-full text-xs font-semibold inline-flex items-center gap-1.5 bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-muted)] opacity-65 cursor-not-allowed shrink-0`}
+            size === "md" ? "min-h-11 sm:min-h-10 px-4 py-2" : "min-h-11 sm:min-h-9 px-3.5 py-1.5"
+          } ${AI_BTN_FLUID} rounded-full text-xs font-semibold inline-flex items-center gap-1.5 bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink-muted)] opacity-65 cursor-not-allowed`}
+          data-ai-action
         >
           <Sparkles size={size === "md" ? 14 : 13} strokeWidth={1.9} aria-hidden="true" />
           {label}
@@ -212,8 +236,9 @@ export function JobDetail({
             type="button"
             onClick={onOpenSettings}
             className={`k-press ${
-              size === "md" ? "min-h-10 px-4 py-2" : "min-h-9 px-3.5 py-1.5"
-            } rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] shrink-0`}
+              size === "md" ? "min-h-11 sm:min-h-10 px-4 py-2" : "min-h-11 sm:min-h-9 px-3.5 py-1.5"
+            } ${AI_BTN_FLUID} rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]`}
+            data-ai-action
           >
             <SlidersHorizontal size={size === "md" ? 14 : 13} strokeWidth={1.85} aria-hidden="true" />
             Configurar IA
@@ -223,7 +248,7 @@ export function JobDetail({
       <p
         id={analyzeReasonId}
         data-ai-unavailable-reason
-        className={`text-[0.6875rem] text-[var(--k-ink-2)] m-0 leading-snug ${size === "md" ? "text-right" : "sm:text-center"}`}
+        className={`text-[0.6875rem] text-[var(--k-ink-2)] m-0 leading-snug break-words ${size === "md" ? "sm:text-right" : "sm:text-center"}`}
       >
         {analyzeReason}
       </p>
@@ -394,6 +419,8 @@ export function JobDetail({
 
       <CandidacyTrail job={job} onChangeStatus={onChangeStatus} />
 
+      <RedFlagsSection flags={job.red_flags} />
+
       {/* Matriz de Skills (valor imediato mesmo em modo local offline) */}
       {job.tags && job.tags.length > 0 && (
         <div className="space-y-2">
@@ -436,7 +463,7 @@ export function JobDetail({
       {/* Aderência & Análise (Local ou Gemini, sem rotular leitura local como IA) */}
       {hasDetails ? (
         <div className="rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-12 gap-4 items-start bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)]">
-          <div className="sm:col-span-4 flex sm:flex-col items-center justify-between sm:justify-center gap-3 sm:border-r sm:border-[var(--k-border-subtle)] sm:pr-4">
+          <div className="sm:col-span-4 min-w-0 flex flex-col items-stretch sm:items-center sm:justify-center gap-3 sm:border-r sm:border-[var(--k-border-subtle)] sm:pr-4">
             <div className="flex sm:flex-col items-center gap-3 sm:gap-2">
               <ScoreRing score={job.match_score} size={70} />
               <div className="flex flex-col sm:items-center gap-0.5">
@@ -456,9 +483,10 @@ export function JobDetail({
                 type="button"
                 onClick={() => onAnalyze(job.id)}
                 disabled={analyzing}
-                className={`k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] disabled:opacity-65 ${
+                className={`k-press min-h-11 sm:min-h-9 px-3.5 py-1.5 ${AI_BTN_FLUID} rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] disabled:opacity-65 ${
                   analyzing ? "k-shimmer" : ""
                 }`}
+                data-ai-action
               >
                 <Sparkles size={13} strokeWidth={1.9} className="text-[var(--k-primary-text)]" aria-hidden="true" />
                 {analyzing
@@ -478,7 +506,8 @@ export function JobDetail({
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]"
+                  className={`k-press min-h-11 sm:min-h-9 px-3.5 py-1.5 ${AI_BTN_FLUID} rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)]`}
+                  data-ai-action
                 >
                   <SlidersHorizontal size={13} strokeWidth={1.85} aria-hidden="true" />
                   Configurar IA
@@ -620,7 +649,7 @@ export function JobDetail({
                       <button
                         type="button"
                         onClick={copyPitch}
-                        className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-primary-soft)] border border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
+                        className="k-press min-h-11 sm:min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-primary-soft)] border border-[var(--k-border-strong)] text-[var(--k-primary-text)]"
                       >
                         <Copy size={13} strokeWidth={1.9} aria-hidden="true" />
                         {copied ? "Copiado!" : "Copiar"}
@@ -661,9 +690,10 @@ export function JobDetail({
               type="button"
               onClick={() => onAnalyze(job.id)}
               disabled={analyzing}
-              className={`k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-strong)] text-[var(--k-primary-text)] hover:bg-[var(--k-surface-hover)] disabled:opacity-65 shrink-0 ${
+              className={`k-press min-h-11 sm:min-h-10 px-4 py-2 ${AI_BTN_FLUID} rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-strong)] text-[var(--k-primary-text)] hover:bg-[var(--k-surface-hover)] disabled:opacity-65 sm:shrink-0 ${
                 analyzing ? "k-shimmer" : ""
               }`}
+              data-ai-action
             >
               <Sparkles size={14} strokeWidth={1.9} aria-hidden="true" />
               {analyzing ? "Analisando..." : `Analisar com ${activeAiName}`}
@@ -675,7 +705,8 @@ export function JobDetail({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="k-press min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] shrink-0"
+                className={`k-press min-h-11 sm:min-h-10 px-4 py-2 ${AI_BTN_FLUID} rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] sm:shrink-0`}
+                data-ai-action
               >
                 <SlidersHorizontal size={14} strokeWidth={1.85} aria-hidden="true" />
                 Configurar IA
@@ -729,14 +760,21 @@ export function JobDetail({
             <label htmlFor={`${tabsBaseId}-notes`} className="text-xs font-bold text-[var(--k-ink-2)]">
               Suas anotações
             </label>
-            <span className="text-[0.6875rem] text-[var(--k-ink-muted)]" aria-live="polite">
-              {noteState === "saving"
-                ? "Salvando..."
-                : noteState === "saved"
-                  ? "Salvo automaticamente"
-                  : noteState === "dirty"
+            <span
+              className={`text-[0.6875rem] ${
+                draft?.state === "error" ? "font-semibold text-[var(--k-danger-text)]" : "text-[var(--k-ink-muted)]"
+              }`}
+              aria-live="polite"
+            >
+              {draft?.state === "error"
+                ? "Anotação não salva"
+                : draft?.state === "saving"
+                  ? "Salvando..."
+                  : draft
                     ? "Alterações pendentes..."
-                    : ""}
+                    : noteSaved
+                      ? "Salvo automaticamente"
+                      : ""}
             </span>
           </div>
 
@@ -744,12 +782,8 @@ export function JobDetail({
             id={`${tabsBaseId}-notes`}
             rows={4}
             value={notes}
-            onChange={(e) => {
-              const val = e.target.value;
-              pendingNoteRef.current.value = val;
-              setNotes(val);
-            }}
-            onBlur={() => void flushNotesNow(true)}
+            onChange={(e) => drafts.edit(job.id, e.target.value, job.notes || "")}
+            onBlur={() => void drafts.flush(job.id)}
             placeholder="Ex.: conversei com a recrutadora, faixa salarial confirmada..."
             className="k-input resize-y"
           />
@@ -757,35 +791,36 @@ export function JobDetail({
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <button
               type="button"
-              disabled={notes === (job.notes || "") || noteState === "saving"}
-              onClick={() => void flushNotesNow(false)}
-              className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-45 disabled:cursor-not-allowed"
+              disabled={!draft || draft.state === "saving"}
+              onClick={() => void drafts.flush(job.id, { silent: false })}
+              className="k-press min-h-11 sm:min-h-9 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-45 disabled:cursor-not-allowed"
             >
-              Salvar anotações
+              {draft?.state === "error" ? "Tentar de novo" : "Salvar anotações"}
             </button>
 
             {confirmDelete ? (
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setConfirmDelete(false)}
-                  className="k-press min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)]"
+                  onClick={cancelDelete}
+                  className="k-press min-h-11 sm:min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)]"
                 >
                   Cancelar
                 </button>
                 <button
                   type="button"
                   onClick={() => onDelete(job.id)}
-                  className="k-press min-h-9 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer bg-[var(--k-danger-soft)] border border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
+                  className="k-press min-h-11 sm:min-h-9 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer bg-[var(--k-danger-soft)] border border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
                 >
                   Confirmar exclusão
                 </button>
               </div>
             ) : (
               <button
+                ref={deleteBtnRef}
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                className="k-press min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-danger-soft)] border border-transparent text-[var(--k-danger-text)] hover:border-[var(--k-danger-text)]"
+                className="k-press min-h-11 sm:min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-danger-soft)] border border-transparent text-[var(--k-danger-text)] hover:border-[var(--k-danger-text)]"
               >
                 <Trash2 size={13} strokeWidth={1.85} aria-hidden="true" /> Excluir vaga
               </button>

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { api } from "./api";
+import { NoteDrafts, type SaveNote } from "./noteDrafts";
 import {
   analysisProviderLabel,
   chosenAiProvider,
   compareKanbanPosition,
   DIRECT_SEARCH_SOURCES,
   ofProvider,
+  providerShortLabel,
   searchDefaultsFromHealth,
   STATUS_LABELS,
 } from "./utils";
@@ -125,6 +128,16 @@ export function useKarreira() {
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  /* Vaga cuja ficha foi fechada com Esc na Lista do desktop: impede a seleção automática de reabrir a ficha. */
+  const [dismissedJobId, setDismissedJobId] = useState<number | null>(null);
+  /* Invalida respostas de getJob que chegam depois de trocar de vaga ou fechar a ficha. */
+  const selectSeqRef = useRef(0);
+  /* Só a lista pedida por último vale: uma resposta atrasada traria de volta dados antigos. */
+  const loadSeqRef = useRef(0);
+  /* Quantas vezes a anotação de cada vaga foi confirmada; detecta getJob respondido com a anotação antiga. */
+  const notesVersionRef = useRef(new Map<number, number>());
+  const saveNotesRef = useRef<SaveNote>(() => undefined);
+  const [noteDrafts] = useState(() => new NoteDrafts((id, text, opts) => saveNotesRef.current(id, text, opts)));
 
   const [activeStatus, setActiveStatus] = useState("");
   const [query, setQuery] = useState("");
@@ -134,6 +147,9 @@ export function useKarreira() {
   const [track, setTrack] = useState("");
   const [tracks, setTracks] = useState<TrackInfo[]>([]);
   const [minScore, setMinScore] = useState(0);
+  /* Filtro de sessão (sem persistência), como minScore. */
+  const [hideStrongFlags, setHideStrongFlags] = useState(false);
+  const [hiddenByFlags, setHiddenByFlags] = useState(0);
   const [sort, setSort] = useState("score");
 
   const [enabledSources, setEnabledSources] = useState<string[]>([...DIRECT_SEARCH_SOURCES]);
@@ -159,6 +175,7 @@ export function useKarreira() {
     setViewModeState(mode);
     saveViewMode(mode);
     setDetailOpen(false);
+    setDismissedJobId(null);
     if (mode === "kanban") {
       setActiveStatus("");
     }
@@ -175,7 +192,11 @@ export function useKarreira() {
       action?: ToastMessage["action"]
     ) => {
       const id = Date.now() + Math.floor(Math.random() * 1000);
-      setToasts((prev) => [...prev, { id, text, type, action }]);
+      // O mesmo erro já na tela é substituído (tempo renovado), sem empilhar cópias
+      setToasts((prev) => [
+        ...prev.filter((t) => !(type === "error" && !action && t.type === "error" && t.text === text)),
+        { id, text, type, action },
+      ]);
       const timeout = action || type === "error" ? 6500 : 4200;
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -187,6 +208,7 @@ export function useKarreira() {
   const clearFilters = useCallback(() => {
     setActiveStatus("");
     setMinScore(0);
+    setHideStrongFlags(false);
     setModality("");
     setSource("");
     setTrack("");
@@ -218,6 +240,7 @@ export function useKarreira() {
   const loadJobs = useCallback(async () => {
     const effectiveStatus = viewMode === "kanban" ? undefined : activeStatus || undefined;
     const effectiveSort = viewMode === "kanban" ? "manual" : sort;
+    const seq = ++loadSeqRef.current;
     const data = await api.listJobs({
       status: effectiveStatus,
       modality: modality || undefined,
@@ -226,10 +249,16 @@ export function useKarreira() {
       query: debouncedQuery,
       sort: effectiveSort,
       track: track || undefined,
+      hideStrongFlags,
     });
+    if (seq !== loadSeqRef.current) return;
     setJobs(data.jobs);
     setStats(data.stats);
-  }, [viewMode, activeStatus, modality, source, track, minScore, debouncedQuery, sort]);
+    setHiddenByFlags(hideStrongFlags ? Math.max(0, Number(data.hidden_by_flags) || 0) : 0);
+  }, [viewMode, activeStatus, modality, source, track, minScore, hideStrongFlags, debouncedQuery, sort]);
+
+  const loadJobsRef = useRef(loadJobs);
+  loadJobsRef.current = loadJobs;
 
   const loadRuns = useCallback(async () => {
     const data = await api.listRuns();
@@ -294,7 +323,7 @@ export function useKarreira() {
   /* Provedor de IA ativo: /api/health novo traz ai_active/ai_label; no antigo, vale a chave Gemini. */
   const aiActive =
     typeof health?.ai_active === "boolean" ? health.ai_active : Boolean(health?.gemini_configured);
-  const aiLabel = aiActive ? health?.ai_label?.trim() || "Gemini" : "Local";
+  const aiLabel = aiActive ? providerShortLabel(health?.ai_provider, health?.ai_label) || "Gemini" : "Local";
   /* Provedor escolhido mas indisponível (ex.: Codex não instalado): a UI mostra o nome e o motivo, não "Modo local". */
   const chosenAi = chosenAiProvider(health, aiProviders);
   const aiUnavailableName = !aiActive && chosenAi ? chosenAi.name : undefined;
@@ -323,17 +352,29 @@ export function useKarreira() {
     }
     const isDesktop =
       typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1024px)").matches;
-    if (isDesktop && viewMode === "split") {
+    if (isDesktop && viewMode === "split" && dismissedJobId === null) {
       setSelectedJobId(jobs[0].id);
       setSelectedJob(jobs[0]);
     } else {
       setSelectedJobId(null);
       setSelectedJob(null);
     }
-  }, [jobs, selectedJobId, viewMode]);
+  }, [jobs, selectedJobId, viewMode, dismissedJobId]);
+
+  /** Fecha a ficha da Lista no desktop (Esc) e mantém fechada até a pessoa escolher outra vaga. */
+  const closeDetail = useCallback(() => {
+    selectSeqRef.current += 1;
+    setDismissedJobId(selectedJobId);
+    setSelectedJobId(null);
+    setSelectedJob(null);
+    setDetailOpen(false);
+  }, [selectedJobId]);
 
   const handleSelectJob = useCallback(
     async (jobId: number, opts?: { openDrawer?: boolean }) => {
+      const seq = ++selectSeqRef.current;
+      const notesVersion = notesVersionRef.current.get(jobId);
+      setDismissedJobId(null);
       setSelectedJobId(jobId);
       setDetailFeedback(null);
       const localMatch = jobs.find((j) => j.id === jobId) || null;
@@ -343,7 +384,12 @@ export function useKarreira() {
       }
       try {
         const res = await api.getJob(jobId);
-        setSelectedJob(res.job);
+        if (seq === selectSeqRef.current) {
+          const notesStale = notesVersionRef.current.get(jobId) !== notesVersion;
+          setSelectedJob((cur) =>
+            notesStale && cur?.id === jobId ? { ...res.job, notes: cur.notes } : res.job
+          );
+        }
       } catch (err) {
         pushToast(err instanceof Error ? err.message : String(err), "error");
       }
@@ -392,7 +438,7 @@ export function useKarreira() {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         const forward = e.key === "ArrowDown";
-        const curIdx = jobs.findIndex((j) => j.id === selectedJobId);
+        const curIdx = jobs.findIndex((j) => j.id === (selectedJobId ?? dismissedJobId));
         const nextIdx =
           curIdx === -1
             ? 0
@@ -407,7 +453,7 @@ export function useKarreira() {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [activeTab, viewMode, jobs, selectedJobId, cmdOpen, manualModalOpen, handleSelectJob]);
+  }, [activeTab, viewMode, jobs, selectedJobId, dismissedJobId, cmdOpen, manualModalOpen, handleSelectJob]);
 
   useEffect(() => {
     return () => {
@@ -703,17 +749,38 @@ export function useKarreira() {
   ) => {
     try {
       const res = await api.patchJob(jobId, { notes });
-      setStats(res.stats);
-      setSelectedJob((cur) => (cur?.id === jobId ? res.job : cur));
-      await loadJobs();
+      if (res.job.notes !== notes) {
+        throw new Error("A anotação é longa demais e não foi salva inteira. Encurte o texto.");
+      }
+      notesVersionRef.current.set(jobId, (notesVersionRef.current.get(jobId) ?? 0) + 1);
+      // Síncrono: a vaga já precisa ter o texto novo quando o rascunho for liberado
+      flushSync(() => {
+        setStats(res.stats);
+        setSelectedJob((cur) => (cur?.id === jobId ? res.job : cur));
+        setJobs((prev) => prev.map((j) => (j.id === jobId ? res.job : j)));
+      });
       if (!opts?.silent) {
         pushToast("Anotações salvas.", "success");
       }
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : String(err), "error");
+      if (noteDrafts.isActive(jobId)) {
+        pushToast(`Anotação não salva. ${err instanceof Error ? err.message : String(err)}`, "error");
+      }
       throw err;
     }
+    // A anotação já está salva; a falha ao recarregar a lista não muda isso
+    void loadJobsRef.current().catch(() => undefined);
   };
+  saveNotesRef.current = handleSaveNotes;
+
+  // Fechar ou recarregar a aba com anotação não salva: aviso padrão do navegador
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (noteDrafts.hasPending()) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [noteDrafts]);
 
   const handleAnalyzeAi = async (jobId: number) => {
     const aiName = aiActive && aiLabel !== "Local" ? aiLabel : "IA";
@@ -721,7 +788,7 @@ export function useKarreira() {
     setDetailFeedback(null);
     try {
       const res = await api.analyzeJob(jobId);
-      setSelectedJob(res.job);
+      setSelectedJob((cur) => (cur?.id === jobId ? res.job : cur));
       setStats(res.stats);
       await loadJobs();
       const provider = analysisProviderLabel(res.job.analysis_source, res.job.analysis_label) || aiName;
@@ -737,8 +804,10 @@ export function useKarreira() {
 
   const handleDeleteJob = async (jobId: number) => {
     const snapshot = jobs.find((j) => j.id === jobId) || (selectedJob?.id === jobId ? selectedJob : null);
+    noteDrafts.hold(jobId);
     try {
       const res = await api.deleteJob(jobId);
+      noteDrafts.discard(jobId);
       setStats(res.stats);
       setDetailOpen(false);
       setSelectedJobId(null);
@@ -779,6 +848,7 @@ export function useKarreira() {
           : undefined
       );
     } catch (err) {
+      noteDrafts.release(jobId);
       pushToast(err instanceof Error ? err.message : String(err), "error");
     }
   };
@@ -812,6 +882,8 @@ export function useKarreira() {
       setManualModalOpen(false);
       setActiveTab("jobs");
       await loadJobs();
+      selectSeqRef.current += 1;
+      setDismissedJobId(null);
       setSelectedJobId(res.job.id);
       setSelectedJob(res.job);
       setDetailOpen(true);
@@ -911,6 +983,7 @@ export function useKarreira() {
     selectedJob,
     detailOpen,
     setDetailOpen,
+    closeDetail,
     activeStatus,
     setActiveStatus,
     query,
@@ -924,6 +997,9 @@ export function useKarreira() {
     tracks,
     minScore,
     setMinScore,
+    hideStrongFlags,
+    setHideStrongFlags,
+    hiddenByFlags,
     sort,
     setSort,
     clearFilters,
@@ -955,6 +1031,7 @@ export function useKarreira() {
     handleChangeJobStatus,
     handleReorderKanban,
     handleSaveNotes,
+    noteDrafts,
     handleAnalyzeAi,
     handleDeleteJob,
     handlePruneJobs,

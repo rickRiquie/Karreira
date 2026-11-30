@@ -8,6 +8,7 @@ import {
   SlidersHorizontal,
   SunMoon,
   Trash2,
+  TriangleAlert,
   UserRound,
   X,
 } from "lucide-react";
@@ -32,6 +33,8 @@ interface CommandPaletteProps {
   onImportResume?: () => void;
   totalJobs?: number;
   onOpenPrune?: () => void;
+  hideStrongFlags?: boolean;
+  onToggleHideStrongFlags?: () => void;
 }
 
 interface PaletteEntry {
@@ -60,6 +63,8 @@ export function CommandPalette({
   onImportResume,
   totalJobs,
   onOpenPrune,
+  hideStrongFlags = false,
+  onToggleHideStrongFlags,
 }: CommandPaletteProps) {
   const [input, setInput] = useState(query);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -139,6 +144,21 @@ export function CommandPalette({
               },
             ]
           : []),
+        ...(onToggleHideStrongFlags
+          ? [
+              {
+                id: "toggle-strong-flags",
+                label: hideStrongFlags
+                  ? "Mostrar vagas com alerta forte"
+                  : "Ocultar vagas com alerta forte",
+                Icon: TriangleAlert,
+                run: () => {
+                  onNavigate("jobs");
+                  onToggleHideStrongFlags();
+                },
+              },
+            ]
+          : []),
         {
           id: "nav-profile",
           label: "Ir para Perfil de busca",
@@ -170,6 +190,8 @@ export function CommandPalette({
       onOpenManual,
       onOpenPrune,
       onToggleTheme,
+      hideStrongFlags,
+      onToggleHideStrongFlags,
     ]
   );
 

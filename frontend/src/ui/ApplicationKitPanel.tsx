@@ -19,7 +19,7 @@ import { useId, useState, type ReactNode } from "react";
 import { api } from "../api";
 import type { ApplicationKit, Job, KitField, KitFlag } from "../types";
 import { countKitFlags, editField, type ApplicationKitState, type KitMode } from "../useApplicationKit";
-import { safeHttpUrl } from "../utils";
+import { providerShortLabel, safeHttpUrl } from "../utils";
 import { ModalDialog } from "./Overlay";
 
 export const REVIEW_NOTICE = "Revise antes de enviar: a IA pode exagerar.";
@@ -317,7 +317,7 @@ export function ApplicationKitPanel({
   const flagCount = countKitFlags(kit);
   const link = safeHttpUrl(job.url);
   const alreadySent = job.status === "aplicada" || job.status === "entrevista";
-  const kitAiLabel = kit?.ai_label || aiLabel;
+  const kitAiLabel = (kit?.ai_provider ? providerShortLabel(kit.ai_provider, kit.ai_label) : kit?.ai_label) || aiLabel;
   /* Sem IA pronta, o rótulo é genérico: não prometer um provedor que não vai responder. */
   const aiName = aiReady && aiLabel && aiLabel !== "Local" ? aiLabel : "IA";
 

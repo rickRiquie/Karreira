@@ -456,6 +456,99 @@ class TestWebAPI(unittest.TestCase):
         self.assertTrue(noisy_job["salary_info"]["is_estimate"])
 
 
+class TestRedFlagsAPI(unittest.TestCase):
+    """Contrato `red_flags` (Fase A, determinístico) em GET /api/jobs e GET /api/jobs/{id}."""
+
+    _request = TestWebAPI._request
+
+    def setUp(self) -> None:
+        TestWebAPI.setUp(self)
+        self.strong_id, _ = self.db.upsert_job({
+            "source": "manual", "title": "Dev Python", "company": "Acme", "url": "https://x.io/forte",
+            "description": "Envie seu currículo junto com CPF e RG. Há taxa de inscrição de R$ 50.",
+        })
+        self.attention_id, _ = self.db.upsert_job({
+            "source": "manual", "title": "Dev Go", "company": "Beta", "url": "https://x.io/atencao",
+            "description": "Back-end com Go.", "salary": "A combinar",
+        })
+        self.clean_id, _ = self.db.upsert_job({
+            "source": "manual", "title": "Dev Rust", "company": "Gama", "url": "https://x.io/limpa",
+            "description": "Back-end com Rust e PostgreSQL.",
+        })
+
+    def tearDown(self) -> None:
+        TestWebAPI.tearDown(self)
+
+    def _jobs(self, query: str = "") -> dict:
+        code, raw, _ = self._request("GET", f"/api/jobs{query}")
+        self.assertEqual(code, 200, raw)
+        return json.loads(raw)
+
+    def test_list_and_detail_carry_red_flags_contract(self) -> None:
+        body = self._jobs()
+        by_id = {j["id"]: j for j in body["jobs"]}
+        self.assertEqual(body["hidden_by_flags"], 0)
+        strong = by_id[self.strong_id]["red_flags"]
+        self.assertEqual((strong["version"], strong["level"]), (1, "strong"))
+        self.assertEqual([f["id"] for f in strong["items"]], ["pagamento_antecipado", "dados_sensiveis_antecipados"])
+        self.assertEqual(by_id[self.attention_id]["red_flags"]["level"], "attention")
+        self.assertEqual(by_id[self.clean_id]["red_flags"],
+                         {"version": 1, "count": 0, "strong_count": 0, "level": "none", "items": []})
+        for j in body["jobs"]:
+            self.assertEqual(j["ai_red_flags"], [])
+            self.assertIn("salary_info", j)
+
+        code, raw, _ = self._request("GET", f"/api/jobs/{self.strong_id}")
+        self.assertEqual(code, 200, raw)
+        detail = json.loads(raw)["job"]
+        self.assertEqual(detail["red_flags"], strong)
+        self.assertEqual(detail["ai_red_flags"], [])
+        evidence = detail["red_flags"]["items"][1]["evidence"]
+        self.assertEqual(evidence["text"][evidence["match_start"] : evidence["match_end"]], "CPF")
+
+    def test_hide_flags_strong(self) -> None:
+        body = self._jobs("?hide_flags=strong")
+        ids = {j["id"] for j in body["jobs"]}
+        self.assertEqual(ids, {self.attention_id, self.clean_id})
+        self.assertEqual(body["hidden_by_flags"], 1)
+
+    def test_hide_flags_invalid_value_returns_400(self) -> None:
+        for value in ("attention", "STRONG", "1", "strong%27%20OR%201%3D1"):
+            code, raw, _ = self._request("GET", f"/api/jobs?hide_flags={value}")
+            self.assertEqual(code, 400, value)
+            self.assertEqual(json.loads(raw), {"error": "Filtro de alerta inválido"})
+
+    def test_repost_uses_saved_history(self) -> None:
+        import sqlite3
+
+        older, _ = self.db.upsert_job({"source": "manual", "title": "Dev Rust", "company": "Gama",
+                                       "url": "https://x.io/limpa-antiga"})
+        with sqlite3.connect(self.db.db_path) as conn:
+            conn.execute("UPDATE jobs SET created_at = ? WHERE id = ?", ("2020-01-02T00:00:00+00:00", older))
+        flags = {j["id"]: j["red_flags"] for j in self._jobs()["jobs"]}
+        self.assertEqual([f["id"] for f in flags[self.clean_id]["items"]], ["possivel_republicacao"])
+        self.assertIn("02/01/2020", flags[self.clean_id]["items"][0]["message"])
+        self.assertEqual(flags[older]["count"], 0, "a vaga mais antiga não é marcada")
+
+    def test_schema_unchanged_and_score_untouched(self) -> None:
+        import sqlite3
+
+        with sqlite3.connect(self.db.db_path) as conn:
+            before = conn.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall()
+            scores = conn.execute("SELECT id, match_score FROM jobs ORDER BY id").fetchall()
+        self._jobs()
+        self._jobs("?hide_flags=strong")
+        self._request("GET", f"/api/jobs/{self.strong_id}")
+        with sqlite3.connect(self.db.db_path) as conn:
+            self.assertEqual(conn.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall(), before)
+            self.assertEqual(conn.execute("SELECT id, match_score FROM jobs ORDER BY id").fetchall(), scores)
+
+    def test_list_job_identities_is_light(self) -> None:
+        rows = self.db.list_job_identities()
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(set(rows[0]), {"id", "source", "company", "title", "fingerprint", "created_at"})
+
+
 class TestAIProviderAPI(unittest.TestCase):
     """Rotas e campos novos da IA multi-provedor (sem chamar o `claude` real)."""
 
@@ -607,6 +700,34 @@ class TestAIProviderAPI(unittest.TestCase):
         code, raw, _ = self._request("POST", f"/api/jobs/{job_id}/analyze", {})
         self.assertEqual(code, 400)
         self.assertEqual(json.loads(raw)["ai_error_kind"], "config")
+
+    def test_analyze_skips_cli_when_cached_status_is_unavailable(self) -> None:
+        job_id, _ = self.db.upsert_job({"source": "manual", "title": "Dev Python", "company": "X",
+                                        "url": "https://x.io/cache", "description": "Python"})
+        self.env_path.write_text("AI_PROVIDER=agy_cli\n", encoding="utf-8")
+
+        class _Agy:
+            id = "agy_cli"
+            model = ""
+            calls = 0
+
+            def evaluate_job(self, job, profile):
+                _Agy.calls += 1
+                raise AssertionError("a CLI não deveria rodar")
+
+        try:
+            for state, hint_key, fragment in (("not_logged_in", "login_hint", "precisa entrar na conta"),
+                                              ("not_installed", "install_hint", "não está instalado")):
+                STATUS_CACHE.clear()
+                STATUS_CACHE.put("agy_cli:", {"state": state, hint_key: "agy"})
+                with patch("job_agent.pipeline.get_provider", return_value=_Agy()):
+                    code, raw, _ = self._request("POST", f"/api/jobs/{job_id}/analyze", {})
+                body = json.loads(raw)
+                self.assertEqual((code, body["ai_error_kind"], body["provider"]), (400, state, "agy_cli"), raw)
+                self.assertIn(f"O Gemini (assinatura) {fragment}", body["error"])
+            self.assertEqual(_Agy.calls, 0)
+        finally:
+            STATUS_CACHE.clear()
 
     def test_job_json_has_analysis_label(self) -> None:
         self.db.upsert_job({"source": "manual", "title": "Dev", "company": "X", "url": "https://x.io/2"})
@@ -825,6 +946,53 @@ class TestApplicationKitAPI(unittest.TestCase):
             self._post_kit({"mode": "ai"})
             code, _, _ = self._post_kit({"mode": "ai"})
         self.assertEqual((code, failing.calls), (429, 1), "timeout chamou a IA: conta no limite")
+
+    def test_cached_unavailable_status_skips_cli_execution(self) -> None:
+        self.env_path.write_text("AI_PROVIDER=agy_cli\n", encoding="utf-8")
+
+        class _Agy:
+            id = "agy_cli"
+            model = ""
+
+            def __init__(self):
+                self.calls = 0
+
+            def generate_application_kit(self, job, profile, local_kit):
+                self.calls += 1
+                raise AssertionError("a CLI não deveria rodar")
+
+        cases = {
+            "not_logged_in": ({"state": "not_logged_in", "login_hint": "agy"},
+                              "O Gemini (assinatura) precisa entrar na conta. Rode `agy` no terminal. Usei o pacote local."),
+            "not_installed": ({"state": "not_installed", "install_hint": "Instale a CLI (agy)"},
+                              "O Gemini (assinatura) não está instalado neste computador. Instale a CLI (agy). Usei o pacote local."),
+        }
+        try:
+            for kind, (status, warning) in cases.items():
+                STATUS_CACHE.clear()
+                STATUS_CACHE.put("agy_cli:", status)
+                self.ctx.kit_ai_last.clear()
+                fake = _Agy()
+                with patch("job_agent.web.server.get_provider", return_value=fake):
+                    code, raw, _ = self._post_kit({"mode": "ai"})
+                    body = json.loads(raw)
+                    self.assertEqual((code, body["ai_error_kind"], fake.calls), (200, kind, 0), raw)
+                    self.assertEqual(body["warnings"], [warning])
+                    self.assertEqual(body["kit"]["source"], "local")
+                    code, _, _ = self._post_kit({"mode": "ai"})
+                    self.assertEqual(code, 200, "status em cache não consome o intervalo de 30 s")
+
+            STATUS_CACHE.clear()
+            STATUS_CACHE.put("agy_cli:", {"state": "ready"})
+            self.ctx.kit_ai_last.clear()
+            fake = _Agy()
+            fake.generate_application_kit = lambda *a: (_ for _ in ()).throw(  # type: ignore[method-assign]
+                AIProviderError("falhou", kind="timeout", provider="agy_cli"))
+            with patch("job_agent.web.server.get_provider", return_value=fake):
+                code, raw, _ = self._post_kit({"mode": "ai"})
+            self.assertEqual(json.loads(raw)["ai_error_kind"], "timeout", "status ready: a CLI roda normalmente")
+        finally:
+            STATUS_CACHE.clear()
 
     def test_deeply_nested_json_returns_400(self) -> None:
         payload = (b'{"a":' * 2000) + b"1" + (b"}" * 2000)

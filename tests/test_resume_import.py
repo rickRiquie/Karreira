@@ -625,7 +625,7 @@ class TestResumeImportWithSubscriptionCLI(unittest.TestCase):
                               "Usei a leitura local do Word."),
             "not_installed": ("CLI do Gemini (agy) não encontrada.",
                               "CLI do Gemini (agy) não encontrada. Usei a leitura local do Word."),
-            "timeout": ("estourou", "O Gemini não respondeu a tempo; usei a leitura local do Word."),
+            "timeout": ("estourou", "O Gemini (assinatura) não respondeu a tempo; usei a leitura local do Word."),
         }
         agy_settings = AppSettings(ai_provider="agy_cli")
         for kind, (message, expected) in cases.items():

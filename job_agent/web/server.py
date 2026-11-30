@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import traceback
+from datetime import date
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,6 +40,7 @@ from job_agent.ai_providers import (
     PROVIDER_LABELS,
     AIProviderError,
     active_provider_id,
+    cached_unavailable_error,
     fallback_warning,
     get_provider,
     list_provider_statuses,
@@ -63,6 +65,7 @@ from job_agent.models import VALID_SOURCES, VALID_STATUSES
 from job_agent.pipeline import JobSearchPipeline
 from job_agent.profile_prefs import apply_preference_defaults
 from job_agent.resume_import import ResumeImportError, import_resume
+from job_agent.red_flags import build_repost_index, detect_red_flags
 from job_agent.salary_estimator import build_radar_index, estimate_salary
 from job_agent.sources import SOURCE_REGISTRY
 from job_agent.sources.base import JobSource
@@ -184,11 +187,15 @@ def _kit_ai_warning(exc: AIProviderError, label: str) -> str:
     return fallback_warning(exc, label, "o pacote local")
 
 
+def _cached_unavailable_error(provider: Any, label: str) -> AIProviderError | None:
+    return cached_unavailable_error(provider, label)
+
+
 def _generate_kit(ctx: Any, job: dict[str, Any], mode: str) -> tuple[HTTPStatus, dict[str, Any]]:
     """Gera o pacote (local sempre; IA opcional). Falha da IA → 200 com o pacote local + aviso."""
     settings = load_settings(ctx.env_path)
     profile = load_profile(ctx.profile_path)
-    salary_info = _enrich_job_salary(ctx.db, job).get("salary_info")
+    salary_info = estimate_salary(job, radar=build_radar_index(ctx.db.list_salary_samples()))
     local = build_local_kit(job, profile, salary_info=salary_info)
     kit, source, provider_id, warnings, error_kind = local, "local", "", [], ""
 
@@ -200,9 +207,14 @@ def _generate_kit(ctx: Any, job: dict[str, Any], mode: str) -> tuple[HTTPStatus,
         else:
             label = PROVIDER_LABELS.get(provider.id, provider.id)
             is_cli = provider.id in CLI_PROVIDER_IDS
+            cached_unavailable = _cached_unavailable_error(provider, label) if is_cli else None
             if is_cli and ctx.ai_state.quota_blocked_until(provider.id):
                 warnings.append(f"Cota do {label} esgotada; usei o pacote local. Tente de novo em ~1 h.")
                 error_kind = "quota"
+            elif cached_unavailable is not None:
+                # O status em cache (60 s) já diz que a CLI não está instalada ou sem login: nem executa.
+                warnings.append(_kit_ai_warning(cached_unavailable, label))
+                error_kind = cached_unavailable.kind
             else:
                 try:
                     raw = provider.generate_application_kit(job, profile, local)
@@ -229,10 +241,9 @@ def _generate_kit(ctx: Any, job: dict[str, Any], mode: str) -> tuple[HTTPStatus,
     return HTTPStatus.OK, payload
 
 
-def _enrich_job_salary(db: JobDatabase, job: dict[str, Any]) -> dict[str, Any]:
-    """Anexa `salary_info` a uma única vaga usando o radar salarial local."""
-    radar = build_radar_index(db.list_salary_samples())
-    return {**job, "salary_info": estimate_salary(job, radar=radar)}
+def _enrich_job(db: JobDatabase, job: dict[str, Any]) -> dict[str, Any]:
+    """Anexa `salary_info` e `red_flags` a uma única vaga (radar e histórico locais)."""
+    return _enrich_jobs(db, [job])[0]
 
 
 _AI_ERROR_HTTP: dict[str, HTTPStatus] = {
@@ -272,12 +283,19 @@ def _ai_health(settings: Any, store: Any) -> dict[str, Any]:
     }
 
 
-def _enrich_jobs_salary(db: JobDatabase, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Anexa `salary_info` a uma lista de vagas carregando o radar local apenas uma vez."""
+def _enrich_jobs(db: JobDatabase, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Anexa `salary_info` e `red_flags` (Fase A, determinístico) carregando radar e histórico 1 vez."""
     if not jobs:
         return jobs
     radar = build_radar_index(db.list_salary_samples())
-    return [{**job, "salary_info": estimate_salary(job, radar=radar)} for job in jobs]
+    repost_index = build_repost_index(db.list_job_identities())
+    today = date.today()
+    enriched: list[dict[str, Any]] = []
+    for job in jobs:
+        salary_info = estimate_salary(job, radar=radar)
+        red_flags = detect_red_flags(job, salary_info=salary_info, repost_index=repost_index, today=today)
+        enriched.append({**job, "salary_info": salary_info, "red_flags": red_flags, "ai_red_flags": []})
+    return enriched
 
 
 def _parse_reorder_payload(body: dict[str, Any]) -> tuple[int, str, list[int]]:
@@ -911,7 +929,9 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     ctx.kit_ai_last[job_id] = now
             code, payload = _generate_kit(ctx, job, mode)
             if mode == "ai" and payload.get("ai_error_kind") in KIT_AI_UNCOUNTED_ERROR_KINDS:
-                # Nenhuma chamada à IA aconteceu: o pedido não consome o intervalo de 30 s da vaga.
+                # Provedor indisponível (sem provedor, CLI ausente ou sem login): nenhum modelo gerou resposta.
+                # Com status em cache a CLI nem roda; sem cache ela roda só até falhar no login/instalação.
+                # Em nenhum caso o pedido consome o intervalo de 30 s da vaga.
                 with ctx.kit_ai_lock:
                     if ctx.kit_ai_last.get(job_id) == now:
                         if last is None:
@@ -1020,6 +1040,10 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 if track and track not in get_tracks():
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Trilha inválida"})
                     return
+                hide_flags = (qs.get("hide_flags", [""])[0] or "").strip() or None
+                if hide_flags is not None and hide_flags != "strong":
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Filtro de alerta inválido"})
+                    return
                 query = (qs.get("q", qs.get("query", [""]))[0] or "").strip() or None
                 sort = (qs.get("sort", ["score"])[0] or "score").strip()
                 try:
@@ -1042,8 +1066,17 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 except ValueError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
-                enriched = _enrich_jobs_salary(ctx.db, jobs)
-                self._send_json(HTTPStatus.OK, {"jobs": enriched, "stats": ctx.db.get_stats()})
+                enriched = _enrich_jobs(ctx.db, jobs)
+                # Filtro roda depois do LIMIT do SQL: a lista pode vir com menos que `limit` itens
+                # (limitação aceita na Fase A; o padrão é 200 e os sinais não ficam no banco).
+                hidden = 0
+                if hide_flags == "strong":
+                    visible = [j for j in enriched if not j["red_flags"]["strong_count"]]
+                    hidden, enriched = len(enriched) - len(visible), visible
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"jobs": enriched, "stats": ctx.db.get_stats(), "hidden_by_flags": hidden},
+                )
                 return
 
             kit_route = _kit_route(path)
@@ -1060,7 +1093,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 if not job:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
                     return
-                self._send_json(HTTPStatus.OK, {"job": _enrich_job_salary(ctx.db, job)})
+                self._send_json(HTTPStatus.OK, {"job": _enrich_job(ctx.db, job)})
                 return
 
             if path == "/api/search/status":
@@ -1247,7 +1280,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     return
                 self._send_json(
                     HTTPStatus.OK,
-                    {"job": _enrich_job_salary(ctx.db, updated_job), "stats": ctx.db.get_stats()},
+                    {"job": _enrich_job(ctx.db, updated_job), "stats": ctx.db.get_stats()},
                 )
                 return
 
@@ -1295,7 +1328,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 self._send_json(
                     HTTPStatus.CREATED,
                     {
-                        "job": _enrich_job_salary(ctx.db, res["job"]),
+                        "job": _enrich_job(ctx.db, res["job"]),
                         "ai_error": res["ai_error"],
                         "stats": ctx.db.get_stats(),
                     },
@@ -1332,7 +1365,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     return
                 self._send_json(
                     HTTPStatus.OK,
-                    {"job": _enrich_job_salary(ctx.db, job), "stats": ctx.db.get_stats()},
+                    {"job": _enrich_job(ctx.db, job), "stats": ctx.db.get_stats()},
                 )
                 return
 
@@ -1429,7 +1462,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 return
             self._send_json(
                 HTTPStatus.OK,
-                {"job": _enrich_job_salary(ctx.db, updated), "stats": ctx.db.get_stats()},
+                {"job": _enrich_job(ctx.db, updated), "stats": ctx.db.get_stats()},
             )
 
         def _handle_put(self) -> None:

@@ -344,6 +344,14 @@ describe("Selo de IA no Shell", () => {
     onManual: vi.fn(),
   };
 
+  it("Gemini pela assinatura aparece como Gemini (assinatura) nos selos", () => {
+    render(<AppSidebar {...base} geminiOn aiLabel="Gemini (assinatura)" />);
+    expect(screen.getByText("IA: Gemini (assinatura)")).toBeInTheDocument();
+    expect(aiUnavailableReason({ ai_provider: "agy_cli" }, providersWith({}, {}, { state: "not_installed" }))).toContain(
+      "Gemini (assinatura) não está instalado"
+    );
+  });
+
   it("usa o rótulo do provedor ativo (IA: Claude)", () => {
     render(<AppSidebar {...base} geminiOn aiLabel="Claude" />);
     expect(screen.getByText("IA: Claude")).toBeInTheDocument();
@@ -365,18 +373,19 @@ describe("Origem da análise e salário por IA", () => {
     expect(analysisProviderLabel("heuristic", "Heurística")).toBe("");
     expect(analysisProviderLabel("gemini")).toBe("Gemini");
     expect(analysisProviderLabel("claude_cli")).toBe("Claude");
-    expect(analysisProviderLabel("agy_cli")).toBe("Gemini");
+    expect(analysisProviderLabel("agy_cli")).toBe("Gemini (assinatura)");
+    expect(analysisProviderLabel("agy_cli", "Gemini")).toBe("Gemini (assinatura)");
     expect(analysisProviderLabel("codex_cli", "Codex")).toBe("Codex");
 
     expect(aiUnavailableReason({ ai_provider: "agy_cli" }, providersWith({}, {}, { state: "not_logged_in" }))).toContain(
-      "Gemini precisa entrar na conta"
+      "Gemini (assinatura) precisa entrar na conta"
     );
     expect(aiUnavailableReason({ ai_provider: "codex_cli" }, providersWith({}, {}, {}, { state: "not_installed" }))).toContain(
       "Codex não está instalado"
     );
 
     render(<AnalysisOriginBadge source="agy_cli" label="Gemini" />);
-    const badge = document.querySelector('[data-analysis-provider="Gemini"]');
+    const badge = document.querySelector('[data-analysis-provider="Gemini (assinatura)"]');
     expect(badge?.textContent).toContain("IA");
     expect(badge).toHaveAttribute("title", expect.stringContaining("Análise Gemini"));
   });
@@ -396,11 +405,11 @@ describe("Origem da análise e salário por IA", () => {
       <JobDetail
         {...baseProps}
         job={{ ...job, analysis_source: "agy_cli", analysis_label: "Gemini" }}
-        aiLabel="Gemini"
+        aiLabel="Gemini (assinatura)"
       />
     );
-    expect(screen.getByRole("tablist", { name: "Análise do Gemini" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reanalisar com Gemini" })).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Análise do Gemini (assinatura)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reanalisar com Gemini (assinatura)" })).toBeInTheDocument();
 
     const localOnlyJob = {
       ...job,
@@ -762,13 +771,13 @@ describe("Provedor escolhido mas indisponível", () => {
         onOpenSettings={vi.fn()}
         geminiConfigured={false}
         aiLabel="Local"
-        aiChosenName="Gemini"
+        aiChosenName="Gemini (assinatura)"
         aiAnalyzeReason={reason("agy")}
       />
     );
-    const btn = screen.getByRole("button", { name: "Reanalisar com Gemini" });
+    const btn = screen.getByRole("button", { name: "Reanalisar com Gemini (assinatura)" });
     expect(btn).toBeDisabled();
-    expect(btn).toHaveAccessibleDescription(/Gemini precisa entrar na conta/);
+    expect(btn).toHaveAccessibleDescription(/Gemini \(assinatura\) precisa entrar na conta/);
     expect(screen.getByRole("button", { name: "Configurar IA" })).toBeInTheDocument();
   });
 
@@ -788,7 +797,7 @@ describe("Provedor escolhido mas indisponível", () => {
     expect(screen.getByRole("button", { name: "Configurar IA" })).toBeInTheDocument();
   });
 
-  it("barra lateral e topo mostram IA: Codex (indisponível), não Modo local", () => {
+  it("barra lateral e topo mostram IA: Codex · indisponível, não Modo local", () => {
     const base = {
       active: "jobs" as const,
       onNavigate: vi.fn(),
@@ -802,10 +811,16 @@ describe("Provedor escolhido mas indisponível", () => {
       onManual: vi.fn(),
     };
     render(<AppSidebar {...base} geminiOn={false} aiLabel="Local" aiUnavailableName="Codex" />);
-    expect(screen.getByText("IA: Codex (indisponível)")).toBeInTheDocument();
+    expect(screen.getByText("IA: Codex · indisponível")).toBeInTheDocument();
     expect(screen.queryByText("Modo local")).toBeNull();
     render(<TopNav {...base} geminiOn={false} aiLabel="Local" aiUnavailableName="Codex" />);
-    expect(screen.getByRole("button", { name: "Status da IA: Codex (indisponível)" })).toBeInTheDocument();
+    const chip = screen.getByRole("button", { name: "Status da IA: Codex · indisponível" });
+    // Visível no celular (sem hidden), com alvo de 44 px e nome curto que não estoura a barra
+    expect(chip.className).not.toMatch(/(^|\s)hidden(\s|$)/);
+    expect(chip.className).toContain("min-h-11");
+    expect(chip.className).toContain("min-w-0");
+    expect(chip.querySelector(".sm\\:hidden")?.textContent).toBe("Codex");
+    expect(chip).toHaveAttribute("data-topnav-ai", "unavailable");
   });
 
   it("useKarreira expõe o nome do provedor escolhido e indisponível", async () => {
@@ -847,7 +862,7 @@ describe("Provedor escolhido mas indisponível", () => {
     expect(within(claude).getByRole("button", { name: "Testar agora Claude" })).toBeEnabled();
     expect(within(claude).getByText(/consome um pouco da cota/)).toBeInTheDocument();
     // Cabeçalho consistente com a barra lateral
-    expect(screen.getByText("IA: Codex (indisponível)")).toBeInTheDocument();
+    expect(screen.getByText("IA: Codex · indisponível")).toBeInTheDocument();
   });
 
   it("caixa de comando quebra linha (sem rolagem horizontal) e mantém Copiar com 44 px", () => {

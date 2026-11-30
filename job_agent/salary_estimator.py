@@ -137,8 +137,11 @@ _ANNUAL_SUFFIX_RE = re.compile(
 )
 _FROM_MIN_PREFIX_RE = re.compile(r"\b(?:a\s+partir\s+de|partir\s+de|desde|minimo\s+de|from)\s*$")
 _ESTAGIO_RE = re.compile(r"\b(?:estagio|estagiari[oa]|bolsa[\s-]*auxilio|intern(?:ship)?)\b")
-_PJ_RE = re.compile(r"\b(?:pj|pessoa\s+juridica|cooperado|contractor)\b")
-_CLT_RE = re.compile(r"\b(?:clt|carteira\s+assinada|fgts|decimo\s+terceiro|13o)\b")
+# Públicos para reuso (ex.: red_flags); os nomes com "_" ficam como aliases.
+PJ_RE = re.compile(r"\b(?:pj|pessoa\s+juridica|cooperado|contractor)\b")
+CLT_RE = re.compile(r"\b(?:clt|carteira\s+assinada|fgts|decimo\s+terceiro|13o)\b")
+_PJ_RE = PJ_RE
+_CLT_RE = CLT_RE
 
 
 @dataclass(frozen=True)

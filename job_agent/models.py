@@ -30,7 +30,7 @@ ANALYSIS_LABELS: dict[str, str] = {
     "heuristic": "Heurística",
     "gemini": "Gemini",
     "claude_cli": "Claude",
-    "agy_cli": "Gemini",
+    "agy_cli": "Gemini (assinatura)",
     "codex_cli": "Codex",
     "gemini_cli": "Gemini CLI",
 }

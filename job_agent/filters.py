@@ -419,7 +419,7 @@ def extract_min_years_experience(text: str) -> int | None:
     patterns = (
         r"(?:entre|de)\s*(\d{1,2})\s*(?:a|e|-)\s*\d{1,2}\s*anos?\s*(?:de\s+)?(?:experiencia|atuacao|pratica)",
         r"(?:minimo\s+(?:de\s+)?|pelo\s+menos\s+|acima\s+de\s+|mais\s+de\s+|a\s+partir\s+de\s+)?(\d{1,2})\s*\+?\s*anos?\s*(?:de\s+)?(?:experiencia|atuacao|pratica|vivencia)",
-        r"experiencia\s*(?:minima\s*)?(?:de\s+)?(\d{1,2})\s*\+?\s*anos?",
+        r"experiencia\s*(?:minima\s*)?(?:de\s+)?(\d{1,2})\s*\+?\s*(?:(?:a|e|-)\s*\d{1,2}\s*)?anos?",
         r"(?:minimum\s+(?:of\s+)?|at\s+least\s+)?(\d{1,2})\s*\+?\s*(?:to\s+\d{1,2}\s+)?years?\s*(?:of\s+)?experience",
     )
     found: list[int] = []

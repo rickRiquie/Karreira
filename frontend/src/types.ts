@@ -23,6 +23,31 @@ export interface SalaryInfo {
   ai_provider?: AiProviderId;
 }
 
+export type RedFlagSeverity = "attention" | "strong";
+export type RedFlagEvidenceField = "description" | "title" | "salary" | "published_at" | "tags" | "history";
+export interface RedFlagEvidence {
+  field: RedFlagEvidenceField;
+  text: string;
+  match_start: number | null;
+  match_end: number | null;
+}
+export interface RedFlag {
+  id: string;
+  severity: RedFlagSeverity;
+  label: string;
+  message: string;
+  evidence: RedFlagEvidence;
+  origin: "local" | "ai";
+  ai_provider?: AiProviderId;
+}
+export interface RedFlagSummary {
+  version: 1;
+  count: number;
+  strong_count: number;
+  level: "none" | RedFlagSeverity;
+  items: RedFlag[];
+}
+
 export interface Job {
   id: number;
   fingerprint: string;
@@ -50,6 +75,10 @@ export interface Job {
   position?: number;
   /** Vaga já tem pacote de candidatura salvo (botão "Abrir pacote"). */
   has_kit?: boolean;
+  /** Sinais de alerta locais (Fase A). Ausente/nulo (back-end antigo ou falha): a UI não mostra nada. */
+  red_flags?: RedFlagSummary | null;
+  /** Fase B (fora deste ciclo): sempre [] na Fase A. */
+  ai_red_flags?: RedFlag[];
   notes: string;
   published_at: string;
   created_at: string;
