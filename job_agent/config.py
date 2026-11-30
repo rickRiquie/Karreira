@@ -387,14 +387,40 @@ def _clean_str_list(items: Any, max_items: int = 40, max_len: int = 200) -> list
     return result
 
 
-def sanitize_profile(data: dict[str, Any]) -> dict[str, Any]:
+def empty_profile() -> dict[str, Any]:
+    """Retorna um perfil vazio compatível com o contrato de GET /api/profile e da UI."""
+    return {
+        "name": "",
+        "location": "",
+        "target_role": "",
+        "summary": "",
+        "core_skills": [],
+        "differentials": [],
+        "experience": [],
+        "languages": {},
+        "preferences": {
+            "allow_remote_brazil": True,
+            "allow_remote_international": False,
+            "allowed_local_cities": [],
+            "allowed_local_states": [],
+            "accept_hybrid_in_allowed_cities": True,
+            "accept_onsite_in_allowed_cities": True,
+            "tracks": [],
+            "target_levels": [],
+            "max_required_years": 2,
+            "min_keyword_score": 25,
+        },
+    }
+
+
+def sanitize_profile(data: dict[str, Any], *, allow_empty: bool = False) -> dict[str, Any]:
     """Valida e higieniza o schema do perfil do candidato (whitelist de chaves e limites)."""
     if not isinstance(data, dict):
         raise ValueError("Perfil deve ser um objeto JSON.")
 
     name = str(data.get("name") or "").replace("\x00", "").strip()[:200]
     target_role = str(data.get("target_role") or "").replace("\x00", "").strip()[:200]
-    if not name or not target_role:
+    if not allow_empty and (not name or not target_role):
         raise ValueError("Campos 'name' e 'target_role' são obrigatórios.")
 
     cleaned: dict[str, Any] = {
@@ -501,9 +527,11 @@ def load_profile(path: Path = PROFILE_PATH) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def save_profile(path: Path, profile: dict[str, Any]) -> dict[str, Any]:
+def save_profile(
+    path: Path, profile: dict[str, Any], *, allow_empty: bool = False
+) -> dict[str, Any]:
     """Valida, higieniza e salva o perfil estruturado do candidato com permissão 0o600."""
-    sanitized = sanitize_profile(profile)
+    sanitized = sanitize_profile(profile, allow_empty=allow_empty)
     _write_private_text(
         path,
         json.dumps(sanitized, ensure_ascii=False, indent=2) + "\n",

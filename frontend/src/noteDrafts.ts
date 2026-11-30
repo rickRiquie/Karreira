@@ -101,6 +101,16 @@ export class NoteDrafts {
     this.emit();
   }
 
+  /** Descarta todos os rascunhos em memória (ex.: ao apagar dados e recomeçar). */
+  clearAll() {
+    for (const entry of this.entries.values()) {
+      this.clearTimer(entry);
+    }
+    this.entries.clear();
+    this.held.clear();
+    this.emit();
+  }
+
   private async run(jobId: number, entry: Entry): Promise<boolean> {
     for (;;) {
       const sent = entry.draft.text;

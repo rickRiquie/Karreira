@@ -180,9 +180,14 @@ describe("Esc na ficha · desktop (1440 px)", () => {
     expect(detail()).not.toBeNull();
   });
 
-  it("Esc em select, busca ou anotações não fecha nem apaga o texto", async () => {
+  it("Esc em picklist aberto, busca ou anotações não fecha a ficha nem apaga o texto", async () => {
     await openB();
-    await esc(screen.getByRole("combobox", { name: "Ordenar vagas" }));
+    const sortBtn = screen.getByRole("button", { name: "Ordenar vagas" });
+    fireEvent.click(sortBtn);
+    expect(sortBtn).toHaveAttribute("aria-expanded", "true");
+    await esc(screen.getByRole("listbox", { name: "Ordenar vagas" }));
+    expect(sortBtn).toHaveAttribute("aria-expanded", "false");
+    expect(document.activeElement).toBe(sortBtn);
     expect(detail()).not.toBeNull();
 
     const busca = screen.getByRole("textbox", { name: "Busca" }) as HTMLInputElement;

@@ -9,6 +9,7 @@ import {
   HelpCircle,
   KeyRound,
   LogIn,
+  RotateCcw,
   Save,
   ShieldCheck,
   Sparkles,
@@ -24,6 +25,7 @@ import type {
   PublicSettings,
   SettingsPayload,
 } from "../types";
+import { ModalDialog } from "./Overlay";
 
 interface SettingsScreenProps {
   settings: PublicSettings | null;
@@ -34,6 +36,10 @@ interface SettingsScreenProps {
   aiProviders?: AiProvidersResponse | null;
   /** POST /api/ai/providers/test. */
   onTestProvider?: (provider: AiProviderId) => Promise<AiProviderStatus>;
+  /** POST /api/reset — apaga vagas, anotações, pacotes, histórico e perfil mantendo .env e .docx. */
+  onResetAllData?: () => Promise<void>;
+  /** Busca em andamento bloqueia o reset (evita 409). */
+  searchRunning?: boolean;
 }
 
 interface ProviderOption {
@@ -125,9 +131,9 @@ function CopyableCommand({ label, command }: { label: string; command: string })
     }
   };
   return (
-    <div className="space-y-1">
+    <div className="flex flex-col gap-2">
       <p className="text-xs font-semibold text-[var(--k-ink-2)] m-0">{label}</p>
-      <div className="flex items-stretch gap-1.5">
+      <div className="flex items-stretch gap-2">
         <code className="k-mono flex-1 min-w-0 whitespace-pre-wrap break-all px-3 py-2 rounded-lg text-xs bg-[var(--k-surface)] border border-[var(--k-border-subtle)] text-[var(--k-ink)]">
           {command}
         </code>
@@ -155,6 +161,8 @@ export function SettingsScreen({
   onClearKey,
   aiProviders = null,
   onTestProvider,
+  onResetAllData,
+  searchRunning = false,
 }: SettingsScreenProps) {
   const [key, setKey] = useState("");
   const [model, setModel] = useState("");
@@ -164,6 +172,10 @@ export function SettingsScreen({
   const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmClearKey, setConfirmClearKey] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState("");
+  const cancelResetRef = useRef<HTMLButtonElement | null>(null);
 
   /* Multi-provedor: só aparece quando o back-end já devolve ai_provider em /api/settings. */
   const multiProvider = typeof settings?.ai_provider === "string";
@@ -493,7 +505,7 @@ export function SettingsScreen({
       <li
         key={opt.id}
         data-provider={opt.id}
-        className={`rounded-xl border p-3.5 space-y-2.5 ${
+        className={`rounded-xl border p-4 flex flex-col gap-3.5 ${
           checked
             ? "bg-[var(--k-surface-2)] border-[var(--k-border-strong)]"
             : "bg-[var(--k-surface)] border-[var(--k-border-subtle)]"
@@ -510,7 +522,7 @@ export function SettingsScreen({
             onChange={() => setProvider(opt.id)}
             className="mt-0.5 w-[1.125rem] h-[1.125rem] shrink-0 accent-[var(--k-primary)] cursor-[inherit]"
           />
-          <span className="flex-1 min-w-0 space-y-0.5">
+          <span className="flex-1 min-w-0 flex flex-col gap-1">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-sm font-bold text-[var(--k-ink)]">{opt.title}</span>
             </span>
@@ -558,7 +570,7 @@ export function SettingsScreen({
         )}
 
         {canTest && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-0.5">
             <button
               type="button"
               onClick={() => void testProvider(opt.id, opt.title)}
@@ -649,8 +661,8 @@ export function SettingsScreen({
           </div>
 
           <fieldset className="border-0 p-0 m-0 min-w-0">
-            <legend className="text-xs font-semibold text-[var(--k-ink-2)] mb-2">Qual IA o Karreira usa</legend>
-            <ul className="list-none p-0 m-0 space-y-2">{PROVIDER_OPTIONS.map(renderProviderCard)}</ul>
+            <legend className="text-xs font-semibold text-[var(--k-ink-2)] mb-2.5">Qual IA o Karreira usa</legend>
+            <ul className="list-none p-0 m-0 flex flex-col gap-3">{PROVIDER_OPTIONS.map(renderProviderCard)}</ul>
           </fieldset>
 
           {selected.vendor && (
@@ -836,6 +848,129 @@ export function SettingsScreen({
           <Save size={14} strokeWidth={1.9} aria-hidden="true" /> Salvar configurações
         </button>
       </div>
+
+      {/* Recomeçar do zero */}
+      {onResetAllData && (
+        <section
+          aria-labelledby="t-reset"
+          className="k-panel p-5 sm:p-6 flex flex-col gap-3.5 border-[var(--k-border-subtle)]"
+        >
+          <div className="flex flex-col gap-1.5">
+            <h2
+              id="t-reset"
+              className="text-base font-bold text-[var(--k-ink)] m-0 flex items-center gap-2"
+            >
+              <RotateCcw
+                size={16}
+                strokeWidth={1.9}
+                className="text-[var(--k-danger-text)]"
+                aria-hidden="true"
+              />
+              Recomeçar do zero
+            </h2>
+            <p className="text-xs text-[var(--k-ink-2)] m-0 leading-relaxed max-w-[65ch]">
+              <strong>Apaga:</strong> todas as vagas, anotações, pacotes de candidatura, histórico
+              de buscas e seu perfil.
+            </p>
+            <p className="text-xs text-[var(--k-ink-muted)] m-0 leading-relaxed max-w-[65ch]">
+              <strong>Mantém:</strong> suas chaves de API, a escolha de IA e arquivos{" "}
+              <code className="k-mono">.docx</code> já exportados.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={searchRunning || resetting}
+              aria-describedby={searchRunning ? "k-reset-busy-hint" : undefined}
+              onClick={() => {
+                setResetError("");
+                setResetDialogOpen(true);
+              }}
+              className="k-press min-h-11 sm:min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-danger-soft)] border border-[var(--k-danger-text)] text-[var(--k-danger-text)] disabled:opacity-55 disabled:cursor-not-allowed"
+            >
+              <Trash2 size={14} strokeWidth={1.9} aria-hidden="true" />
+              Apagar dados e recomeçar
+            </button>
+            {searchRunning && (
+              <small id="k-reset-busy-hint" className="text-xs text-[var(--k-ink-muted)]">
+                Aguarde a busca terminar para apagar os dados.
+              </small>
+            )}
+          </div>
+        </section>
+      )}
+
+      <ModalDialog
+        open={resetDialogOpen}
+        onClose={() => {
+          if (resetting) return;
+          setResetDialogOpen(false);
+          setResetError("");
+        }}
+        role="alertdialog"
+        ariaLabelledBy="t-reset-confirm"
+        ariaDescribedBy="d-reset-confirm"
+        maxWidthClass="sm:max-w-md"
+        initialFocusRef={cancelResetRef}
+      >
+        <div className="p-5 sm:p-6 flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <h2 id="t-reset-confirm" className="text-lg font-bold text-[var(--k-ink)] m-0">
+              Apagar dados e recomeçar?
+            </h2>
+            <p id="d-reset-confirm" className="text-sm text-[var(--k-ink-2)] m-0 leading-relaxed">
+              Esta ação não pode ser desfeita. Todas as vagas, anotações, pacotes de candidatura,
+              histórico de buscas e seu perfil serão apagados. Suas chaves de API, a escolha de IA
+              e os arquivos <code className="k-mono">.docx</code> já exportados serão mantidos.
+            </p>
+          </div>
+
+          {resetError && (
+            <div
+              role="alert"
+              className="px-3.5 py-2.5 rounded-xl text-xs font-semibold border bg-[var(--k-danger-soft)] border-[var(--k-danger-text)] text-[var(--k-danger-text)]"
+            >
+              {resetError}
+            </div>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <button
+              ref={cancelResetRef}
+              type="button"
+              disabled={resetting}
+              onClick={() => {
+                setResetDialogOpen(false);
+                setResetError("");
+              }}
+              className="k-press min-h-11 sm:min-h-10 px-4 py-2 rounded-full text-xs font-semibold cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] disabled:opacity-55"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={resetting}
+              onClick={async () => {
+                if (!onResetAllData) return;
+                setResetting(true);
+                setResetError("");
+                try {
+                  await onResetAllData();
+                  setResetDialogOpen(false);
+                } catch (err) {
+                  setResetError(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setResetting(false);
+                }
+              }}
+              className="k-press min-h-11 sm:min-h-10 px-4 py-2 rounded-full text-xs font-bold cursor-pointer bg-[var(--k-danger-soft)] border border-[var(--k-danger-text)] text-[var(--k-danger-text)] disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {resetting ? "Apagando…" : "Sim, apagar dados"}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
     </div>
   );
 }

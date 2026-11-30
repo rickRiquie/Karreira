@@ -173,6 +173,7 @@ export function makeKarreiraState(overrides: Partial<KarreiraState> = {}): Karre
     handleMarkKitSent: vi.fn().mockResolvedValue(undefined),
     setJobHasKit: vi.fn(),
     handleClearGemini: vi.fn().mockResolvedValue(undefined),
+    handleResetAllData: vi.fn().mockResolvedValue(undefined),
     pushToast: vi.fn(),
     ...overrides,
   };

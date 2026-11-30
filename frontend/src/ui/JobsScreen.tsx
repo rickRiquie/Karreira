@@ -22,6 +22,7 @@ import {
 } from "../utils";
 import { CapyMascot } from "./CapyMascot";
 import { CapyGuide } from "./CapyGuide";
+import { FilterSelect } from "./FilterSelect";
 import { JobDetail } from "./JobDetail";
 import { KanbanBoard } from "./KanbanBoard";
 import { ModalDialog, SlideDrawer } from "./Overlay";
@@ -204,7 +205,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
     "k-press min-h-11 sm:min-h-10 px-4 py-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink)] hover:border-[var(--k-border-strong)] disabled:opacity-65";
 
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3">
       {showCapyGuide && <CapyGuide k={k} />}
 
       {/* Barra Unificada de Etapas + Filtros Ortogonais (compacta para priorizar a lista) */}
@@ -340,49 +341,40 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
               <span>Ocultar alerta forte</span>
             </button>
 
-            <select
-              aria-label="Filtrar por modalidade"
+            <FilterSelect
+              ariaLabel="Filtrar por modalidade"
               value={k.modality}
-              onChange={(e) => k.setModality(e.target.value)}
-              className="k-select"
-            >
-              <option value="">Qualquer modalidade</option>
-              {Object.entries(MODALITY_LABELS).map(([val, label]) => (
-                <option key={val} value={val}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => k.setModality(val)}
+              highlightActive
+              options={[
+                { value: "", label: "Qualquer modalidade" },
+                ...Object.entries(MODALITY_LABELS).map(([val, label]) => ({ value: val, label })),
+              ]}
+            />
 
             {k.trackOptions.length > 1 && (
-              <select
-                aria-label="Filtrar por trilha"
+              <FilterSelect
+                ariaLabel="Filtrar por trilha"
                 value={k.track}
-                onChange={(e) => k.setTrack(e.target.value)}
-                className="k-select"
-              >
-                <option value="">Todas trilhas</option>
-                {k.trackOptions.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => k.setTrack(val)}
+                highlightActive
+                options={[
+                  { value: "", label: "Todas trilhas" },
+                  ...k.trackOptions.map((t) => ({ value: t.id, label: t.name })),
+                ]}
+              />
             )}
 
-            <select
-              aria-label="Filtrar por fonte"
+            <FilterSelect
+              ariaLabel="Filtrar por fonte"
               value={k.source}
-              onChange={(e) => k.setSource(e.target.value)}
-              className="k-select"
-            >
-              <option value="">Todas fontes</option>
-              {Object.entries(SOURCE_LABELS).map(([val, label]) => (
-                <option key={val} value={val}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => k.setSource(val)}
+              highlightActive
+              options={[
+                { value: "", label: "Todas fontes" },
+                ...Object.entries(SOURCE_LABELS).map(([val, label]) => ({ value: val, label })),
+              ]}
+            />
 
             {k.query.trim() && (
               <span className="inline-flex items-center gap-1 pl-3 pr-1.5 min-h-9 sm:min-h-[34px] rounded-full text-xs font-semibold bg-[var(--k-warm-soft)] border border-[var(--k-warm-text)] text-[var(--k-warm-text)]">
@@ -411,22 +403,28 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
           </div>
 
           <div className="flex items-center gap-2 ml-auto">
-            <select
-              aria-label="Ordenar vagas"
+            <FilterSelect
+              ariaLabel="Ordenar vagas"
               value={k.sort}
-              onChange={(e) => k.setSort(e.target.value)}
-              className="k-select"
-            >
-              <option value="score">Maior match</option>
-              <option value="recent">Mais recentes</option>
-              <option value="published">Data de publicação</option>
-            </select>
+              onChange={(val) => k.setSort(val)}
+              align="right"
+              options={[
+                { value: "score", label: "Maior match" },
+                { value: "recent", label: "Mais recentes" },
+                { value: "published", label: "Data de publicação" },
+              ]}
+            />
           </div>
         </div>
       </div>
 
       {/* Aviso do filtro de alerta forte (role=status: anuncia a mudança sem roubar foco) */}
-      <p role="status" aria-live="polite" className="m-0 text-xs text-[var(--k-ink-muted)] empty:hidden" data-hidden-by-flags>
+      <p
+        role="status"
+        aria-live="polite"
+        className="m-0 px-1 py-0.5 text-xs text-[var(--k-ink-muted)] empty:hidden"
+        data-hidden-by-flags
+      >
         {k.hideStrongFlags && k.hiddenByFlags > 0
           ? `${k.hiddenByFlags} ${k.hiddenByFlags === 1 ? "vaga oculta" : "vagas ocultas"} por alerta forte.`
           : ""}

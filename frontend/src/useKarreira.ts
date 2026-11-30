@@ -954,6 +954,37 @@ export function useKarreira() {
     }
   };
 
+  const handleResetAllData = async () => {
+    try {
+      const res = await api.resetAllData();
+      noteDrafts.clearAll();
+      selectSeqRef.current += 1;
+      setJobs([]);
+      setRuns([]);
+      setHiddenByFlags(0);
+      setSelectedJobId(null);
+      setSelectedJob(null);
+      setDismissedJobId(null);
+      setDetailOpen(false);
+      setDetailFeedback(null);
+      setLastSearchError("");
+      setStats({
+        total: 0,
+        high_match: 0,
+        gemini_analyzed: 0,
+        heuristic_only: 0,
+        by_status: { nova: 0, salva: 0, aplicada: 0, entrevista: 0, ignorada: 0 },
+      });
+      setProfile(res.profile);
+      pushToast("Dados apagados. Suas chaves e ajustes de IA foram mantidos.", "success");
+      void Promise.all([loadJobs(), loadRuns(), loadHealth(), loadSettings(), loadAiProviders()]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      pushToast(msg, "error");
+      throw err;
+    }
+  };
+
   const toggleSource = (src: string) => {
     setEnabledSources((prev) =>
       prev.includes(src) ? prev.filter((item) => item !== src) : [...prev, src]
@@ -1042,6 +1073,7 @@ export function useKarreira() {
     handleMarkKitSent,
     setJobHasKit,
     handleClearGemini,
+    handleResetAllData,
     pushToast,
   };
 }

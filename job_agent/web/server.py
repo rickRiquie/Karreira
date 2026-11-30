@@ -13,17 +13,19 @@ import tempfile
 import threading
 import time
 import traceback
+from contextlib import contextmanager
 from datetime import date
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 from urllib.parse import parse_qs, urlparse, urlsplit
 
 from job_agent.config import (
     ENV_PATH,
     PROFILE_PATH,
+    empty_profile,
     is_valid_model_name,
     is_valid_optional_model_name,
     is_valid_secret_value,
@@ -65,7 +67,7 @@ from job_agent.models import VALID_SOURCES, VALID_STATUSES
 from job_agent.pipeline import JobSearchPipeline
 from job_agent.profile_prefs import apply_preference_defaults
 from job_agent.resume_import import ResumeImportError, import_resume
-from job_agent.red_flags import build_repost_index, detect_red_flags
+from job_agent.red_flags import build_repost_index, clear_red_flags_cache, detect_red_flags
 from job_agent.salary_estimator import build_radar_index, estimate_salary
 from job_agent.sources import SOURCE_REGISTRY
 from job_agent.sources.base import JobSource
@@ -425,12 +427,17 @@ def _unauthorized_html() -> bytes:
     ).encode("utf-8")
 
 
+class _ResetConflictError(RuntimeError):
+    """Conflito de concorrência entre busca em andamento e limpeza de dados."""
+
+
 class SearchManager:
     """Gerencia execuções assíncronas do pipeline em thread de background."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._running = False
+        self._resetting = False
         self._started_at = ""
         self._last_result: dict[str, Any] | None = None
         self._last_error = ""
@@ -444,6 +451,32 @@ class SearchManager:
                 "last_error": self._last_error,
             }
 
+    @contextmanager
+    def begin_reset(self) -> Iterator[None]:
+        """Reserva exclusividade para o reset; recusa se houver busca ativa ou outro reset."""
+        with self._lock:
+            if self._running:
+                raise _ResetConflictError(
+                    "Aguarde a busca atual terminar antes de apagar os dados."
+                )
+            if self._resetting:
+                raise _ResetConflictError(
+                    "Já existe uma limpeza de dados em andamento."
+                )
+            self._resetting = True
+        try:
+            yield
+        except BaseException:
+            with self._lock:
+                self._resetting = False
+            raise
+        else:
+            with self._lock:
+                self._started_at = ""
+                self._last_result = None
+                self._last_error = ""
+                self._resetting = False
+
     def start(
         self,
         ctx: "WebAppContext",
@@ -451,6 +484,10 @@ class SearchManager:
         use_ai: bool = True,
     ) -> tuple[bool, dict[str, Any]]:
         with self._lock:
+            if self._resetting:
+                raise _ResetConflictError(
+                    "Aguarde a limpeza de dados terminar antes de iniciar uma busca."
+                )
             if self._running:
                 return False, {
                     "running": True,
@@ -1254,11 +1291,18 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                         return
                     normalized_sources = deduped_sources
                 use_ai = bool(body.get("use_ai", True))
-                started, status_data = ctx.search_manager.start(
-                    ctx,
-                    selected_sources=normalized_sources,
-                    use_ai=use_ai,
-                )
+                try:
+                    started, status_data = ctx.search_manager.start(
+                        ctx,
+                        selected_sources=normalized_sources,
+                        use_ai=use_ai,
+                    )
+                except _ResetConflictError as exc:
+                    self._send_json(
+                        HTTPStatus.CONFLICT,
+                        {"error": str(exc), "search": ctx.search_manager.status()},
+                    )
+                    return
                 if not started:
                     self._send_json(
                         HTTPStatus.CONFLICT,
@@ -1377,6 +1421,33 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 settings = load_settings(ctx.env_path)
                 status = provider_status(settings, provider_id, deep=True, store=ctx.ai_state)
                 self._send_json(HTTPStatus.OK, status)
+                return
+
+            if path == "/api/reset":
+                if body.get("confirm") is not True:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": 'Confirmação obrigatória: envie {"confirm": true} para apagar os dados.'},
+                    )
+                    return
+                try:
+                    with ctx.search_manager.begin_reset():
+                        deleted = ctx.db.reset_all_data()
+                        clear_red_flags_cache()
+                        with ctx.kit_ai_lock:
+                            ctx.kit_ai_last.clear()
+                        clean_profile = save_profile(ctx.profile_path, empty_profile(), allow_empty=True)
+                except _ResetConflictError as exc:
+                    self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+                    return
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "deleted": deleted,
+                        "profile": clean_profile,
+                    },
+                )
                 return
 
             if path == "/api/settings/test-gemini":
