@@ -651,6 +651,19 @@ class JobDatabase:
             cursor = conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
             return cursor.rowcount > 0
 
+    def reset_all_data(self) -> dict[str, int]:
+        """Remove todos os pacotes, vagas e execuções de busca em uma única transação."""
+        with self._connect() as conn:
+            # Apaga application_kits antes de jobs para contar os kits antes do ON DELETE CASCADE.
+            kits = conn.execute("DELETE FROM application_kits").rowcount
+            jobs = conn.execute("DELETE FROM jobs").rowcount
+            runs = conn.execute("DELETE FROM search_runs").rowcount
+        return {
+            "jobs": max(0, int(jobs)),
+            "kits": max(0, int(kits)),
+            "runs": max(0, int(runs)),
+        }
+
     def list_jobs(
         self,
         status: str | None = None,

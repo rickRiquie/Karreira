@@ -36,7 +36,7 @@ function RedFlagItem({ flag }: { flag: RedFlag }) {
   const Icon = strong ? OctagonAlert : TriangleAlert;
   const evidence = flag.evidence?.text?.trim() ? flag.evidence : null;
   return (
-    <li data-red-flag={flag.id} data-severity={flag.severity} className="py-3 first:pt-0 last:pb-0 space-y-1.5 min-w-0">
+    <li data-red-flag={flag.id} data-severity={flag.severity} className="py-4 first:pt-0 last:pb-0 flex flex-col gap-2.5 min-w-0">
       <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         <Icon
           size={14}
@@ -60,7 +60,7 @@ function RedFlagItem({ flag }: { flag: RedFlag }) {
       </p>
       <p className="m-0 text-xs text-[var(--k-ink-2)] leading-relaxed break-words">{flag.message}</p>
       {evidence && (
-        <blockquote className="m-0 pl-3 border-l-2 border-[var(--k-border-strong)] text-xs text-[var(--k-ink-2)] leading-relaxed break-words">
+        <blockquote className="m-0 pl-3 py-0.5 border-l-2 border-[var(--k-border-strong)] text-xs text-[var(--k-ink-2)] leading-relaxed break-words">
           <EvidenceText text={evidence.text} start={evidence.match_start} end={evidence.match_end} />
         </blockquote>
       )}
@@ -77,7 +77,7 @@ export function RedFlagsSection({ flags }: { flags?: RedFlagSummary | null }) {
     <section
       aria-labelledby={headingId}
       data-red-flags-section
-      className="rounded-2xl p-4 space-y-3 bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)]"
+      className="rounded-2xl p-5 flex flex-col gap-4 bg-[var(--k-surface-2)] border border-[var(--k-border-subtle)]"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 id={headingId} className="m-0 text-sm font-bold text-[var(--k-ink)]">
@@ -90,7 +90,7 @@ export function RedFlagsSection({ flags }: { flags?: RedFlagSummary | null }) {
           <RedFlagItem key={`${f.id}-${i}`} flag={f} />
         ))}
       </ul>
-      <p className="m-0 text-[0.6875rem] text-[var(--k-ink-muted)] leading-snug">
+      <p className="m-0 pt-1 text-[0.6875rem] text-[var(--k-ink-muted)] leading-snug">
         Sinais calculados localmente a partir do texto da vaga. Confira antes de descartar.
       </p>
     </section>

@@ -15,7 +15,7 @@ from job_agent.ai_providers import STATUS_CACHE
 from job_agent.ai_providers.base import AIProviderError
 from job_agent.ai_providers.claude_cli import ClaudeCLIProvider
 from job_agent.ai_providers.cli_runner import CLIResult
-from job_agent.config import load_profile, save_profile
+from job_agent.config import empty_profile, load_profile, save_env_updates, save_profile
 from job_agent.db import JobDatabase
 from job_agent.web.server import WebAppContext, create_server
 
@@ -454,6 +454,172 @@ class TestWebAPI(unittest.TestCase):
         self.assertEqual(noisy_job["salary"], "R$ 14,00")
         self.assertEqual(noisy_job["salary_info"]["source"], "local_benchmark")
         self.assertTrue(noisy_job["salary_info"]["is_estimate"])
+
+    def test_reset_requires_csrf_header(self) -> None:
+        raw = json.dumps({"confirm": True}).encode("utf-8")
+        self.assertEqual(self._raw_post("/api/reset", raw, with_header=False), 403)
+
+    def test_reset_requires_strict_confirm_true(self) -> None:
+        for payload in ({}, {"confirm": False}, {"confirm": "true"}, {"confirm": 1}):
+            code, raw, _ = self._request("POST", "/api/reset", payload)
+            self.assertEqual(code, 400, f"payload={payload} raw={raw}")
+            self.assertIn("confirm", json.loads(raw)["error"].lower())
+
+    def test_reset_returns_409_while_search_running(self) -> None:
+        job_id, _ = self.db.upsert_job(
+            {
+                "source": "gupy",
+                "title": "Dev Python Júnior",
+                "company": "Empresa X",
+                "url": "https://empresax.gupy.io/jobs/1",
+            }
+        )
+        with self.ctx.search_manager._lock:
+            self.ctx.search_manager._running = True
+        try:
+            code, raw, _ = self._request("POST", "/api/reset", {"confirm": True})
+        finally:
+            with self.ctx.search_manager._lock:
+                self.ctx.search_manager._running = False
+
+        self.assertEqual(code, 409, raw)
+        self.assertEqual(
+            json.loads(raw)["error"],
+            "Aguarde a busca atual terminar antes de apagar os dados.",
+        )
+        self.assertIsNotNone(self.db.get_job(job_id))
+
+    def test_reset_clears_db_and_profile_keeps_env(self) -> None:
+        save_env_updates(
+            self.env_path,
+            {
+                "GEMINI_API_KEY": "AIzaSecretResetKeep9999",
+                "AI_PROVIDER": "gemini_api",
+                "GEMINI_MODEL": "gemini-3.5-flash-lite",
+            },
+        )
+        env_before = self.env_path.read_text(encoding="utf-8")
+
+        j1, _ = self.db.upsert_job(
+            {
+                "source": "gupy",
+                "title": "Dev Back-end Júnior",
+                "company": "Alfa",
+                "url": "https://alfa.gupy.io/jobs/1",
+            }
+        )
+        j2, _ = self.db.upsert_job(
+            {
+                "source": "gupy",
+                "title": "Dev Fullstack Júnior",
+                "company": "Beta",
+                "url": "https://beta.gupy.io/jobs/2",
+            }
+        )
+        self.db.save_kit(j1, {"schema_version": 1, "job_id": j1}, "local")
+        run_id = self.db.create_search_run(["gupy"])
+        self.db.finish_search_run(run_id, "ok", 2, 0, 2, 0, 0, [])
+
+        code, raw, _ = self._request("POST", "/api/reset", {"confirm": True})
+        self.assertEqual(code, 200, raw)
+        payload = json.loads(raw)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["deleted"], {"jobs": 2, "kits": 1, "runs": 1})
+        self.assertEqual(payload["profile"], empty_profile())
+
+        # profile.json existe, está limpo e com permissão 0o600
+        self.assertTrue(self.profile_path.exists())
+        self.assertEqual(stat.S_IMODE(os.stat(self.profile_path).st_mode), 0o600)
+        self.assertEqual(load_profile(self.profile_path), empty_profile())
+
+        # .env permanece intacto
+        self.assertEqual(self.env_path.read_text(encoding="utf-8"), env_before)
+        code, set_raw, _ = self._request("GET", "/api/settings")
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(set_raw)["settings"]["gemini_configured"])
+
+        # GETs seguintes respondem 200 e refletem o estado limpo
+        code, prof_raw, _ = self._request("GET", "/api/profile")
+        self.assertEqual(code, 200, prof_raw)
+        prof = json.loads(prof_raw)["profile"]
+        self.assertEqual(prof["name"], "")
+        self.assertEqual(prof["target_role"], "")
+        self.assertEqual(prof["core_skills"], [])
+        self.assertIsInstance(prof["preferences"], dict)
+
+        code, jobs_raw, _ = self._request("GET", "/api/jobs")
+        self.assertEqual(code, 200, jobs_raw)
+        jobs_data = json.loads(jobs_raw)
+        self.assertEqual(jobs_data["jobs"], [])
+        self.assertEqual(jobs_data["stats"]["total"], 0)
+        self.assertIsNone(self.db.get_kit(j1))
+        self.assertIsNone(self.db.get_job(j2))
+
+        code, runs_raw, _ = self._request("GET", "/api/runs")
+        self.assertEqual(code, 200, runs_raw)
+        self.assertEqual(json.loads(runs_raw)["runs"], [])
+
+        # PUT /api/profile continua exigindo name e target_role não vazios
+        code, put_raw, _ = self._request("PUT", "/api/profile", empty_profile())
+        self.assertEqual(code, 400, put_raw)
+
+    def test_search_and_concurrent_reset_return_409_while_resetting(self) -> None:
+        entered = threading.Event()
+        release = threading.Event()
+        real_reset = self.db.reset_all_data
+
+        def slow_reset() -> dict[str, int]:
+            entered.set()
+            release.wait(timeout=5)
+            return real_reset()
+
+        first_result: dict[str, object] = {}
+
+        def run_first_reset() -> None:
+            first_result["resp"] = self._request("POST", "/api/reset", {"confirm": True})
+
+        with patch.object(self.db, "reset_all_data", side_effect=slow_reset):
+            t = threading.Thread(target=run_first_reset, daemon=True)
+            t.start()
+            self.assertTrue(entered.wait(timeout=5), "primeiro reset não entrou no bloco protegido")
+            try:
+                search_code, search_raw, _ = self._request("POST", "/api/search", {"use_ai": False})
+                self.assertEqual(search_code, 409, search_raw)
+                self.assertEqual(
+                    json.loads(search_raw)["error"],
+                    "Aguarde a limpeza de dados terminar antes de iniciar uma busca.",
+                )
+
+                second_code, second_raw, _ = self._request("POST", "/api/reset", {"confirm": True})
+                self.assertEqual(second_code, 409, second_raw)
+                self.assertIn("andamento", json.loads(second_raw)["error"].lower())
+            finally:
+                release.set()
+                t.join(timeout=5)
+
+        first_code, first_raw, _ = first_result["resp"]  # type: ignore[misc]
+        self.assertEqual(first_code, 200, first_raw)
+        self.assertFalse(self.ctx.search_manager._resetting)
+
+    def test_reset_clears_red_flags_cache(self) -> None:
+        from job_agent import red_flags as rf_mod
+
+        self.db.upsert_job(
+            {
+                "source": "gupy",
+                "title": "Dev Python Júnior",
+                "company": "Empresa Cache",
+                "url": "https://cache.gupy.io/jobs/1",
+                "description": "Salário a combinar. Envie currículo.",
+            }
+        )
+        code, raw, _ = self._request("GET", "/api/jobs")
+        self.assertEqual(code, 200, raw)
+        self.assertGreater(len(rf_mod._CACHE), 0)
+
+        code, raw, _ = self._request("POST", "/api/reset", {"confirm": True})
+        self.assertEqual(code, 200, raw)
+        self.assertEqual(len(rf_mod._CACHE), 0)
 
 
 class TestRedFlagsAPI(unittest.TestCase):

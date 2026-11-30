@@ -137,8 +137,10 @@ function useOverlayAccessibility({
 interface ModalDialogProps {
   open: boolean;
   onClose: () => void;
+  role?: "dialog" | "alertdialog";
   ariaLabel?: string;
   ariaLabelledBy?: string;
+  ariaDescribedBy?: string;
   /** true = abre/fecha em 0ms (ex.: CommandPalette acionada por teclado, emil-design-eng). */
   instant?: boolean;
   align?: "center" | "top";
@@ -150,8 +152,10 @@ interface ModalDialogProps {
 export function ModalDialog({
   open,
   onClose,
+  role = "dialog",
   ariaLabel,
   ariaLabelledBy,
+  ariaDescribedBy,
   instant = false,
   align = "center",
   maxWidthClass = "sm:max-w-xl",
@@ -178,10 +182,11 @@ export function ModalDialog({
     >
       <div
         ref={panelRef}
-        role="dialog"
+        role={role}
         aria-modal="true"
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
         tabIndex={-1}
         data-instant={instant ? "true" : undefined}
         className={`k-modal-panel w-full ${maxWidthClass} max-h-[92dvh] overflow-y-auto k-scroll outline-none ${

@@ -39,7 +39,7 @@ export function ScoreRing({
       className="relative inline-flex items-center justify-center shrink-0"
       style={{ width: size, height: size }}
     >
-      <svg width={size} height={size} viewBox="0 0 56 56" aria-hidden="true">
+      <svg width={size} height={size} viewBox="0 0 56 56" className="block" aria-hidden="true">
         <circle cx="28" cy="28" r={r} fill="none" stroke="var(--k-ring-track)" strokeWidth="3" />
         <circle
           cx="28"
@@ -55,14 +55,19 @@ export function ScoreRing({
           className="k-ring-fill transition-[stroke-dashoffset] duration-300 ease-out"
           style={{ ["--k-ring-full" as string]: full.toFixed(1) }}
         />
+        <text
+          x="28"
+          y="28"
+          dy="0.04em"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill="var(--k-ink)"
+          className="k-mono font-bold select-none"
+          style={{ fontSize: size >= 70 ? "15.2px" : size >= 50 ? "13.5px" : "14px" }}
+        >
+          {value}
+        </text>
       </svg>
-      <span
-        aria-hidden="true"
-        className="k-mono absolute inset-0 flex flex-col items-center justify-center leading-none font-bold text-[var(--k-ink)]"
-        style={{ fontSize: size >= 70 ? "1.1875rem" : size >= 50 ? "0.875rem" : "0.75rem" }}
-      >
-        {value}
-      </span>
     </span>
   );
 }

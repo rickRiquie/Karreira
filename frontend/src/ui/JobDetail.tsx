@@ -642,7 +642,7 @@ export function JobDetail({
               {copilotTab === "pitch" && (
                 <>
                   {job.ai_pitch ? (
-                    <div className="space-y-2.5">
+                    <div className="flex flex-col items-start gap-4">
                       <p className="text-xs italic leading-relaxed text-[var(--k-ink)] m-0 max-w-[68ch]">
                         &ldquo;{job.ai_pitch}&rdquo;
                       </p>

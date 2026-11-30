@@ -115,6 +115,8 @@ export function App() {
                   onClearKey={k.handleClearGemini}
                   aiProviders={k.aiProviders}
                   onTestProvider={k.handleTestAiProvider}
+                  onResetAllData={k.handleResetAllData}
+                  searchRunning={k.searchRunning}
                 />
               )}
             </main>

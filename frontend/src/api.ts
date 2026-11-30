@@ -233,4 +233,14 @@ export const api = {
   kitMarkdownUrl: (jobId: number) => `/api/jobs/${jobId}/kit.md`,
 
   kitDocxUrl: (jobId: number) => `/api/jobs/${jobId}/kit.docx`,
+
+  resetAllData: () =>
+    apiFetch<{
+      ok: boolean;
+      deleted: { jobs: number; kits: number; runs: number };
+      profile: Profile;
+    }>("/api/reset", {
+      method: "POST",
+      body: JSON.stringify({ confirm: true }),
+    }),
 };
