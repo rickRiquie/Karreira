@@ -16,11 +16,12 @@ import {
   User,
   X,
 } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
-import type { ApplicationKit, Job, KitField, KitFlag, Profile } from "../types";
+import type { ApplicationKit, AtsReport, Job, KitField, KitFlag, Profile } from "../types";
 import { countKitFlags, editField, type ApplicationKitState, type KitMode } from "../useApplicationKit";
 import { providerShortLabel, safeHttpUrl } from "../utils";
+import { AtsMeterPanel } from "./AtsMeterPanel";
 import { CvPreviewModal, formatCertificationEntry, formatEducationEntry } from "./CvPreviewModal";
 import { ModalDialog } from "./Overlay";
 
@@ -322,6 +323,105 @@ export function ApplicationKitPanel({
   const [confirmSent, setConfirmSent] = useState(false);
   const [confirmDownload, setConfirmDownload] = useState<null | "docx" | "pdf">(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [atsReport, setAtsReport] = useState<AtsReport | null>(null);
+  const [atsLoading, setAtsLoading] = useState(false);
+  const [atsError, setAtsError] = useState("");
+  const atsSeqRef = useRef(0);
+  const lastAtsCvRef = useRef<string | null>(null);
+  const kitCvSig = kit ? JSON.stringify(kit.cv) : null;
+  const kitGeneratedAt = kit?.generated_at ?? "";
+
+  /* Carga inicial do Termômetro ATS ao abrir o pacote ou gerar novo kit. */
+  useEffect(() => {
+    if (!open || !kit) return;
+    const seq = ++atsSeqRef.current;
+    lastAtsCvRef.current = kitCvSig;
+    setAtsLoading(true);
+    setAtsError("");
+    api
+      .getJobAts(job.id)
+      .then((res) => {
+        if (seq !== atsSeqRef.current) return;
+        setAtsReport(res?.ats ?? null);
+      })
+      .catch((err) => {
+        if (seq !== atsSeqRef.current) return;
+        setAtsError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (seq === atsSeqRef.current) setAtsLoading(false);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, job.id, kitGeneratedAt]);
+
+  /* Recálculo debounced via POST /api/jobs/{id}/ats após edições manuais do CV. */
+  useEffect(() => {
+    if (!open || !kit || !kitCvSig) return;
+    if (lastAtsCvRef.current === null || kitCvSig === lastAtsCvRef.current) return;
+    const cvSnapshot = kit.cv;
+    const sigSnapshot = kitCvSig;
+    const timer = window.setTimeout(() => {
+      const seq = ++atsSeqRef.current;
+      setAtsLoading(true);
+      setAtsError("");
+      api
+        .evaluateJobAts(job.id, cvSnapshot)
+        .then((res) => {
+          if (seq !== atsSeqRef.current) return;
+          lastAtsCvRef.current = sigSnapshot;
+          setAtsReport(res?.ats ?? null);
+        })
+        .catch((err) => {
+          if (seq !== atsSeqRef.current) return;
+          setAtsError(err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => {
+          if (seq === atsSeqRef.current) setAtsLoading(false);
+        });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [open, job.id, kit, kitCvSig]);
+
+  /* Inclusão em 1 clique do Grupo 2: adiciona em kit.cv.skills (sem duplicar), persiste e recalcula já. */
+  const handleIncludeAtsSkill = useCallback(
+    (value: string) => {
+      if (!kit) return;
+      const trimmed = value.trim();
+      if (!trimmed) return;
+      const norm = (s: string) =>
+        s
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .trim()
+          .toLocaleLowerCase("pt-BR");
+      const target = norm(trimmed);
+      if (kit.cv.skills.some((s) => norm(s) === target)) return;
+      const nextSkills = [...kit.cv.skills, trimmed];
+      const nextCv = { ...kit.cv, skills: nextSkills };
+      lastAtsCvRef.current = JSON.stringify(nextCv);
+      edit((k) => {
+        if (k.cv.skills.some((s) => norm(s) === target)) return k;
+        return { ...k, cv: { ...k.cv, skills: [...k.cv.skills, trimmed] } };
+      });
+      const seq = ++atsSeqRef.current;
+      setAtsLoading(true);
+      setAtsError("");
+      api
+        .evaluateJobAts(job.id, nextCv)
+        .then((res) => {
+          if (seq !== atsSeqRef.current) return;
+          setAtsReport(res?.ats ?? null);
+        })
+        .catch((err) => {
+          if (seq !== atsSeqRef.current) return;
+          setAtsError(err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => {
+          if (seq === atsSeqRef.current) setAtsLoading(false);
+        });
+    },
+    [edit, job.id, kit]
+  );
   const flagCount = countKitFlags(kit);
   const link = safeHttpUrl(job.url);
   const alreadySent = job.status === "aplicada" || job.status === "entrevista";
@@ -504,6 +604,14 @@ export function ApplicationKitPanel({
           </div>
         ) : (
           <>
+            <AtsMeterPanel
+              report={atsReport}
+              loading={atsLoading}
+              error={atsReport ? atsError : ""}
+              currentSkills={kit.cv.skills}
+              onIncludeSkill={handleIncludeAtsSkill}
+            />
+
             <Block
               title="CV ajustado"
               actions={

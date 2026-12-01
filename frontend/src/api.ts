@@ -8,6 +8,7 @@ import type {
   ResumeImportResponse,
   AiProvidersResponse,
   ApplicationKit,
+  AtsReport,
   KitGenerateResponse,
   AiProviderStatus,
   SettingsPayload,
@@ -239,6 +240,16 @@ export const api = {
   profileDocxUrl: () => "/api/profile/cv.docx",
 
   profilePdfUrl: () => "/api/profile/cv.pdf",
+
+  /** Termômetro ATS determinístico offline (Fase 2). */
+  getJobAts: (jobId: number) => apiFetch<{ ats: AtsReport }>(`/api/jobs/${jobId}/ats`),
+
+  /** Avalia rascunho de CV em memória sem gravar no banco (X-Karreira-Request: 1). */
+  evaluateJobAts: (jobId: number, cv?: ApplicationKit["cv"]) =>
+    apiFetch<{ ats: AtsReport }>(`/api/jobs/${jobId}/ats`, {
+      method: "POST",
+      body: JSON.stringify(cv ? { cv } : {}),
+    }),
 
   resetAllData: () =>
     apiFetch<{

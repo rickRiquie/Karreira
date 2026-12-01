@@ -59,6 +59,12 @@ from job_agent.application_kit import (
     kit_to_markdown,
     merge_ai_kit,
 )
+from job_agent.ats_analyzer import (
+    MAX_ATS_PAYLOAD_BYTES,
+    analyze_ats,
+    build_job_cv_metadata,
+    validate_cv_draft,
+)
 from job_agent.db import JobDatabase, normalize_url, utc_now_iso
 from job_agent.docx_writer import (
     DOCX_MIME,
@@ -167,12 +173,19 @@ KIT_AI_MIN_INTERVAL_SECONDS = 30.0
 # Provedor indisponível (sem chamada real): não conta no intervalo anti-abuso.
 KIT_AI_UNCOUNTED_ERROR_KINDS = frozenset({"config", "not_installed", "not_logged_in"})
 _KIT_ROUTE_RE = re.compile(r"^/api/jobs/(\d{1,12})/(kit|kit\.md|kit\.docx|kit\.pdf)$")
+_ATS_ROUTE_RE = re.compile(r"^/api/jobs/(\d{1,12})/ats$")
 
 
 def _kit_route(path: str) -> tuple[int, str] | None:
     """('/api/jobs/12/kit' → (12, 'kit')); None se não for rota de pacote."""
     match = _KIT_ROUTE_RE.match(path)
     return (int(match.group(1)), match.group(2)) if match else None
+
+
+def _ats_route(path: str) -> int | None:
+    """('/api/jobs/12/ats' → 12); None se não for rota de avaliação ATS."""
+    match = _ATS_ROUTE_RE.match(path)
+    return int(match.group(1)) if match else None
 
 
 def _write_private_bytes(target: Path, data: bytes) -> None:
@@ -841,8 +854,13 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                         if not chunk:
                             break
                         remaining -= len(chunk)
+                limit_label = (
+                    f"{max_bytes // (1024 * 1024)} MB"
+                    if max_bytes >= 1024 * 1024
+                    else f"{max_bytes // 1024} KB"
+                )
                 raise _PayloadTooLargeError(
-                    f"Corpo da requisição excede o limite permitido ({max_bytes // (1024 * 1024)} MB)"
+                    f"Corpo da requisição excede o limite permitido ({limit_label})"
                 )
             if content_len == 0:
                 return {}
@@ -939,12 +957,13 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
             name = str(profile.get("name") or "")
             location = str(profile.get("location") or "")
             cv_data = kit.get("cv") or {}
+            metadata = build_job_cv_metadata(job, cv_data, profile)
             is_pdf = kind == "kit.pdf"
             try:
                 data = (
-                    build_cv_pdf(cv_data, contact, name, location=location)
+                    build_cv_pdf(cv_data, contact, name, location=location, metadata=metadata)
                     if is_pdf
-                    else build_cv_docx(cv_data, contact, name, location=location)
+                    else build_cv_docx(cv_data, contact, name, location=location, metadata=metadata)
                 )
             except ValueError as exc:
                 self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
@@ -1146,6 +1165,31 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 self._handle_kit_get(*kit_route)
                 return
 
+            ats_job_id = _ats_route(path)
+            if ats_job_id is not None:
+                job = ctx.db.get_job(ats_job_id)
+                if not job:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
+                    return
+                try:
+                    profile = load_profile(ctx.profile_path)
+                except FileNotFoundError:
+                    self._send_json(
+                        HTTPStatus.NOT_FOUND,
+                        {"error": "Perfil não encontrado. Crie data/profile.json."},
+                    )
+                    return
+                kit = ctx.db.get_kit(ats_job_id)
+                if kit and isinstance(kit.get("cv"), dict):
+                    cv_data, cv_source = kit["cv"], "kit"
+                else:
+                    cv_data, cv_source = build_base_cv(profile), "profile"
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ats": analyze_ats(job, cv_data, profile, cv_source=cv_source)},
+                )
+                return
+
             if path.startswith("/api/jobs/"):
                 job_id_str = path.removeprefix("/api/jobs/").strip("/")
                 if not job_id_str.isdigit():
@@ -1286,7 +1330,12 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 return
             parsed = urlparse(self.path)
             path = parsed.path
-            limit = MAX_IMPORT_BODY_BYTES if path == "/api/profile/import" else MAX_BODY_BYTES
+            if path == "/api/profile/import":
+                limit = MAX_IMPORT_BODY_BYTES
+            elif _ats_route(path) is not None:
+                limit = MAX_ATS_PAYLOAD_BYTES
+            else:
+                limit = MAX_BODY_BYTES
 
             try:
                 body = self._read_json_body(limit)
@@ -1456,6 +1505,46 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
             kit_route = _kit_route(path)
             if kit_route and kit_route[1] == "kit":
                 self._handle_kit_post(kit_route[0], body)
+                return
+
+            ats_job_id = _ats_route(path)
+            if ats_job_id is not None:
+                unknown_keys = set(body) - {"cv"}
+                if unknown_keys:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": f"Campo(s) não permitido(s): {', '.join(sorted(unknown_keys))}."},
+                    )
+                    return
+                job = ctx.db.get_job(ats_job_id)
+                if not job:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
+                    return
+                try:
+                    profile = load_profile(ctx.profile_path)
+                except FileNotFoundError:
+                    self._send_json(
+                        HTTPStatus.NOT_FOUND,
+                        {"error": "Perfil não encontrado. Crie data/profile.json."},
+                    )
+                    return
+                if "cv" in body and body["cv"] is not None:
+                    try:
+                        cv_data = validate_cv_draft(body["cv"])
+                    except ValueError as exc:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                        return
+                    cv_source = "kit"
+                else:
+                    kit = ctx.db.get_kit(ats_job_id)
+                    if kit and isinstance(kit.get("cv"), dict):
+                        cv_data, cv_source = kit["cv"], "kit"
+                    else:
+                        cv_data, cv_source = build_base_cv(profile), "profile"
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ats": analyze_ats(job, cv_data, profile, cv_source=cv_source)},
+                )
                 return
 
             if path.startswith("/api/jobs/") and path.endswith("/analyze"):

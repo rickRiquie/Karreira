@@ -781,6 +781,93 @@ class TestWebAPI(unittest.TestCase):
         code, _, _ = _get_bytes("/api/profile/cv.pdf")
         self.assertEqual(code, 404)
 
+    def test_ats_endpoints_and_job_metadata_in_kit_exports(self) -> None:
+        import io
+        import re
+        import xml.etree.ElementTree as ET
+        import zipfile
+
+        job_id, _ = self.db.upsert_job(
+            {
+                "source": "gupy",
+                "title": "Desenvolvedor Node.js Júnior",
+                "company": "FinTech Brasil",
+                "url": "https://fintech.gupy.io/jobs/77",
+                "track": "backend-node",
+                "tags": ["Node.js", "Docker", "Kubernetes"],
+                "description": "Vaga back-end com Node.js, TypeScript, Docker e Kubernetes.",
+            }
+        )
+
+        # 1. GET /api/jobs/{id}/ats sem kit usa currículo base do perfil
+        code, raw, _ = self._request("GET", f"/api/jobs/{job_id}/ats")
+        self.assertEqual(code, 200, raw)
+        ats_profile = json.loads(raw)["ats"]
+        self.assertEqual(ats_profile["cv_source"], "profile")
+        self.assertEqual(ats_profile["score_basis"], "full")
+        gap_labels = {k["label"].lower() for k in ats_profile["keywords"]["profile_gaps"]}
+        self.assertIn("kubernetes", gap_labels)
+
+        # Vaga inexistente → 404
+        code, _, _ = self._request("GET", "/api/jobs/999999/ats")
+        self.assertEqual(code, 404)
+
+        # 2. Gera kit salvo → GET passa a usar cv_source="kit"
+        code, raw, _ = self._request("POST", f"/api/jobs/{job_id}/kit", {"mode": "local"})
+        self.assertEqual(code, 200, raw)
+        saved_kit_before = json.loads(raw)["kit"]
+
+        code, raw, _ = self._request("GET", f"/api/jobs/{job_id}/ats")
+        self.assertEqual(code, 200, raw)
+        self.assertEqual(json.loads(raw)["ats"]["cv_source"], "kit")
+
+        # 3. POST /api/jobs/{id}/ats: CSRF 403, schema inválido 400, payload >256KB 413, rascunho 200 sem persistir
+        self.assertEqual(
+            self._raw_post(f"/api/jobs/{job_id}/ats", b"{}", with_header=False),
+            403,
+        )
+        code, _, _ = self._request("POST", f"/api/jobs/{job_id}/ats", {"extra": 1})
+        self.assertEqual(code, 400)
+        code, _, _ = self._request("POST", f"/api/jobs/{job_id}/ats", {"cv": {"skills": "nao-lista"}})
+        self.assertEqual(code, 400)
+        code, _, _ = self._request("POST", "/api/jobs/999999/ats", {"cv": {"skills": ["Node.js"]}})
+        self.assertEqual(code, 404)
+
+        oversized = b'{"cv":{"summary":"' + (b"a" * (260 * 1024)) + b'"}}'
+        self.assertEqual(self._raw_post(f"/api/jobs/{job_id}/ats", oversized), 413)
+
+        draft_cv = json.loads(json.dumps(saved_kit_before["cv"]))
+        draft_cv["skills"] = [s for s in draft_cv["skills"] if s.lower() != "docker"]
+        draft_cv["summary"]["text"] = "Desenvolvedor Node.js e TypeScript."
+        code, raw, _ = self._request("POST", f"/api/jobs/{job_id}/ats", {"cv": draft_cv})
+        self.assertEqual(code, 200, raw)
+        draft_ats = json.loads(raw)["ats"]
+        missing_in_prof = {k["label"].lower() for k in draft_ats["keywords"]["missing_from_cv_in_profile"]}
+        self.assertIn("docker", missing_in_prof)
+        # Não persistiu no banco
+        self.assertEqual(self.db.get_kit(job_id), saved_kit_before)
+
+        # 4. Metadados por vaga em kit.docx e kit.pdf nunca vazam profile_gaps (Kubernetes)
+        with urllib.request.urlopen(f"{self.base_url}/api/jobs/{job_id}/kit.docx", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            docx_bytes = resp.read()
+        with zipfile.ZipFile(io.BytesIO(docx_bytes)) as zf:
+            core_root = ET.fromstring(zf.read("docProps/core.xml"))
+        ns = {"cp": "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"}
+        docx_kw = (core_root.findtext("cp:keywords", namespaces=ns) or "").lower()
+        self.assertIn("node.js", docx_kw)
+        self.assertNotIn("kubernetes", docx_kw)
+
+        with urllib.request.urlopen(f"{self.base_url}/api/jobs/{job_id}/kit.pdf", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            pdf_bytes = resp.read()
+        m = re.search(rb"/Keywords\s+<([0-9A-Fa-f]+)>", pdf_bytes)
+        self.assertIsNotNone(m)
+        raw_kw = bytes.fromhex(m.group(1).decode("ascii"))
+        pdf_kw = raw_kw[2:].decode("utf-16-be").lower()
+        self.assertIn("node.js", pdf_kw)
+        self.assertNotIn("kubernetes", pdf_kw)
+
 
 class TestRedFlagsAPI(unittest.TestCase):
     """Contrato `red_flags` (Fase A, determinístico) em GET /api/jobs e GET /api/jobs/{id}."""
