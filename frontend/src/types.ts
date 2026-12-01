@@ -161,6 +161,31 @@ export interface ProfilePreferences {
   min_keyword_score?: number;
 }
 
+export interface ProfileContact {
+  email?: string;
+  phone?: string;
+  linkedin?: string;
+  github?: string;
+  portfolio?: string;
+  [key: string]: string | undefined;
+}
+
+export interface ProfileEducationItem {
+  course: string;
+  institution: string;
+  period: string;
+  status?: string;
+}
+
+export interface ProfileCertificationItem {
+  name: string;
+  issuer: string;
+  year: string;
+}
+
+export type ProfileEducationEntry = ProfileEducationItem | string | Record<string, unknown>;
+export type ProfileCertificationEntry = ProfileCertificationItem | string | Record<string, unknown>;
+
 export interface Profile {
   name: string;
   location: string;
@@ -168,12 +193,15 @@ export interface Profile {
   summary: string;
   core_skills: string[];
   differentials: string[];
+  contact?: ProfileContact;
   experience?: Array<{
     role: string;
     company: string;
     period: string;
     highlights: string[];
   }>;
+  education?: ProfileEducationEntry[];
+  certifications?: ProfileCertificationEntry[];
   languages?: Record<string, string>;
   preferences: ProfilePreferences;
 }

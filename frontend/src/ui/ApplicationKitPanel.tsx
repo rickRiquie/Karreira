@@ -7,6 +7,7 @@ import {
   Cpu,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   HelpCircle,
   PenLine,
@@ -17,9 +18,10 @@ import {
 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { api } from "../api";
-import type { ApplicationKit, Job, KitField, KitFlag } from "../types";
+import type { ApplicationKit, Job, KitField, KitFlag, Profile } from "../types";
 import { countKitFlags, editField, type ApplicationKitState, type KitMode } from "../useApplicationKit";
 import { providerShortLabel, safeHttpUrl } from "../utils";
+import { CvPreviewModal, formatCertificationEntry, formatEducationEntry } from "./CvPreviewModal";
 import { ModalDialog } from "./Overlay";
 
 export const REVIEW_NOTICE = "Revise antes de enviar: a IA pode exagerar.";
@@ -66,12 +68,14 @@ export function kitToPlainText(kit: ApplicationKit, job: Pick<Job, "title" | "co
       for (const h of exp.highlights) if (h.text.trim()) lines.push(`• ${h.text}`);
     }
   }
-  const education = kit.cv.education.map(formatValue).filter(Boolean);
+  const education = kit.cv.education.map(formatEducationEntry).filter(Boolean);
   if (education.length) lines.push("", "Formação", ...education.map((e) => `• ${e}`));
-  const certs = kit.cv.certifications.map(formatValue).filter(Boolean);
+  const certs = kit.cv.certifications.map(formatCertificationEntry).filter(Boolean);
   if (certs.length) lines.push("", "Certificações", ...certs.map((c) => `• ${c}`));
-  const langs = Object.entries(kit.cv.languages || {});
-  if (langs.length) lines.push("", `Idiomas: ${langs.map(([k, v]) => `${k} (${v})`).join(" · ")}`);
+  const langs = Object.entries(kit.cv.languages || {}).filter(([k]) => k.trim());
+  if (langs.length) {
+    lines.push("", `Idiomas: ${langs.map(([k, v]) => (v.trim() ? `${k} (${v})` : k)).join(" · ")}`);
+  }
 
   lines.push("", "MENSAGEM AO RECRUTADOR", kit.recruiter_message.text);
   if (kit.answers.length) {
@@ -296,6 +300,8 @@ export interface ApplicationKitPanelProps {
   aiUnavailableReason?: string;
   onMarkSent: (jobId: number) => void | Promise<void>;
   onDownload?: (url: string) => void;
+  /** Perfil do candidato para cabeçalho/contato na prévia do CV. */
+  profile?: Profile | null;
 }
 
 export function ApplicationKitPanel({
@@ -308,12 +314,14 @@ export function ApplicationKitPanel({
   aiUnavailableReason = "Nenhuma IA pronta. Escolha uma em Ajustes; o pacote local funciona sem IA.",
   onMarkSent,
   onDownload = triggerDownload,
+  profile = null,
 }: ApplicationKitPanelProps) {
   const titleId = useId();
   const aiReasonId = useId();
   const { kit, generating, edit } = state;
   const [confirmSent, setConfirmSent] = useState(false);
-  const [confirmDocx, setConfirmDocx] = useState(false);
+  const [confirmDownload, setConfirmDownload] = useState<null | "docx" | "pdf">(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const flagCount = countKitFlags(kit);
   const link = safeHttpUrl(job.url);
   const alreadySent = job.status === "aplicada" || job.status === "entrevista";
@@ -329,6 +337,15 @@ export function ApplicationKitPanel({
   const download = async (url: string) => {
     const ok = await state.flush();
     if (ok) onDownload(url);
+  };
+
+  const requestCvDownload = (format: "docx" | "pdf") => {
+    if (flagCount > 0) {
+      setPreviewOpen(false);
+      setConfirmDownload(format);
+      return;
+    }
+    void download(format === "pdf" ? api.kitPdfUrl(job.id) : api.kitDocxUrl(job.id));
   };
 
   const generateButtons = (again: boolean) => (
@@ -490,31 +507,50 @@ export function ApplicationKitPanel({
             <Block
               title="CV ajustado"
               actions={
-                <button
-                  type="button"
-                  className={btnGhost}
-                  onClick={() => (flagCount > 0 ? setConfirmDocx(true) : void download(api.kitDocxUrl(job.id)))}
-                >
-                  <Download size={14} strokeWidth={1.9} aria-hidden="true" />
-                  Baixar CV (.docx)
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className={btnGhost}
+                    onClick={() => setPreviewOpen(true)}
+                  >
+                    <Eye size={14} strokeWidth={1.9} aria-hidden="true" />
+                    Prévia do CV
+                  </button>
+                  <button
+                    type="button"
+                    className={btnGhost}
+                    onClick={() => requestCvDownload("docx")}
+                  >
+                    <Download size={14} strokeWidth={1.9} aria-hidden="true" />
+                    Baixar CV (.docx)
+                  </button>
+                  <button
+                    type="button"
+                    className={btnGhost}
+                    onClick={() => requestCvDownload("pdf")}
+                  >
+                    <Download size={14} strokeWidth={1.9} aria-hidden="true" />
+                    Baixar CV (.pdf)
+                  </button>
+                </>
               }
             >
-              {confirmDocx && (
+              {confirmDownload && (
                 <div role="alertdialog" aria-label="Confirmar download do CV" className="px-3.5 py-3 rounded-xl text-xs bg-[var(--k-surface)] border border-[var(--k-border-strong)] space-y-2">
                   <p className="m-0 font-semibold text-[var(--k-ink)]">
                     Há {flagCount} {flagCount === 1 ? "trecho" : "trechos"} para verificar. Baixar mesmo assim?
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" className={btnGhost} onClick={() => setConfirmDocx(false)}>
+                    <button type="button" className={btnGhost} onClick={() => setConfirmDownload(null)}>
                       Revisar antes
                     </button>
                     <button
                       type="button"
                       className={btnPrimary}
                       onClick={() => {
-                        setConfirmDocx(false);
-                        void download(api.kitDocxUrl(job.id));
+                        const fmt = confirmDownload;
+                        setConfirmDownload(null);
+                        void download(fmt === "pdf" ? api.kitPdfUrl(job.id) : api.kitDocxUrl(job.id));
                       }}
                     >
                       Baixar mesmo assim
@@ -586,7 +622,10 @@ export function ApplicationKitPanel({
               {Object.keys(kit.cv.languages || {}).length > 0 && (
                 <p className="m-0 text-xs text-[var(--k-ink-2)]">
                   <span className="font-semibold text-[var(--k-ink)]">Idiomas: </span>
-                  {Object.entries(kit.cv.languages).map(([k, v]) => `${k} (${v})`).join(" · ")}
+                  {Object.entries(kit.cv.languages)
+                    .filter(([k]) => k.trim())
+                    .map(([k, v]) => (v.trim() ? `${k} (${v})` : k))
+                    .join(" · ")}
                   <span className="text-[var(--k-ink-muted)]"> · copiado do perfil</span>
                 </p>
               )}
@@ -705,6 +744,34 @@ export function ApplicationKitPanel({
           </>
         )}
       </div>
+
+      {kit && (
+        <CvPreviewModal
+          open={previewOpen}
+          onClose={() => setPreviewOpen(false)}
+          title="Prévia do currículo"
+          subtitle={`${job.title} · ${job.company}`}
+          data={{
+            name: profile?.name || "",
+            location: profile?.location || "",
+            contact: profile?.contact,
+            headline: kit.cv.headline?.text || "",
+            summary: kit.cv.summary?.text || "",
+            skills: kit.cv.skills || [],
+            experience: (kit.cv.experience || []).map((e) => ({
+              role: e.role,
+              company: e.company,
+              period: e.period,
+              highlights: (e.highlights || []).map((h) => h.text),
+            })),
+            education: kit.cv.education || [],
+            certifications: kit.cv.certifications || [],
+            languages: kit.cv.languages || {},
+          }}
+          onDownloadDocx={() => requestCvDownload("docx")}
+          onDownloadPdf={() => requestCvDownload("pdf")}
+        />
+      )}
     </ModalDialog>
   );
 }
@@ -713,8 +780,16 @@ function isReordered(order?: number[]): boolean {
   return Array.isArray(order) && order.some((v, i) => v !== i);
 }
 
-function LiteralList({ title, items }: { title: string; items: unknown[] }) {
-  const lines = (items || []).map(formatValue).filter(Boolean);
+function LiteralList({
+  title,
+  items,
+  formatter = formatValue,
+}: {
+  title: string;
+  items: unknown[];
+  formatter?: (v: unknown) => string;
+}) {
+  const lines = (items || []).map(formatter).filter(Boolean);
   if (lines.length === 0) return null;
   return (
     <div className="space-y-1">

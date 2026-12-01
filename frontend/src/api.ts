@@ -234,6 +234,12 @@ export const api = {
 
   kitDocxUrl: (jobId: number) => `/api/jobs/${jobId}/kit.docx`,
 
+  kitPdfUrl: (jobId: number) => `/api/jobs/${jobId}/kit.pdf`,
+
+  profileDocxUrl: () => "/api/profile/cv.docx",
+
+  profilePdfUrl: () => "/api/profile/cv.pdf",
+
   resetAllData: () =>
     apiFetch<{
       ok: boolean;

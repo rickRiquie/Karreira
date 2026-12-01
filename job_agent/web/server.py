@@ -60,10 +60,18 @@ from job_agent.application_kit import (
     merge_ai_kit,
 )
 from job_agent.db import JobDatabase, normalize_url, utc_now_iso
-from job_agent.docx_writer import DOCX_MIME, build_cv_docx, cv_filename, safe_slug
+from job_agent.docx_writer import (
+    DOCX_MIME,
+    base_cv_filename,
+    build_base_cv,
+    build_cv_docx,
+    cv_filename,
+    safe_slug,
+)
 from job_agent.exporter import export_csv, export_markdown
 from job_agent.gemini_client import GeminiAPIError, GeminiClient
 from job_agent.models import VALID_SOURCES, VALID_STATUSES
+from job_agent.pdf_writer import PDF_MIME, build_cv_pdf
 from job_agent.pipeline import JobSearchPipeline
 from job_agent.profile_prefs import apply_preference_defaults
 from job_agent.resume_import import ResumeImportError, import_resume
@@ -158,7 +166,7 @@ def _collect_ai_settings_updates(body: dict[str, Any], updates: dict[str, str], 
 KIT_AI_MIN_INTERVAL_SECONDS = 30.0
 # Provedor indisponível (sem chamada real): não conta no intervalo anti-abuso.
 KIT_AI_UNCOUNTED_ERROR_KINDS = frozenset({"config", "not_installed", "not_logged_in"})
-_KIT_ROUTE_RE = re.compile(r"^/api/jobs/(\d{1,12})/(kit|kit\.md|kit\.docx)$")
+_KIT_ROUTE_RE = re.compile(r"^/api/jobs/(\d{1,12})/(kit|kit\.md|kit\.docx|kit\.pdf)$")
 
 
 def _kit_route(path: str) -> tuple[int, str] | None:
@@ -919,17 +927,34 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     {"Content-Disposition": f'attachment; filename="{filename}"'},
                 )
                 return
-            profile = load_profile(ctx.profile_path)
-            contact = profile.get("contact") if isinstance(profile.get("contact"), dict) else {}
             try:
-                data = build_cv_docx(kit.get("cv") or {}, contact, str(profile.get("name") or ""))
+                profile = load_profile(ctx.profile_path)
+            except FileNotFoundError:
+                self._send_json(
+                    HTTPStatus.NOT_FOUND,
+                    {"error": "Perfil não encontrado. Crie data/profile.json."},
+                )
+                return
+            contact = profile.get("contact") if isinstance(profile.get("contact"), dict) else {}
+            name = str(profile.get("name") or "")
+            location = str(profile.get("location") or "")
+            cv_data = kit.get("cv") or {}
+            is_pdf = kind == "kit.pdf"
+            try:
+                data = (
+                    build_cv_pdf(cv_data, contact, name, location=location)
+                    if is_pdf
+                    else build_cv_docx(cv_data, contact, name, location=location)
+                )
             except ValueError as exc:
                 self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
                 return
-            filename = cv_filename(job.get("company"), job_id)
+            ext = "pdf" if is_pdf else "docx"
+            mime = PDF_MIME if is_pdf else DOCX_MIME
+            filename = cv_filename(job.get("company"), job_id, ext=ext)
             _write_private_bytes(ctx.exports_dir / filename, data)
             self._send_bytes(
-                HTTPStatus.OK, data, DOCX_MIME, {"Content-Disposition": f'attachment; filename="{filename}"'}
+                HTTPStatus.OK, data, mime, {"Content-Disposition": f'attachment; filename="{filename}"'}
             )
 
         def _handle_kit_post(self, job_id: int, body: dict[str, Any]) -> None:
@@ -1147,6 +1172,55 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
 
             if path == "/api/runs":
                 self._send_json(HTTPStatus.OK, {"runs": ctx.db.list_search_runs(limit=30)})
+                return
+
+            if path in ("/api/profile/cv.docx", "/api/profile/cv.pdf"):
+                try:
+                    profile = load_profile(ctx.profile_path)
+                except FileNotFoundError:
+                    self._send_json(
+                        HTTPStatus.NOT_FOUND,
+                        {"error": "Perfil não encontrado. Crie data/profile.json."},
+                    )
+                    return
+                name = str(profile.get("name") or "").strip()
+                cv = build_base_cv(profile)
+                has_content = bool(
+                    name
+                    and (
+                        str(profile.get("target_role") or "").strip()
+                        or str(profile.get("summary") or "").strip()
+                        or cv["skills"]
+                        or cv["experience"]
+                    )
+                )
+                if not has_content:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {
+                            "error": "Preencha pelo menos nome e cargo, resumo, competências ou experiência antes de exportar o currículo."
+                        },
+                    )
+                    return
+                contact = profile.get("contact") if isinstance(profile.get("contact"), dict) else {}
+                location = str(profile.get("location") or "")
+                is_pdf = path.endswith(".pdf")
+                try:
+                    data = (
+                        build_cv_pdf(cv, contact, name, location=location)
+                        if is_pdf
+                        else build_cv_docx(cv, contact, name, location=location)
+                    )
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+                    return
+                ext = "pdf" if is_pdf else "docx"
+                mime = PDF_MIME if is_pdf else DOCX_MIME
+                filename = base_cv_filename(name, ext=ext)
+                _write_private_bytes(ctx.exports_dir / filename, data)
+                self._send_bytes(
+                    HTTPStatus.OK, data, mime, {"Content-Disposition": f'attachment; filename="{filename}"'}
+                )
                 return
 
             if path == "/api/profile":

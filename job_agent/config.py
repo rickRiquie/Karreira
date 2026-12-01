@@ -11,6 +11,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from job_agent.models import LEVELS
 from job_agent.tracks import get_tracks
@@ -40,6 +41,16 @@ SECRET_VALUE_RE = re.compile(r"^[\x21-\x7e]{8,512}$")
 # Categorias Unicode proibidas em valores do .env: controles, formatação invisível,
 # separadores de linha/parágrafo (U+2028/U+2029) e code points inválidos.
 _FORBIDDEN_ENV_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn"})
+_CONTACT_URL_KEYS = frozenset({"linkedin", "github", "portfolio"})
+_CONTACT_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_CONTACT_PHONE_RE = re.compile(r"^[0-9\s+\-()/]{1,40}$")
+_CONTACT_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_CONTACT_SUSPICIOUS_URL_RE = re.compile(
+    r"^(?:https?|javascript|data|file|vbscript|ftp|mailto):", re.IGNORECASE
+)
+_CONTACT_BARE_DOMAIN_RE = re.compile(r"^[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:/[^\s]*)?$")
+_EDUCATION_LIMITS: dict[str, int] = {"course": 150, "institution": 150, "period": 80, "status": 60}
+_CERTIFICATION_LIMITS: dict[str, int] = {"name": 150, "issuer": 150, "year": 20}
 
 ALLOWED_PROFILE_KEYS: frozenset[str] = frozenset(
     {
@@ -347,7 +358,7 @@ def load_settings(env_path: Path = ENV_PATH) -> AppSettings:
 
 
 def _clean_text(value: Any, max_len: int) -> str:
-    return str(value if value is not None else "").replace("\x00", "").strip()[:max_len]
+    return unicodedata.normalize("NFC", str(value if value is not None else "")).replace("\x00", "").strip()[:max_len]
 
 
 def _clean_json_value(value: Any, depth: int = 0) -> Any:
@@ -381,9 +392,9 @@ def _clean_str_list(items: Any, max_items: int = 40, max_len: int = 200) -> list
         return []
     result: list[str] = []
     for item in items[:max_items]:
-        text = str(item or "").replace("\x00", "").strip()
+        text = _clean_text(item or "", max_len)
         if text:
-            result.append(text[:max_len])
+            result.append(text)
     return result
 
 
@@ -396,7 +407,10 @@ def empty_profile() -> dict[str, Any]:
         "summary": "",
         "core_skills": [],
         "differentials": [],
+        "contact": {},
         "experience": [],
+        "education": [],
+        "certifications": [],
         "languages": {},
         "preferences": {
             "allow_remote_brazil": True,
@@ -413,21 +427,129 @@ def empty_profile() -> dict[str, Any]:
     }
 
 
+def _has_forbidden_control_chars(value: str) -> bool:
+    return any(
+        ch in ("\r", "\n", "\x00") or unicodedata.category(ch) in _FORBIDDEN_ENV_CATEGORIES
+        for ch in value
+    )
+
+
+def _sanitize_contact_url(raw: str, key: str) -> str:
+    """Valida URL de contato: somente http/https, sem credenciais, controles ou espaços."""
+    if len(raw) > 300:
+        raise ValueError(f"URL de contato '{key}' excede o limite de 300 caracteres.")
+    if any(ch.isspace() for ch in raw):
+        raise ValueError(f"URL de contato '{key}' não pode conter espaços.")
+
+    candidate = raw
+    if "://" not in candidate:
+        if _CONTACT_SCHEME_RE.match(candidate):
+            raise ValueError(f"URL de contato '{key}' deve usar protocolo http:// ou https://.")
+        if _CONTACT_BARE_DOMAIN_RE.fullmatch(candidate):
+            candidate = f"https://{candidate}"
+        else:
+            raise ValueError(f"URL de contato '{key}' inválida.")
+
+    try:
+        parsed = urlsplit(candidate)
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"URL de contato '{key}' inválida.") from exc
+
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError(f"URL de contato '{key}' deve usar protocolo http:// ou https://.")
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise ValueError(f"URL de contato '{key}' não pode conter credenciais embutidas.")
+    hostname = (parsed.hostname or "").strip()
+    if not hostname or "." not in hostname or hostname.startswith(".") or hostname.endswith("."):
+        raise ValueError(f"URL de contato '{key}' deve informar um domínio válido.")
+    return candidate
+
+
+def _sanitize_contact(raw_contact: Any) -> dict[str, str]:
+    """Valida e higieniza o bloco contact do perfil (e-mail, telefone e links http/https)."""
+    if not isinstance(raw_contact, dict):
+        return {}
+    contact: dict[str, str] = {}
+    for idx, (raw_k, raw_v) in enumerate(raw_contact.items()):
+        if idx >= 15:
+            break
+        if raw_v is None:
+            continue
+        if not isinstance(raw_k, str) or not isinstance(raw_v, (str, int, float)):
+            continue
+        clean_k = unicodedata.normalize("NFC", raw_k).replace("\x00", "")
+        if _has_forbidden_control_chars(clean_k):
+            raise ValueError("Chave de contato contém caracteres inválidos.")
+        ck = clean_k.strip()[:60]
+        if not ck:
+            continue
+        raw_str = unicodedata.normalize("NFC", str(raw_v)).replace("\x00", "")
+        if _has_forbidden_control_chars(raw_str):
+            raise ValueError(f"Campo de contato '{ck}' contém caracteres de controle ou quebra de linha.")
+        cv = raw_str.strip()
+        if not cv:
+            continue
+
+        key_lower = ck.lower()
+        if key_lower == "email":
+            if len(cv) > 200 or not _CONTACT_EMAIL_RE.fullmatch(cv):
+                raise ValueError("E-mail de contato inválido.")
+        elif key_lower == "phone":
+            if len(cv) > 40 or not _CONTACT_PHONE_RE.fullmatch(cv) or not any(ch.isdigit() for ch in cv):
+                raise ValueError("Telefone de contato inválido.")
+        elif key_lower in _CONTACT_URL_KEYS or "://" in cv or _CONTACT_SUSPICIOUS_URL_RE.match(cv):
+            cv = _sanitize_contact_url(cv, ck)
+        else:
+            cv = cv[:300]
+        contact[ck] = cv
+    return contact
+
+
+def _sanitize_structured_items(items: list[Any], canonical_limits: dict[str, int]) -> list[Any]:
+    """Higieniza education/certifications aceitando strings legadas e objetos estruturados."""
+    result: list[Any] = []
+    for item in items[:20]:
+        if isinstance(item, str):
+            clean = _clean_text(item, 500)
+            if clean:
+                result.append(clean)
+        elif isinstance(item, dict):
+            cleaned_dict: dict[str, Any] = {}
+            for idx, (k, v) in enumerate(item.items()):
+                if idx >= 20:
+                    break
+                ck = _clean_text(k, 60)
+                if not ck:
+                    continue
+                if ck in canonical_limits:
+                    cv = _clean_text(v, canonical_limits[ck])
+                    if cv:
+                        cleaned_dict[ck] = cv
+                else:
+                    cv_free = _clean_json_value(v, depth=1)
+                    if cv_free is not None and cv_free != "":
+                        cleaned_dict[ck] = cv_free
+            if cleaned_dict:
+                result.append(cleaned_dict)
+    return result
+
+
 def sanitize_profile(data: dict[str, Any], *, allow_empty: bool = False) -> dict[str, Any]:
     """Valida e higieniza o schema do perfil do candidato (whitelist de chaves e limites)."""
     if not isinstance(data, dict):
         raise ValueError("Perfil deve ser um objeto JSON.")
 
-    name = str(data.get("name") or "").replace("\x00", "").strip()[:200]
-    target_role = str(data.get("target_role") or "").replace("\x00", "").strip()[:200]
+    name = _clean_text(data.get("name") or "", 200)
+    target_role = _clean_text(data.get("target_role") or "", 200)
     if not allow_empty and (not name or not target_role):
         raise ValueError("Campos 'name' e 'target_role' são obrigatórios.")
 
     cleaned: dict[str, Any] = {
         "name": name,
-        "location": str(data.get("location") or "").replace("\x00", "").strip()[:200],
+        "location": _clean_text(data.get("location") or "", 200),
         "target_role": target_role,
-        "summary": str(data.get("summary") or "").replace("\x00", "").strip()[:4000],
+        "summary": _clean_text(data.get("summary") or "", 4000),
         "core_skills": _clean_str_list(data.get("core_skills"), 40, 200),
         "differentials": _clean_str_list(data.get("differentials"), 40, 250),
     }
@@ -440,9 +562,9 @@ def sanitize_profile(data: dict[str, Any], *, allow_empty: bool = False) -> dict
         for idx, (k, v) in enumerate(data["languages"].items()):
             if idx >= 20:
                 break
-            ck = str(k or "").replace("\x00", "").strip()[:60]
-            cv = str(v or "").replace("\x00", "").strip()[:60]
-            if ck and cv:
+            ck = _clean_text(k or "", 60)
+            cv = _clean_text(v or "", 60)
+            if ck:
                 langs[ck] = cv
         cleaned["languages"] = langs
 
@@ -453,27 +575,23 @@ def sanitize_profile(data: dict[str, Any], *, allow_empty: bool = False) -> dict
                 continue
             exp_list.append(
                 {
-                    "role": str(entry.get("role") or "").replace("\x00", "").strip()[:150],
-                    "company": str(entry.get("company") or "").replace("\x00", "").strip()[:150],
-                    "period": str(entry.get("period") or "").replace("\x00", "").strip()[:100],
+                    "role": _clean_text(entry.get("role") or "", 150),
+                    "company": _clean_text(entry.get("company") or "", 150),
+                    "period": _clean_text(entry.get("period") or "", 100),
                     "highlights": _clean_str_list(entry.get("highlights"), 15, 400),
                 }
             )
         cleaned["experience"] = exp_list
 
-    for optional_list_key in ("education", "certifications"):
-        if optional_list_key in data and isinstance(data[optional_list_key], list):
-            cleaned[optional_list_key] = _clean_json_value(data[optional_list_key])
+    if "education" in data and isinstance(data["education"], list):
+        cleaned["education"] = _sanitize_structured_items(data["education"], _EDUCATION_LIMITS)
+    if "certifications" in data and isinstance(data["certifications"], list):
+        cleaned["certifications"] = _sanitize_structured_items(
+            data["certifications"], _CERTIFICATION_LIMITS
+        )
 
     if isinstance(data.get("contact"), dict):
-        contact: dict[str, str] = {}
-        for idx, (k, v) in enumerate(data["contact"].items()):
-            if idx >= 15:
-                break
-            ck, cv = _clean_text(k, 60), _clean_text(v, 300)
-            if ck and cv:
-                contact[ck] = cv
-        cleaned["contact"] = contact
+        cleaned["contact"] = _sanitize_contact(data["contact"])
 
     raw_prefs = data.get("preferences")
     if isinstance(raw_prefs, dict):
