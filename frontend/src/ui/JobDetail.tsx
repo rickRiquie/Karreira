@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { NoteDrafts, type NoteDraft } from "../noteDrafts";
-import type { Job, JobStatus } from "../types";
+import type { Job, JobStatus, Profile } from "../types";
 import {
   formatRelativeDate,
   modalityLabel,
@@ -42,6 +42,7 @@ const COPILOT_TABS: ReadonlyArray<{ id: CopilotTab; label: string }> = [
 
 interface JobDetailProps {
   job: Job;
+  profile?: Profile | null;
   trackName?: string;
   candidateSkills?: string[];
   geminiConfigured?: boolean;
@@ -83,6 +84,7 @@ function matchesCandidateSkill(tag: string, candidateSkills: string[]): boolean 
 
 export function JobDetail({
   job,
+  profile = null,
   trackName,
   candidateSkills = [],
   geminiConfigured = true,
@@ -833,6 +835,7 @@ export function JobDetail({
           open={kitOpen}
           onClose={() => setKitOpen(false)}
           job={job}
+          profile={profile}
           state={kitState}
           aiLabel={activeAiName}
           aiReady={aiReady ?? geminiConfigured}

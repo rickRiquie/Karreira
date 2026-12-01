@@ -544,6 +544,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
             {k.selectedJob ? (
               <JobDetail
                 job={k.selectedJob}
+                profile={profile}
                 trackName={k.selectedJob.track ? k.trackNames[k.selectedJob.track] : undefined}
                 candidateSkills={candidateSkills}
                 geminiConfigured={k.aiActive}
@@ -598,6 +599,7 @@ export function JobsScreen({ k, profile }: JobsScreenProps) {
         {k.selectedJob && (
           <JobDetail
             job={k.selectedJob}
+            profile={profile}
             trackName={k.selectedJob.track ? k.trackNames[k.selectedJob.track] : undefined}
             candidateSkills={candidateSkills}
             geminiConfigured={k.aiActive}

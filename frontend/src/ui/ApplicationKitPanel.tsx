@@ -7,6 +7,7 @@ import {
   Cpu,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   HelpCircle,
   PenLine,
@@ -15,11 +16,13 @@ import {
   User,
   X,
 } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
-import type { ApplicationKit, Job, KitField, KitFlag } from "../types";
+import type { ApplicationKit, AtsReport, Job, KitField, KitFlag, Profile } from "../types";
 import { countKitFlags, editField, type ApplicationKitState, type KitMode } from "../useApplicationKit";
 import { providerShortLabel, safeHttpUrl } from "../utils";
+import { AtsMeterPanel } from "./AtsMeterPanel";
+import { CvPreviewModal, formatCertificationEntry, formatEducationEntry } from "./CvPreviewModal";
 import { ModalDialog } from "./Overlay";
 
 export const REVIEW_NOTICE = "Revise antes de enviar: a IA pode exagerar.";
@@ -66,12 +69,14 @@ export function kitToPlainText(kit: ApplicationKit, job: Pick<Job, "title" | "co
       for (const h of exp.highlights) if (h.text.trim()) lines.push(`• ${h.text}`);
     }
   }
-  const education = kit.cv.education.map(formatValue).filter(Boolean);
+  const education = kit.cv.education.map(formatEducationEntry).filter(Boolean);
   if (education.length) lines.push("", "Formação", ...education.map((e) => `• ${e}`));
-  const certs = kit.cv.certifications.map(formatValue).filter(Boolean);
+  const certs = kit.cv.certifications.map(formatCertificationEntry).filter(Boolean);
   if (certs.length) lines.push("", "Certificações", ...certs.map((c) => `• ${c}`));
-  const langs = Object.entries(kit.cv.languages || {});
-  if (langs.length) lines.push("", `Idiomas: ${langs.map(([k, v]) => `${k} (${v})`).join(" · ")}`);
+  const langs = Object.entries(kit.cv.languages || {}).filter(([k]) => k.trim());
+  if (langs.length) {
+    lines.push("", `Idiomas: ${langs.map(([k, v]) => (v.trim() ? `${k} (${v})` : k)).join(" · ")}`);
+  }
 
   lines.push("", "MENSAGEM AO RECRUTADOR", kit.recruiter_message.text);
   if (kit.answers.length) {
@@ -296,6 +301,8 @@ export interface ApplicationKitPanelProps {
   aiUnavailableReason?: string;
   onMarkSent: (jobId: number) => void | Promise<void>;
   onDownload?: (url: string) => void;
+  /** Perfil do candidato para cabeçalho/contato na prévia do CV. */
+  profile?: Profile | null;
 }
 
 export function ApplicationKitPanel({
@@ -308,12 +315,113 @@ export function ApplicationKitPanel({
   aiUnavailableReason = "Nenhuma IA pronta. Escolha uma em Ajustes; o pacote local funciona sem IA.",
   onMarkSent,
   onDownload = triggerDownload,
+  profile = null,
 }: ApplicationKitPanelProps) {
   const titleId = useId();
   const aiReasonId = useId();
   const { kit, generating, edit } = state;
   const [confirmSent, setConfirmSent] = useState(false);
-  const [confirmDocx, setConfirmDocx] = useState(false);
+  const [confirmDownload, setConfirmDownload] = useState<null | "docx" | "pdf">(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [atsReport, setAtsReport] = useState<AtsReport | null>(null);
+  const [atsLoading, setAtsLoading] = useState(false);
+  const [atsError, setAtsError] = useState("");
+  const atsSeqRef = useRef(0);
+  const lastAtsCvRef = useRef<string | null>(null);
+  const kitCvSig = kit ? JSON.stringify(kit.cv) : null;
+  const kitGeneratedAt = kit?.generated_at ?? "";
+
+  /* Carga inicial do Termômetro ATS ao abrir o pacote ou gerar novo kit. */
+  useEffect(() => {
+    if (!open || !kit) return;
+    const seq = ++atsSeqRef.current;
+    lastAtsCvRef.current = kitCvSig;
+    setAtsLoading(true);
+    setAtsError("");
+    api
+      .getJobAts(job.id)
+      .then((res) => {
+        if (seq !== atsSeqRef.current) return;
+        setAtsReport(res?.ats ?? null);
+      })
+      .catch((err) => {
+        if (seq !== atsSeqRef.current) return;
+        setAtsError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (seq === atsSeqRef.current) setAtsLoading(false);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, job.id, kitGeneratedAt]);
+
+  /* Recálculo debounced via POST /api/jobs/{id}/ats após edições manuais do CV. */
+  useEffect(() => {
+    if (!open || !kit || !kitCvSig) return;
+    if (lastAtsCvRef.current === null || kitCvSig === lastAtsCvRef.current) return;
+    const cvSnapshot = kit.cv;
+    const sigSnapshot = kitCvSig;
+    const timer = window.setTimeout(() => {
+      const seq = ++atsSeqRef.current;
+      setAtsLoading(true);
+      setAtsError("");
+      api
+        .evaluateJobAts(job.id, cvSnapshot)
+        .then((res) => {
+          if (seq !== atsSeqRef.current) return;
+          lastAtsCvRef.current = sigSnapshot;
+          setAtsReport(res?.ats ?? null);
+        })
+        .catch((err) => {
+          if (seq !== atsSeqRef.current) return;
+          setAtsError(err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => {
+          if (seq === atsSeqRef.current) setAtsLoading(false);
+        });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [open, job.id, kit, kitCvSig]);
+
+  /* Inclusão em 1 clique do Grupo 2: adiciona em kit.cv.skills (sem duplicar), persiste e recalcula já. */
+  const handleIncludeAtsSkill = useCallback(
+    (value: string) => {
+      if (!kit) return;
+      const trimmed = value.trim();
+      if (!trimmed) return;
+      const norm = (s: string) =>
+        s
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .trim()
+          .toLocaleLowerCase("pt-BR");
+      const target = norm(trimmed);
+      if (kit.cv.skills.some((s) => norm(s) === target)) return;
+      const nextSkills = [...kit.cv.skills, trimmed];
+      const nextCv = { ...kit.cv, skills: nextSkills };
+      lastAtsCvRef.current = JSON.stringify(nextCv);
+      edit((k) => {
+        if (k.cv.skills.some((s) => norm(s) === target)) return k;
+        return { ...k, cv: { ...k.cv, skills: [...k.cv.skills, trimmed] } };
+      });
+      const seq = ++atsSeqRef.current;
+      setAtsLoading(true);
+      setAtsError("");
+      api
+        .evaluateJobAts(job.id, nextCv)
+        .then((res) => {
+          if (seq !== atsSeqRef.current) return;
+          setAtsReport(res?.ats ?? null);
+        })
+        .catch((err) => {
+          if (seq !== atsSeqRef.current) return;
+          setAtsError(err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => {
+          if (seq === atsSeqRef.current) setAtsLoading(false);
+        });
+    },
+    [edit, job.id, kit]
+  );
   const flagCount = countKitFlags(kit);
   const link = safeHttpUrl(job.url);
   const alreadySent = job.status === "aplicada" || job.status === "entrevista";
@@ -329,6 +437,15 @@ export function ApplicationKitPanel({
   const download = async (url: string) => {
     const ok = await state.flush();
     if (ok) onDownload(url);
+  };
+
+  const requestCvDownload = (format: "docx" | "pdf") => {
+    if (flagCount > 0) {
+      setPreviewOpen(false);
+      setConfirmDownload(format);
+      return;
+    }
+    void download(format === "pdf" ? api.kitPdfUrl(job.id) : api.kitDocxUrl(job.id));
   };
 
   const generateButtons = (again: boolean) => (
@@ -487,34 +604,61 @@ export function ApplicationKitPanel({
           </div>
         ) : (
           <>
+            <AtsMeterPanel
+              report={atsReport}
+              loading={atsLoading}
+              error={atsReport ? atsError : ""}
+              currentSkills={kit.cv.skills}
+              onIncludeSkill={handleIncludeAtsSkill}
+            />
+
             <Block
               title="CV ajustado"
               actions={
-                <button
-                  type="button"
-                  className={btnGhost}
-                  onClick={() => (flagCount > 0 ? setConfirmDocx(true) : void download(api.kitDocxUrl(job.id)))}
-                >
-                  <Download size={14} strokeWidth={1.9} aria-hidden="true" />
-                  Baixar CV (.docx)
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className={btnGhost}
+                    onClick={() => setPreviewOpen(true)}
+                  >
+                    <Eye size={14} strokeWidth={1.9} aria-hidden="true" />
+                    Prévia do CV
+                  </button>
+                  <button
+                    type="button"
+                    className={btnGhost}
+                    onClick={() => requestCvDownload("docx")}
+                  >
+                    <Download size={14} strokeWidth={1.9} aria-hidden="true" />
+                    Baixar CV (.docx)
+                  </button>
+                  <button
+                    type="button"
+                    className={btnGhost}
+                    onClick={() => requestCvDownload("pdf")}
+                  >
+                    <Download size={14} strokeWidth={1.9} aria-hidden="true" />
+                    Baixar CV (.pdf)
+                  </button>
+                </>
               }
             >
-              {confirmDocx && (
+              {confirmDownload && (
                 <div role="alertdialog" aria-label="Confirmar download do CV" className="px-3.5 py-3 rounded-xl text-xs bg-[var(--k-surface)] border border-[var(--k-border-strong)] space-y-2">
                   <p className="m-0 font-semibold text-[var(--k-ink)]">
                     Há {flagCount} {flagCount === 1 ? "trecho" : "trechos"} para verificar. Baixar mesmo assim?
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" className={btnGhost} onClick={() => setConfirmDocx(false)}>
+                    <button type="button" className={btnGhost} onClick={() => setConfirmDownload(null)}>
                       Revisar antes
                     </button>
                     <button
                       type="button"
                       className={btnPrimary}
                       onClick={() => {
-                        setConfirmDocx(false);
-                        void download(api.kitDocxUrl(job.id));
+                        const fmt = confirmDownload;
+                        setConfirmDownload(null);
+                        void download(fmt === "pdf" ? api.kitPdfUrl(job.id) : api.kitDocxUrl(job.id));
                       }}
                     >
                       Baixar mesmo assim
@@ -586,7 +730,10 @@ export function ApplicationKitPanel({
               {Object.keys(kit.cv.languages || {}).length > 0 && (
                 <p className="m-0 text-xs text-[var(--k-ink-2)]">
                   <span className="font-semibold text-[var(--k-ink)]">Idiomas: </span>
-                  {Object.entries(kit.cv.languages).map(([k, v]) => `${k} (${v})`).join(" · ")}
+                  {Object.entries(kit.cv.languages)
+                    .filter(([k]) => k.trim())
+                    .map(([k, v]) => (v.trim() ? `${k} (${v})` : k))
+                    .join(" · ")}
                   <span className="text-[var(--k-ink-muted)]"> · copiado do perfil</span>
                 </p>
               )}
@@ -705,6 +852,34 @@ export function ApplicationKitPanel({
           </>
         )}
       </div>
+
+      {kit && (
+        <CvPreviewModal
+          open={previewOpen}
+          onClose={() => setPreviewOpen(false)}
+          title="Prévia do currículo"
+          subtitle={`${job.title} · ${job.company}`}
+          data={{
+            name: profile?.name || "",
+            location: profile?.location || "",
+            contact: profile?.contact,
+            headline: kit.cv.headline?.text || "",
+            summary: kit.cv.summary?.text || "",
+            skills: kit.cv.skills || [],
+            experience: (kit.cv.experience || []).map((e) => ({
+              role: e.role,
+              company: e.company,
+              period: e.period,
+              highlights: (e.highlights || []).map((h) => h.text),
+            })),
+            education: kit.cv.education || [],
+            certifications: kit.cv.certifications || [],
+            languages: kit.cv.languages || {},
+          }}
+          onDownloadDocx={() => requestCvDownload("docx")}
+          onDownloadPdf={() => requestCvDownload("pdf")}
+        />
+      )}
     </ModalDialog>
   );
 }
@@ -713,8 +888,16 @@ function isReordered(order?: number[]): boolean {
   return Array.isArray(order) && order.some((v, i) => v !== i);
 }
 
-function LiteralList({ title, items }: { title: string; items: unknown[] }) {
-  const lines = (items || []).map(formatValue).filter(Boolean);
+function LiteralList({
+  title,
+  items,
+  formatter = formatValue,
+}: {
+  title: string;
+  items: unknown[];
+  formatter?: (v: unknown) => string;
+}) {
+  const lines = (items || []).map(formatter).filter(Boolean);
   if (lines.length === 0) return null;
   return (
     <div className="space-y-1">

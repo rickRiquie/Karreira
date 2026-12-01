@@ -621,6 +621,253 @@ class TestWebAPI(unittest.TestCase):
         self.assertEqual(code, 200, raw)
         self.assertEqual(len(rf_mod._CACHE), 0)
 
+    def test_profile_contact_validation_and_structured_blocks(self) -> None:
+        # GET /api/profile garante defaults contact/education/certifications em perfil legado
+        legacy = json.loads(self.profile_path.read_text(encoding="utf-8"))
+        for key in ("contact", "education", "certifications"):
+            legacy.pop(key, None)
+        self.profile_path.write_text(json.dumps(legacy), encoding="utf-8")
+        code, raw, _ = self._request("GET", "/api/profile")
+        self.assertEqual(code, 200, raw)
+        prof = json.loads(raw)["profile"]
+        self.assertEqual(prof["contact"], {})
+        self.assertEqual(prof["education"], [])
+        self.assertEqual(prof["certifications"], [])
+
+        # PUT /api/profile aceita contact válido (bare domain → https://) e education/certifications mistos
+        import unicodedata
+
+        prof["name"] = unicodedata.normalize("NFD", "João Conceição")
+        prof["target_role"] = unicodedata.normalize("NFD", "Engenheiro de Automação")
+        prof["contact"] = {
+            "email": "dev@exemplo.com",
+            "phone": "+55 (13) 99999-0000",
+            "linkedin": "linkedin.com/in/dev-teste",
+            "github": "https://github.com/dev-teste",
+            "portfolio": "https://devteste.dev",
+        }
+        long_edu = "S" * 400
+        prof["education"] = [
+            long_edu,
+            {"degree": "Bacharelado em SI", "institution": "USP", "year": "2023"},
+            {"course": "ADS", "institution": "FATEC", "period": "2022", "gpa": "9,5"},
+        ]
+        prof["certifications"] = [
+            {"name": "CKA", "date": "2024"},
+            "Scrum Foundation",
+        ]
+        prof["languages"] = {"Português": "Nativo", "Inglês": ""}
+        code, raw, _ = self._request("PUT", "/api/profile", prof)
+        self.assertEqual(code, 200, raw)
+        saved = json.loads(raw)["profile"]
+        self.assertTrue(unicodedata.is_normalized("NFC", saved["name"]))
+        self.assertEqual(saved["name"], "João Conceição")
+        self.assertEqual(saved["target_role"], "Engenheiro de Automação")
+        self.assertEqual(saved["contact"]["linkedin"], "https://linkedin.com/in/dev-teste")
+        self.assertEqual(saved["education"][0], long_edu)
+        self.assertEqual(saved["education"][1], {"degree": "Bacharelado em SI", "institution": "USP", "year": "2023"})
+        self.assertEqual(saved["education"][2], {"course": "ADS", "institution": "FATEC", "period": "2022", "gpa": "9,5"})
+        self.assertEqual(saved["certifications"][0], {"name": "CKA", "date": "2024"})
+        self.assertEqual(saved["languages"], {"Português": "Nativo", "Inglês": ""})
+
+        # Idioma com nível vazio renderiza sem erro e sem ":" sobrando no .docx e no .pdf
+        from job_agent.resume_import import extract_docx_text, extract_pdf_text
+
+        for ext, extractor in (("docx", extract_docx_text), ("pdf", extract_pdf_text)):
+            with urllib.request.urlopen(f"{self.base_url}/api/profile/cv.{ext}", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                text = extractor(resp.read())
+            self.assertIn("Português: Nativo", text)
+            self.assertIn("• Inglês", text)
+            self.assertNotIn("Inglês:", text)
+
+        # URLs perigosas, credenciais embutidas, CRLF, e-mail e telefone inválidos → 400
+        invalid_contacts = [
+            {"linkedin": "javascript:alert(1)"},
+            {"portfolio": "data:text/html,<script>alert(1)</script>"},
+            {"github": "file:///etc/passwd"},
+            {"linkedin": "https://user:pass@linkedin.com/in/x"},
+            {"linkedin": "https://linkedin.com/in/x\r\nX-Injected: 1"},
+            {"email": "email-invalido"},
+            {"phone": "abc-not-a-phone"},
+        ]
+        for bad_contact in invalid_contacts:
+            bad_prof = dict(prof, contact=bad_contact)
+            code, raw, _ = self._request("PUT", "/api/profile", bad_prof)
+            self.assertEqual(code, 400, f"contact={bad_contact} deveria retornar 400, retornou {code}: {raw}")
+
+    def test_profile_and_kit_cv_docx_and_pdf_endpoints(self) -> None:
+        import io
+        import zipfile
+        from job_agent.resume_import import extract_docx_text, extract_pdf_text
+
+        def _get_bytes(path: str) -> tuple[int, bytes, dict]:
+            req = urllib.request.Request(f"{self.base_url}{path}", method="GET")
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, resp.read(), dict(resp.headers)
+            except urllib.error.HTTPError as exc:
+                try:
+                    return exc.code, exc.read(), dict(exc.headers)
+                finally:
+                    exc.close()
+
+        # 1. GET /api/profile/cv.docx e cv.pdf
+        code, docx_bytes, headers = _get_bytes("/api/profile/cv.docx")
+        self.assertEqual(code, 200)
+        self.assertIn("attachment; filename=\"CV-", headers.get("Content-Disposition", ""))
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        with zipfile.ZipFile(io.BytesIO(docx_bytes)) as zf:
+            self.assertIn("docProps/core.xml", zf.namelist())
+        self.assertIn("Candidato Teste da Silva", extract_docx_text(docx_bytes))
+        exported_docx = self.ctx.exports_dir / "CV-candidato-teste-da-silva.docx"
+        self.assertTrue(exported_docx.exists())
+        self.assertEqual(stat.S_IMODE(os.stat(exported_docx).st_mode), 0o600)
+
+        code, pdf_bytes, headers = _get_bytes("/api/profile/cv.pdf")
+        self.assertEqual(code, 200)
+        self.assertEqual(headers.get("Content-Type"), "application/pdf")
+        self.assertIn("attachment; filename=\"CV-candidato-teste-da-silva.pdf\"", headers.get("Content-Disposition", ""))
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assertTrue(pdf_bytes.startswith(b"%PDF-1.4\n"))
+        self.assertIn("Candidato Teste da Silva", extract_pdf_text(pdf_bytes))
+        exported_pdf = self.ctx.exports_dir / "CV-candidato-teste-da-silva.pdf"
+        self.assertTrue(exported_pdf.exists())
+        self.assertEqual(stat.S_IMODE(os.stat(exported_pdf).st_mode), 0o600)
+
+        # 2. GET /api/jobs/{id}/kit.pdf (404 antes do kit; 200 após gerar) e kit.docx com core.xml
+        job_id, _ = self.db.upsert_job(
+            {
+                "source": "gupy",
+                "title": "Dev Node.js Júnior",
+                "company": "FinTech Brasil",
+                "url": "https://fintech.gupy.io/jobs/1",
+                "description": "Node.js, TypeScript e Docker.",
+            }
+        )
+        code, _, _ = _get_bytes(f"/api/jobs/{job_id}/kit.pdf")
+        self.assertEqual(code, 404)
+
+        code, raw, _ = self._request("POST", f"/api/jobs/{job_id}/kit", {"mode": "local"})
+        self.assertEqual(code, 200, raw)
+
+        code, kit_pdf, headers = _get_bytes(f"/api/jobs/{job_id}/kit.pdf")
+        self.assertEqual(code, 200)
+        self.assertEqual(headers.get("Content-Type"), "application/pdf")
+        self.assertIn(f'attachment; filename="CV-fintech-brasil-{job_id}.pdf"', headers.get("Content-Disposition", ""))
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assertIn("Candidato Teste da Silva", extract_pdf_text(kit_pdf))
+        exported_kit_pdf = self.ctx.exports_dir / f"CV-fintech-brasil-{job_id}.pdf"
+        self.assertTrue(exported_kit_pdf.exists())
+        self.assertEqual(stat.S_IMODE(os.stat(exported_kit_pdf).st_mode), 0o600)
+
+        code, kit_docx, _ = _get_bytes(f"/api/jobs/{job_id}/kit.docx")
+        self.assertEqual(code, 200)
+        with zipfile.ZipFile(io.BytesIO(kit_docx)) as zf:
+            self.assertIn("docProps/core.xml", zf.namelist())
+
+        # 3. Perfil vazio (após reset) → 400; perfil ausente → 404
+        code, raw, _ = self._request("POST", "/api/reset", {"confirm": True})
+        self.assertEqual(code, 200, raw)
+        code, _, _ = _get_bytes("/api/profile/cv.pdf")
+        self.assertEqual(code, 400)
+        code, _, _ = _get_bytes("/api/profile/cv.docx")
+        self.assertEqual(code, 400)
+
+        self.profile_path.unlink()
+        code, _, _ = _get_bytes("/api/profile/cv.pdf")
+        self.assertEqual(code, 404)
+
+    def test_ats_endpoints_and_job_metadata_in_kit_exports(self) -> None:
+        import io
+        import re
+        import xml.etree.ElementTree as ET
+        import zipfile
+
+        job_id, _ = self.db.upsert_job(
+            {
+                "source": "gupy",
+                "title": "Desenvolvedor Node.js Júnior",
+                "company": "FinTech Brasil",
+                "url": "https://fintech.gupy.io/jobs/77",
+                "track": "backend-node",
+                "tags": ["Node.js", "Docker", "Kubernetes"],
+                "description": "Vaga back-end com Node.js, TypeScript, Docker e Kubernetes.",
+            }
+        )
+
+        # 1. GET /api/jobs/{id}/ats sem kit usa currículo base do perfil
+        code, raw, _ = self._request("GET", f"/api/jobs/{job_id}/ats")
+        self.assertEqual(code, 200, raw)
+        ats_profile = json.loads(raw)["ats"]
+        self.assertEqual(ats_profile["cv_source"], "profile")
+        self.assertEqual(ats_profile["score_basis"], "full")
+        gap_labels = {k["label"].lower() for k in ats_profile["keywords"]["profile_gaps"]}
+        self.assertIn("kubernetes", gap_labels)
+
+        # Vaga inexistente → 404
+        code, _, _ = self._request("GET", "/api/jobs/999999/ats")
+        self.assertEqual(code, 404)
+
+        # 2. Gera kit salvo → GET passa a usar cv_source="kit"
+        code, raw, _ = self._request("POST", f"/api/jobs/{job_id}/kit", {"mode": "local"})
+        self.assertEqual(code, 200, raw)
+        saved_kit_before = json.loads(raw)["kit"]
+
+        code, raw, _ = self._request("GET", f"/api/jobs/{job_id}/ats")
+        self.assertEqual(code, 200, raw)
+        self.assertEqual(json.loads(raw)["ats"]["cv_source"], "kit")
+
+        # 3. POST /api/jobs/{id}/ats: CSRF 403, schema inválido 400, payload >256KB 413, rascunho 200 sem persistir
+        self.assertEqual(
+            self._raw_post(f"/api/jobs/{job_id}/ats", b"{}", with_header=False),
+            403,
+        )
+        code, _, _ = self._request("POST", f"/api/jobs/{job_id}/ats", {"extra": 1})
+        self.assertEqual(code, 400)
+        code, _, _ = self._request("POST", f"/api/jobs/{job_id}/ats", {"cv": {"skills": "nao-lista"}})
+        self.assertEqual(code, 400)
+        code, _, _ = self._request("POST", "/api/jobs/999999/ats", {"cv": {"skills": ["Node.js"]}})
+        self.assertEqual(code, 404)
+
+        oversized = b'{"cv":{"summary":"' + (b"a" * (260 * 1024)) + b'"}}'
+        self.assertEqual(self._raw_post(f"/api/jobs/{job_id}/ats", oversized), 413)
+
+        draft_cv = json.loads(json.dumps(saved_kit_before["cv"]))
+        draft_cv["skills"] = [s for s in draft_cv["skills"] if s.lower() != "docker"]
+        draft_cv["summary"]["text"] = "Desenvolvedor Node.js e TypeScript."
+        code, raw, _ = self._request("POST", f"/api/jobs/{job_id}/ats", {"cv": draft_cv})
+        self.assertEqual(code, 200, raw)
+        draft_ats = json.loads(raw)["ats"]
+        missing_in_prof = {k["label"].lower() for k in draft_ats["keywords"]["missing_from_cv_in_profile"]}
+        self.assertIn("docker", missing_in_prof)
+        # Não persistiu no banco
+        self.assertEqual(self.db.get_kit(job_id), saved_kit_before)
+
+        # 4. Metadados por vaga em kit.docx e kit.pdf nunca vazam profile_gaps (Kubernetes)
+        with urllib.request.urlopen(f"{self.base_url}/api/jobs/{job_id}/kit.docx", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            docx_bytes = resp.read()
+        with zipfile.ZipFile(io.BytesIO(docx_bytes)) as zf:
+            core_root = ET.fromstring(zf.read("docProps/core.xml"))
+        ns = {"cp": "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"}
+        docx_kw = (core_root.findtext("cp:keywords", namespaces=ns) or "").lower()
+        self.assertIn("node.js", docx_kw)
+        self.assertNotIn("kubernetes", docx_kw)
+
+        with urllib.request.urlopen(f"{self.base_url}/api/jobs/{job_id}/kit.pdf", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            pdf_bytes = resp.read()
+        m = re.search(rb"/Keywords\s+<([0-9A-Fa-f]+)>", pdf_bytes)
+        self.assertIsNotNone(m)
+        raw_kw = bytes.fromhex(m.group(1).decode("ascii"))
+        pdf_kw = raw_kw[2:].decode("utf-16-be").lower()
+        self.assertIn("node.js", pdf_kw)
+        self.assertNotIn("kubernetes", pdf_kw)
+
 
 class TestRedFlagsAPI(unittest.TestCase):
     """Contrato `red_flags` (Fase A, determinístico) em GET /api/jobs e GET /api/jobs/{id}."""

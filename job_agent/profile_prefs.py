@@ -96,8 +96,14 @@ def resolve_preferences(preferences: dict[str, Any] | None) -> ResolvedPreferenc
 
 
 def apply_preference_defaults(profile: dict[str, Any]) -> dict[str, Any]:
-    """Cópia do perfil com tracks, target_levels e allow_remote_international preenchidos."""
+    """Cópia do perfil com tracks, target_levels, allow_remote_international e blocos opcionais preenchidos."""
     filled = copy.deepcopy(profile) if isinstance(profile, dict) else {}
+    if not isinstance(filled.get("contact"), dict):
+        filled["contact"] = {}
+    if not isinstance(filled.get("education"), list):
+        filled["education"] = []
+    if not isinstance(filled.get("certifications"), list):
+        filled["certifications"] = []
     prefs = filled.get("preferences")
     if not isinstance(prefs, dict):
         prefs = {}

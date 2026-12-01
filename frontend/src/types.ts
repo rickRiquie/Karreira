@@ -161,6 +161,31 @@ export interface ProfilePreferences {
   min_keyword_score?: number;
 }
 
+export interface ProfileContact {
+  email?: string;
+  phone?: string;
+  linkedin?: string;
+  github?: string;
+  portfolio?: string;
+  [key: string]: string | undefined;
+}
+
+export interface ProfileEducationItem {
+  course: string;
+  institution: string;
+  period: string;
+  status?: string;
+}
+
+export interface ProfileCertificationItem {
+  name: string;
+  issuer: string;
+  year: string;
+}
+
+export type ProfileEducationEntry = ProfileEducationItem | string | Record<string, unknown>;
+export type ProfileCertificationEntry = ProfileCertificationItem | string | Record<string, unknown>;
+
 export interface Profile {
   name: string;
   location: string;
@@ -168,12 +193,15 @@ export interface Profile {
   summary: string;
   core_skills: string[];
   differentials: string[];
+  contact?: ProfileContact;
   experience?: Array<{
     role: string;
     company: string;
     period: string;
     highlights: string[];
   }>;
+  education?: ProfileEducationEntry[];
+  certifications?: ProfileCertificationEntry[];
   languages?: Record<string, string>;
   preferences: ProfilePreferences;
 }
@@ -373,4 +401,69 @@ export interface KitGenerateResponse {
   kit: ApplicationKit;
   warnings?: string[];
   ai_error_kind?: string;
+}
+
+/* ---------- Termômetro ATS determinístico (arquitetura-curriculo-ats.md §5.5) ---------- */
+
+export type AtsKeywordDensity = "ideal" | "low" | "excessive";
+export type AtsCheckStatus = "pass" | "warn" | "fail";
+
+export interface AtsKeywordPresent {
+  label: string;
+  weight: number;
+  in_title: boolean;
+  job_occurrences: number;
+  cv_count: number;
+  density: AtsKeywordDensity;
+}
+
+export interface AtsKeywordMissingInProfile {
+  label: string;
+  weight: number;
+  in_title: boolean;
+  job_occurrences: number;
+  profile_evidence: string;
+  add_value: string;
+}
+
+export interface AtsKeywordGap {
+  label: string;
+  weight: number;
+  in_title: boolean;
+  job_occurrences: number;
+}
+
+export interface AtsCheckItem {
+  id: string;
+  label: string;
+  status: AtsCheckStatus;
+  detail: string;
+}
+
+export interface AtsReport {
+  schema_version: number;
+  cv_source: "kit" | "profile" | "draft" | string;
+  score: number;
+  score_basis: "full" | "structure_only";
+  breakdown: {
+    keyword_points: number | null;
+    keyword_max: number;
+    structure_points: number;
+    structure_max: number;
+  };
+  stats: {
+    word_count: number;
+    estimated_pages: number;
+    total_keywords: number;
+    present_count: number;
+    missing_in_profile_count: number;
+    gap_count: number;
+  };
+  keywords: {
+    present: AtsKeywordPresent[];
+    missing_from_cv_in_profile: AtsKeywordMissingInProfile[];
+    profile_gaps: AtsKeywordGap[];
+  };
+  checklist: AtsCheckItem[];
+  recommended_metadata_keywords: string[];
 }
