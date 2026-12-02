@@ -110,7 +110,9 @@ class TestSettingsMigration(unittest.TestCase):
         s = self._load("AI_PROVIDER=agy_cli\nAGY_MODEL=gemini-3.8-flash-medium\nCODEX_MODEL=gpt-5-codex\n")
         self.assertEqual((s.ai_provider, s.agy_model, s.codex_model), ("agy_cli", "gemini-3.8-flash-medium", "gpt-5-codex"))
         bad = self._load("AI_PROVIDER=gemini_cli\nAGY_MODEL=--dangerously-skip-permissions\nCODEX_MODEL=-bad\n")
-        self.assertEqual((bad.ai_provider, bad.agy_model, bad.codex_model), ("local", "", ""))
+        self.assertEqual((bad.ai_provider, bad.agy_model, bad.codex_model), ("local", "gemini-4-hydrogen-low", "gpt-5.4-mini"))
+        empty = self._load("AI_PROVIDER=agy_cli\nAGY_MODEL=\nCODEX_MODEL=\n")
+        self.assertEqual((empty.agy_model, empty.codex_model), ("gemini-4-hydrogen-low", "gpt-5.4-mini"))
 
     def test_resolution(self) -> None:
         from job_agent.ai_providers.agy_cli import AgyCLIProvider

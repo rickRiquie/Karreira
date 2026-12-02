@@ -32,7 +32,7 @@ from job_agent.ai_providers.sanitize import (
     parse_job_analysis,
     redact_provider_message,
 )
-from job_agent.config import is_valid_optional_model_name
+from job_agent.config import DEFAULT_AGY_MODEL, is_valid_optional_model_name
 from job_agent.models import JobAnalysis
 
 PROVIDER_ID = "agy_cli"
@@ -49,14 +49,32 @@ BATCH_LOCK_TIMEOUT = EVALUATE_TIMEOUT + 15.0
 INTERACTIVE_LOCK_TIMEOUT = 5.0
 
 FALLBACK_AGY_MODELS: tuple[dict[str, str], ...] = (
+    {"id": "gemini-4-hydrogen-low", "label": "Gemini 4 Hydrogen (Low)"},
+    {"id": "gemini-4-hydrogen-medium", "label": "Gemini 4 Hydrogen (Medium)"},
     {"id": "gemini-4-neon-medium", "label": "Gemini 4 Neon (Medium)"},
     {"id": "gemini-4-carbon-medium", "label": "Gemini 4 Carbon (Medium)"},
-    {"id": "gemini-4-hydrogen-medium", "label": "Gemini 4 Hydrogen (Medium)"},
 )
 INVALID_MODEL_FALLBACK_WARNING = (
     "O modelo escolhido para o Gemini (assinatura) saiu da sua conta; "
-    "usei o padrão da conta. Escolha outro em Configurações."
+    "usei o mais econômico disponível ({model}). Escolha outro em Configurações."
 )
+# Ordem de custo: família mais leve primeiro e, dentro dela, o menor esforço.
+_AGY_FAMILY_ORDER = ("hydrogen", "neon", "carbon")
+_AGY_EFFORT_ORDER = ("low", "medium", "high", "xhigh")
+
+
+def _agy_cost_rank(model_id: str) -> tuple[int, int, str]:
+    low = model_id.lower()
+    fam = next((i for i, f in enumerate(_AGY_FAMILY_ORDER) if f"-{f}" in low), len(_AGY_FAMILY_ORDER))
+    eff = next((i for i, e in enumerate(_AGY_EFFORT_ORDER) if low.endswith(f"-{e}")), len(_AGY_EFFORT_ORDER))
+    return (fam, eff, low)
+
+
+def cheapest_agy_model(models: Sequence[dict[str, str]], exclude: str = "") -> str:
+    """Id do modelo mais econômico da lista (Hydrogen Low primeiro), ignorando `exclude`."""
+    ids = [m.get("id", "") for m in models if m.get("id") and m.get("id") != exclude]
+    ids = [i for i in ids if is_valid_optional_model_name(i)]
+    return min(ids, key=_agy_cost_rank) if ids else ""
 _INVALID_MODEL_MARKERS = (
     "invalid model selection",
     "not recognized as a known model",
@@ -266,12 +284,13 @@ class AgyCLIProvider:
         runner: Callable[..., CLIResult] = run_cli,
         which: Callable[[str], str | None] = shutil.which,
     ) -> None:
-        self.model = model if is_valid_optional_model_name(model) else ""
+        self.model = model if model and is_valid_optional_model_name(model) else DEFAULT_AGY_MODEL
         self.lock_timeout = lock_timeout
         self._runner = runner
         self._which = which
         self.model_fallback_used = False
         self.model_fallback_warning = ""
+        self._fallback_model = ""
 
     # ------------------------------------------------------------------ comando
     def _binary(self) -> str:
@@ -358,7 +377,7 @@ class AgyCLIProvider:
     ) -> Any:
         binary = self._binary()
         if model is None:
-            chosen = "" if self.model_fallback_used else self.model
+            chosen = self._fallback_model if self.model_fallback_used else self.model
         else:
             chosen = model if is_valid_optional_model_name(model) else ""
         try:
@@ -366,9 +385,28 @@ class AgyCLIProvider:
         except AIProviderError as exc:
             lowered = str(exc).lower()
             if chosen and exc.kind == "config" and any(m in lowered for m in _INVALID_MODEL_MARKERS):
+                # Troca pelo mais econômico que a conta ainda oferece; sem lista, a CLI decide.
+                try:
+                    listed = list_agy_models(runner=self._runner, which=self._which)["models"]
+                except Exception:  # noqa: BLE001 - a lista é só uma dica para o retry
+                    listed = list(FALLBACK_AGY_MODELS)
+                self._fallback_model = cheapest_agy_model(listed, exclude=chosen)
                 self.model_fallback_used = True
-                self.model_fallback_warning = INVALID_MODEL_FALLBACK_WARNING
-                return self._run_once(binary, system_text, user_text, schema, timeout=timeout, chosen_model="")
+                self.model_fallback_warning = INVALID_MODEL_FALLBACK_WARNING.format(
+                    model=self._fallback_model or "o da conta"
+                )
+                try:
+                    return self._run_once(
+                        binary, system_text, user_text, schema, timeout=timeout, chosen_model=self._fallback_model
+                    )
+                except AIProviderError as retry_exc:
+                    retry_low = str(retry_exc).lower()
+                    if not self._fallback_model or retry_exc.kind != "config" or not any(
+                        m in retry_low for m in _INVALID_MODEL_MARKERS
+                    ):
+                        raise
+                    self._fallback_model = ""
+                    return self._run_once(binary, system_text, user_text, schema, timeout=timeout, chosen_model="")
             raise
 
     def _error(self, kind: str, detail: str) -> AIProviderError:

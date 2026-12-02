@@ -67,23 +67,21 @@ export const PROVIDER_OPTIONS: ProviderOption[] = [
 /* Padrão dos rótulos em todos os provedores: "<Modelo> · <custo>", com custo
  * econômico → equilibrado → mais forte, do mais leve ao mais pesado. */
 export const CLAUDE_MODELS = [
-  { id: "haiku", label: "Claude Haiku 5.5 · econômico (recomendado)" },
+  { id: "haiku", label: "Claude Haiku 5.5 · econômico" },
   { id: "sonnet", label: "Claude Sonnet 5.5 · equilibrado" },
   { id: "opus", label: "Claude Opus 5.5 · mais forte" },
 ];
 
-export const AGY_DEFAULT_MODEL: AgyModelOption = { id: "", label: "Padrão da conta (recomendado)" };
-
 /** Lista usada enquanto a rota carrega ou se ela falhar. */
 export const AGY_MODELS: AgyModelOption[] = [
-  AGY_DEFAULT_MODEL,
+  { id: "gemini-4-hydrogen-low", label: "Gemini 4 Hydrogen (Low) · econômico" },
   { id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (Medium) · econômico" },
   { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium) · equilibrado" },
   { id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium) · mais forte" },
 ];
 
 export const AGY_MODEL_GONE =
-  "O modelo salvo saiu da sua conta e foi trocado pelo padrão da conta. Salve para confirmar.";
+  "O modelo salvo saiu da sua conta e foi trocado pelo mais econômico. Salve para confirmar.";
 
 /** Família do Gemini 4 → ordem no seletor (mais econômico primeiro) e dica de custo. */
 const AGY_FAMILIES: { key: string; hint: string }[] = [
@@ -106,7 +104,7 @@ function agyLabel(id: string, label: string): string {
   return fam?.hint ? `${base} · ${fam.hint}` : base;
 }
 
-/** Lista da conta com "Padrão da conta" sempre em primeiro, sem ids repetidos ou vazios,
+/** Lista da conta sem ids repetidos ou vazios,
  *  ordenada do mais econômico (Hydrogen) ao mais forte e com dica de custo no rótulo. */
 export function agyOptionsFrom(models: unknown): AgyModelOption[] | null {
   if (!Array.isArray(models)) return null;
@@ -125,11 +123,10 @@ export function agyOptionsFrom(models: unknown): AgyModelOption[] | null {
     const [fb, eb] = agyRank(b.id);
     return fa - fb || ea - eb;
   });
-  return items.length > 0 ? [AGY_DEFAULT_MODEL, ...items] : null;
+  return items.length > 0 ? items : null;
 }
 
 export const CODEX_MODELS = [
-  { id: "", label: "Padrão da conta (recomendado)" },
   { id: "gpt-5.4-mini", label: "GPT-5.4 Mini · econômico" },
   { id: "gpt-5-codex", label: "GPT-5 Codex · equilibrado" },
   { id: "gpt-5.4", label: "GPT-5.4 · mais forte" },
@@ -262,9 +259,10 @@ export function SettingsScreen({
     setProvider(settings.ai_provider ?? (settings.gemini_configured ? "gemini_api" : "local"));
     const savedClaude = settings.claude_model || "haiku";
     setClaudeModel(CLAUDE_MODELS.some((m) => m.id === savedClaude) ? savedClaude : "haiku");
-    setAgyModel(settings.agy_model ?? "");
+    // Sem "padrão da conta": vazio ou desconhecido vira o modelo mais econômico.
+    setAgyModel(settings.agy_model || AGY_MODELS[0].id);
     const savedCodex = settings.codex_model ?? "";
-    setCodexModel(CODEX_MODELS.some((m) => m.id === savedCodex) ? savedCodex : "");
+    setCodexModel(CODEX_MODELS.some((m) => m.id === savedCodex) ? savedCodex : CODEX_MODELS[0].id);
     setCliMax(settings.ai_cli_max_analyses_per_run ?? 5);
     setCliMinScore(settings.ai_cli_min_local_score ?? 50);
   }, [settings]);
@@ -294,12 +292,12 @@ export function SettingsScreen({
       });
   }, [provider, loadAgyModels]);
 
-  /* Modelo salvo que saiu da conta: volta para o padrão da conta (sem opção "indisponível"). */
+  /* Modelo salvo que saiu da conta: troca pelo mais econômico (sem opção "indisponível"). */
   const [agyModelGone, setAgyModelGone] = useState(false);
   useEffect(() => {
     if (agyModelsState !== "done" || !agyModel) return;
     if (!agyOptions.some((m) => m.id === agyModel)) {
-      setAgyModel("");
+      setAgyModel(agyOptions[0]?.id ?? AGY_MODELS[0].id);
       setAgyModelGone(true);
     }
   }, [agyModelsState, agyModel, agyOptions]);
@@ -835,7 +833,7 @@ export function SettingsScreen({
                     </p>
                   )}
                   <small id="k-agy-model-hint" className="text-xs font-normal text-[var(--k-ink-muted)]">
-                    Deixe no padrão da conta para evitar falhas quando os modelos mudarem
+                    Hydrogen gasta menos cota; Carbon, mais
                   </small>
                 </div>
               )}
@@ -856,7 +854,7 @@ export function SettingsScreen({
                     ))}
                   </select>
                   <small id="k-codex-model-hint" className="text-xs font-normal text-[var(--k-ink-muted)]">
-                    Deixe no padrão da conta para evitar falhas quando os modelos mudarem
+                    GPT-5.4 Mini gasta menos cota; GPT-5.4, mais
                   </small>
                 </div>
               )}

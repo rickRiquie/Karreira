@@ -129,16 +129,19 @@ class TestAgyCLIProvider(unittest.TestCase):
         self.assertIn("Empresa Teste", stdin_obj["message"]["content"])
         self.assertTrue(call["use_lock"])
 
-    def test_empty_model_omits_model_flag_and_blocks_flag_injection(self) -> None:
+    def test_bad_or_empty_model_uses_cheapest_default_and_blocks_flag_injection(self) -> None:
         for bad in ("--dangerously-skip-permissions", "-model", "foo bar", "gemini\n4", "gemini\u200b-4", 123):
             self.assertFalse(is_valid_optional_model_name(bad), f"deveria rejeitar: {bad!r}")
         self.assertTrue(is_valid_optional_model_name(""))
         self.assertTrue(is_valid_optional_model_name("gemini-3.8-flash-medium"))
 
         provider, _ = self._provider([], model="--dangerously-skip-permissions")
-        self.assertEqual(provider.model, "")
+        self.assertEqual(provider.model, "gemini-4-hydrogen-low")
         argv = provider.build_argv(FAKE_BIN, {"type": "object"}, 60.0)
-        self.assertNotIn("--model", argv)
+        self.assertNotIn("--dangerously-skip-permissions", argv)
+        self.assertEqual(argv[argv.index("--model") + 1], "gemini-4-hydrogen-low")
+        empty, _ = self._provider([], model="")
+        self.assertEqual(empty.model, "gemini-4-hydrogen-low")
 
     def test_extract_profile_and_application_kit(self) -> None:
         prof_res = _stream_result(
@@ -381,8 +384,17 @@ class TestAgyModelsAndFallbackRetry(unittest.TestCase):
 
         calls: list[list[str]] = []
         responses = [invalid_err, ok_eval, ok_eval]
+        models_out = CLIResult(
+            0,
+            "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"
+            "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n"
+            "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n",
+            "",
+        )
 
         def fake_runner(argv, **_kwargs):
+            if list(argv)[1:] == ["models"]:
+                return models_out
             calls.append(list(argv))
             return responses.pop(0)
 
@@ -423,13 +435,13 @@ class TestAgyModelsAndFallbackRetry(unittest.TestCase):
                 analyzed, skipped = pipeline._run_ai_batch(errors, warnings, lambda s: s)
 
         self.assertEqual((analyzed, skipped, errors), (2, 0, []))
-        # 1ª chamada: com --model inválido; 2ª chamada (retry): sem --model; 3ª chamada (vaga 2): já sem --model
+        # 1ª chamada: --model inválido; retry e vaga 2: o mais econômico da conta (Hydrogen Low)
         self.assertEqual(len(calls), 3)
-        self.assertIn("--model", calls[0])
-        self.assertNotIn("--model", calls[1])
-        self.assertNotIn("--model", calls[2])
+        self.assertEqual(calls[0][calls[0].index("--model") + 1], "gemini-3.8-flash-medium")
+        self.assertEqual(calls[1][calls[1].index("--model") + 1], "gemini-4-hydrogen-low")
+        self.assertEqual(calls[2][calls[2].index("--model") + 1], "gemini-4-hydrogen-low")
         # Aviso único na coleta, não um por vaga
-        self.assertEqual(warnings, [INVALID_MODEL_FALLBACK_WARNING])
+        self.assertEqual(warnings, [INVALID_MODEL_FALLBACK_WARNING.format(model="gemini-4-hydrogen-low")])
 
     def test_list_agy_models_single_flight_negative_cache_and_cf_stripping(self) -> None:
         import threading

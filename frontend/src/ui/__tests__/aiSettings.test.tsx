@@ -96,9 +96,9 @@ describe("Ajustes · IA multi-provedor", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^Gemini \(assinatura\)/ }));
 
     const agySelect = screen.getByLabelText("Modelo do Gemini");
-    expect(agySelect).toHaveValue("");
+    expect(agySelect).toHaveValue("gemini-4-hydrogen-low");
     expect(Array.from(agySelect.querySelectorAll("option")).map((o) => o.getAttribute("value"))).toEqual([
-      "",
+      "gemini-4-hydrogen-low",
       "gemini-4-hydrogen-medium",
       "gemini-4-neon-medium",
       "gemini-4-carbon-medium",
@@ -113,14 +113,13 @@ describe("Ajustes · IA multi-provedor", () => {
     expect(onSave.mock.calls[0][0]).toMatchObject({
       ai_provider: "agy_cli",
       agy_model: "gemini-4-neon-medium",
-      codex_model: "",
+      codex_model: "gpt-5.4-mini",
     });
 
     fireEvent.click(screen.getByRole("radio", { name: /^Codex/ }));
     const codexSelect = screen.getByLabelText("Modelo do Codex");
-    expect(codexSelect).toHaveValue("");
+    expect(codexSelect).toHaveValue("gpt-5.4-mini");
     expect(Array.from(codexSelect.querySelectorAll("option")).map((o) => o.getAttribute("value"))).toEqual([
-      "",
       "gpt-5.4-mini",
       "gpt-5-codex",
       "gpt-5.4",
@@ -129,13 +128,13 @@ describe("Ajustes · IA multi-provedor", () => {
       "o currículo e o texto das vagas vão para a OpenAI pela sua conta"
     );
 
-    fireEvent.change(codexSelect, { target: { value: "gpt-5.4-mini" } });
+    fireEvent.change(codexSelect, { target: { value: "gpt-5.4" } });
     fireEvent.click(screen.getByRole("button", { name: /Salvar configurações/ }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
     expect(onSave.mock.calls[1][0]).toMatchObject({
       ai_provider: "codex_cli",
       agy_model: "gemini-4-neon-medium",
-      codex_model: "gpt-5.4-mini",
+      codex_model: "gpt-5.4",
     });
   });
 
@@ -654,7 +653,7 @@ describe("Validação Fase 1 (Claude)", () => {
     const select = screen.getByLabelText("Modelo do Claude");
     const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
     expect(labels).toEqual([
-      "Claude Haiku 5.5 · econômico (recomendado)",
+      "Claude Haiku 5.5 · econômico",
       "Claude Sonnet 5.5 · equilibrado",
       "Claude Opus 5.5 · mais forte",
     ]);
