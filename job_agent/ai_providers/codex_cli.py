@@ -29,7 +29,7 @@ from job_agent.ai_providers.sanitize import (
     parse_job_analysis,
     redact_provider_message,
 )
-from job_agent.config import is_valid_optional_model_name
+from job_agent.config import DEFAULT_CODEX_MODEL, is_valid_optional_model_name
 from job_agent.models import JobAnalysis
 
 PROVIDER_ID = "codex_cli"
@@ -123,13 +123,13 @@ class CodexCLIProvider:
 
     def __init__(
         self,
-        model: str = "",
+        model: str = DEFAULT_CODEX_MODEL,
         *,
         lock_timeout: float = INTERACTIVE_LOCK_TIMEOUT,
         runner: Callable[..., CLIResult] = run_cli,
         which: Callable[[str], str | None] = shutil.which,
     ) -> None:
-        self.model = model if is_valid_optional_model_name(model) else ""
+        self.model = model if model and is_valid_optional_model_name(model) else DEFAULT_CODEX_MODEL
         self.lock_timeout = lock_timeout
         self._runner = runner
         self._which = which

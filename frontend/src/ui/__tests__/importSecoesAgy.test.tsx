@@ -188,7 +188,7 @@ describe("Ajustes · modelos do Gemini (assinatura)", () => {
   const values = (select: HTMLElement) =>
     Array.from(select.querySelectorAll("option")).map((o) => o.getAttribute("value"));
 
-  it("carrega da rota com o header do Karreira e mantém 'Padrão da conta' em primeiro", async () => {
+  it("carrega da rota com o header do Karreira, sem 'Padrão da conta'", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -203,8 +203,8 @@ describe("Ajustes · modelos do Gemini (assinatura)", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     const select = renderAgy("gemini-5-pro");
-    await waitFor(() => expect(values(select)).toEqual(["", "gemini-4-neon-medium", "gemini-5-pro"]));
-    expect(select.querySelector("option")?.textContent).toBe("Padrão da conta (recomendado)");
+    await waitFor(() => expect(values(select)).toEqual(["gemini-4-neon-medium", "gemini-5-pro"]));
+    expect(select.textContent).not.toContain("Padrão da conta");
     expect(select).toHaveValue("gemini-5-pro");
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("/api/ai/providers/agy_cli/models");
@@ -227,7 +227,6 @@ describe("Ajustes · modelos do Gemini (assinatura)", () => {
     const select = renderAgy();
     await waitFor(() =>
       expect(values(select)).toEqual([
-        "",
         "gemini-4-hydrogen-low",
         "gemini-4-hydrogen-medium",
         "gemini-4-neon-low",
@@ -235,6 +234,7 @@ describe("Ajustes · modelos do Gemini (assinatura)", () => {
         "gemini-4-carbon-medium",
       ])
     );
+    expect(select).toHaveValue("gemini-4-hydrogen-low");
     expect(screen.getByRole("option", { name: "Gemini 4 Hydrogen (Low) · econômico" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Gemini 4 Neon (Low) · equilibrado" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Gemini 4 Carbon (Medium) · mais forte" })).toBeInTheDocument();
@@ -244,7 +244,7 @@ describe("Ajustes · modelos do Gemini (assinatura)", () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     const select = renderAgy();
     expect(values(select)).toEqual([
-      "",
+      "gemini-4-hydrogen-low",
       "gemini-4-hydrogen-medium",
       "gemini-4-neon-medium",
       "gemini-4-carbon-medium",
@@ -254,18 +254,18 @@ describe("Ajustes · modelos do Gemini (assinatura)", () => {
     expect(screen.getByRole("option", { name: "Gemini 4 Hydrogen (Medium) · econômico" })).toBeInTheDocument();
   });
 
-  it("modelo salvo que saiu da conta: volta para o padrão, sem opção 'indisponível', com aviso", async () => {
+  it("modelo salvo que saiu da conta: troca pelo mais econômico, sem opção 'indisponível', com aviso", async () => {
+    const models = [
+      { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
+      { id: "gemini-4-hydrogen-low", label: "Gemini 4 Hydrogen (Low)" },
+    ];
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ models: [{ id: "gemini-4-neon-medium", label: "Gemini 4 Neon" }], source: "cli" }), {
-          status: 200,
-        })
-      )
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ models, source: "cli" }), { status: 200 }))
     );
     const select = renderAgy("gemini-3.8-flash-medium");
     expect(await screen.findByText(AGY_MODEL_GONE)).toBeInTheDocument();
-    expect(select).toHaveValue("");
+    expect(select).toHaveValue("gemini-4-hydrogen-low");
     expect(values(select)).not.toContain("gemini-3.8-flash-medium");
     expect(select.textContent).not.toContain("indisponível");
     expect(select.getAttribute("aria-describedby")).toContain("k-agy-model-gone");

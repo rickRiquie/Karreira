@@ -30,6 +30,9 @@ DEFAULT_MAX_AI_ANALYSES = 12
 AI_PROVIDER_CHOICES: tuple[str, ...] = ("local", "gemini_api", "claude_cli", "agy_cli", "codex_cli")
 CLAUDE_MODEL_CHOICES: tuple[str, ...] = ("haiku", "sonnet", "opus")
 DEFAULT_CLAUDE_MODEL = "haiku"
+# Valor inicial = modelo mais econômico de cada provedor (sem "padrão da conta").
+DEFAULT_AGY_MODEL = "gemini-4-hydrogen-low"
+DEFAULT_CODEX_MODEL = "gpt-5.4-mini"
 DEFAULT_AI_CLI_MAX_ANALYSES = 5
 AI_CLI_MAX_ANALYSES_RANGE = (1, 20)
 DEFAULT_AI_CLI_MIN_LOCAL_SCORE = 50
@@ -155,17 +158,17 @@ class AppSettings:
     max_ai_analyses_per_run: int = DEFAULT_MAX_AI_ANALYSES
     ai_provider: str = ""  # vazio = gemini_api se houver chave, senão local
     claude_model: str = DEFAULT_CLAUDE_MODEL
-    agy_model: str = ""
-    codex_model: str = ""
+    agy_model: str = DEFAULT_AGY_MODEL
+    codex_model: str = DEFAULT_CODEX_MODEL
     ai_cli_max_analyses_per_run: int = DEFAULT_AI_CLI_MAX_ANALYSES
     ai_cli_min_local_score: int = DEFAULT_AI_CLI_MIN_LOCAL_SCORE
 
     def __post_init__(self) -> None:
         self.ai_provider = resolve_ai_provider_setting(self.ai_provider, self.gemini_api_key)
-        if not is_valid_optional_model_name(self.agy_model):
-            self.agy_model = ""
-        if not is_valid_optional_model_name(self.codex_model):
-            self.codex_model = ""
+        if not self.agy_model or not is_valid_optional_model_name(self.agy_model):
+            self.agy_model = DEFAULT_AGY_MODEL
+        if not self.codex_model or not is_valid_optional_model_name(self.codex_model):
+            self.codex_model = DEFAULT_CODEX_MODEL
 
     def to_public_dict(self) -> dict[str, Any]:
         """Retorna configurações seguras para exibição na UI (chaves mascaradas)."""
@@ -327,12 +330,12 @@ def load_settings(env_path: Path = ENV_PATH) -> AppSettings:
     claude_model = get_val("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL).lower()
     if claude_model not in CLAUDE_MODEL_CHOICES:
         claude_model = DEFAULT_CLAUDE_MODEL
-    agy_model = get_val("AGY_MODEL", "")
+    agy_model = get_val("AGY_MODEL", "") or DEFAULT_AGY_MODEL
     if not is_valid_optional_model_name(agy_model):
-        agy_model = ""
-    codex_model = get_val("CODEX_MODEL", "")
+        agy_model = DEFAULT_AGY_MODEL
+    codex_model = get_val("CODEX_MODEL", "") or DEFAULT_CODEX_MODEL
     if not is_valid_optional_model_name(codex_model):
-        codex_model = ""
+        codex_model = DEFAULT_CODEX_MODEL
 
     return AppSettings(
         gemini_api_key=gemini_api_key,

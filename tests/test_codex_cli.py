@@ -108,11 +108,14 @@ class TestCodexCLIProvider(unittest.TestCase):
         self.assertIn("Empresa Teste", call["stdin_text"])
         self.assertTrue(call["use_lock"])
 
-    def test_empty_model_and_flag_injection_blocked(self) -> None:
+    def test_bad_or_empty_model_uses_cheapest_default_and_blocks_flag_injection(self) -> None:
         provider, _ = self._provider([], model="--sandbox=danger-full-access")
-        self.assertEqual(provider.model, "")
+        self.assertEqual(provider.model, "gpt-5.4-mini")
         argv = provider.build_argv(FAKE_BIN)
-        self.assertNotIn("--model", argv)
+        self.assertNotIn("--sandbox=danger-full-access", argv)
+        self.assertEqual(argv[argv.index("--model") + 1], "gpt-5.4-mini")
+        empty, _ = self._provider([], model="")
+        self.assertEqual(empty.model, "gpt-5.4-mini")
         self.assertEqual(argv[-1], "-")
 
     def test_run_cli_temp_files_mode_0600_cleanup_and_path_traversal(self) -> None:
