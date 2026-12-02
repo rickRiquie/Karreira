@@ -654,9 +654,9 @@ describe("Validação Fase 1 (Claude)", () => {
     const select = screen.getByLabelText("Modelo do Claude");
     const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
     expect(labels).toEqual([
-      "Claude Haiku · econômico (recomendado)",
-      "Claude Sonnet · equilibrado",
-      "Claude Opus · mais forte",
+      "Claude Haiku 5.5 · econômico (recomendado)",
+      "Claude Sonnet 5.5 · equilibrado",
+      "Claude Opus 5.5 · mais forte",
     ]);
     expect(select).toHaveAccessibleDescription("Haiku gasta menos cota; Opus, mais");
   });
