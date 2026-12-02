@@ -126,7 +126,9 @@ def build_profile_extraction_system(track_ids: Sequence[str]) -> str:
         "no máximo 3 trilhas, escolhidas só entre as permitidas; "
         "nível estimado pelos anos de experiência e cargos; "
         "resumo em primeira pessoa com até 600 caracteres; "
-        "deixe vazio o que não estiver no currículo.\n"
+        "extraia experience (role, company, period, highlights), education (course, institution, period, status) "
+        "e certifications (name, issuer, year) apenas quando constarem no currículo; "
+        "nunca invente experiências, formações, certificações ou datas; deixe vazio o que não estiver no currículo.\n"
         f"Trilhas permitidas:\n{track_lines}"
     )
 
@@ -194,6 +196,31 @@ def build_profile_schema(track_ids: Sequence[str], levels: Sequence[str]) -> dic
                         "company": {"type": "string"},
                         "period": {"type": "string"},
                         "highlights": _STRING_LIST,
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            "education": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "course": {"type": "string"},
+                        "institution": {"type": "string"},
+                        "period": {"type": "string"},
+                        "status": {"type": "string"},
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            "certifications": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "issuer": {"type": "string"},
+                        "year": {"type": "string"},
                     },
                     "additionalProperties": False,
                 },

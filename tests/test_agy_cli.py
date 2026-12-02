@@ -292,3 +292,201 @@ class TestAgyUserFacingLabel(unittest.TestCase):
             self.assertIn("Gemini (assinatura)", message, kind)
         self.assertEqual(agy_cli._FRIENDLY["not_logged_in"],
                          "O Gemini (assinatura) não está logado. Rode `agy` no terminal para entrar.")
+
+
+class TestAgyModelsAndFallbackRetry(unittest.TestCase):
+    def setUp(self) -> None:
+        from job_agent.ai_providers.agy_cli import clear_agy_models_cache
+
+        clear_agy_models_cache()
+
+    def tearDown(self) -> None:
+        from job_agent.ai_providers.agy_cli import clear_agy_models_cache
+
+        clear_agy_models_cache()
+
+    def test_parse_and_list_agy_models_filters_and_falls_back(self) -> None:
+        from job_agent.ai_providers.agy_cli import FALLBACK_AGY_MODELS, list_agy_models, parse_agy_models_output
+
+        stdout = (
+            "Fetching available models...\n"
+            "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"
+            "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n"
+            "gemini-pro-orchestrator\tOrchestrator (Carbon)\n"
+            "claude-opus-5-5-low\tClaude Opus 5.5\n"
+            "--invalid-flag\tInjected\n"
+        )
+        parsed = parse_agy_models_output(stdout)
+        self.assertEqual(
+            parsed,
+            [
+                {"id": "gemini-4-neon-medium", "label": "Gemini 4 Neon (Medium)"},
+                {"id": "gemini-4-hydrogen-low", "label": "Gemini 4 Hydrogen (Low)"},
+            ],
+        )
+
+        # CLI OK → source="cli"
+        res_cli = list_agy_models(
+            runner=lambda *_a, **_k: CLIResult(0, stdout, ""),
+            which=lambda _n: FAKE_BIN,
+        )
+        self.assertEqual(res_cli["source"], "cli")
+        self.assertEqual([m["id"] for m in res_cli["models"]], ["gemini-4-neon-medium", "gemini-4-hydrogen-low"])
+
+        # CLI ausente ou erro → source="fallback" com lista estática sem gemini-3.8-flash-medium
+        res_fb = list_agy_models(which=lambda _n: None)
+        self.assertEqual(res_fb["source"], "fallback")
+        self.assertEqual(res_fb["models"], [dict(m) for m in FALLBACK_AGY_MODELS])
+        self.assertNotIn("gemini-3.8-flash-medium", [m["id"] for m in res_fb["models"]])
+
+        res_err = list_agy_models(
+            runner=lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("boom")),
+            which=lambda _n: FAKE_BIN,
+        )
+        self.assertEqual(res_err["source"], "fallback")
+
+    def test_invalid_model_retries_once_without_model_flag_and_warns_once_per_batch(self) -> None:
+        from job_agent.ai_providers.agy_cli import INVALID_MODEL_FALLBACK_WARNING
+        from job_agent.config import AppSettings
+        from job_agent.db import JobDatabase
+        from job_agent.pipeline import JobSearchPipeline
+
+        invalid_err = CLIResult(
+            1,
+            "",
+            'invalid model selection (--model "gemini-3.8-flash-medium" --effort ""): '
+            "model gemini-3.8-flash-medium is not recognized as a known model",
+        )
+        ok_eval = CLIResult(
+            0,
+            json.dumps(
+                {
+                    "event": "result",
+                    "result": {
+                        "status": "SUCCESS",
+                        "structured_output": {
+                            "match_score": 82,
+                            "summary": "Boa aderência.",
+                            "strengths": ["Node.js"],
+                            "gaps": [],
+                            "cv_tips": [],
+                            "pitch": "Olá!",
+                        },
+                    },
+                }
+            )
+            + "\n",
+            "",
+        )
+
+        calls: list[list[str]] = []
+        responses = [invalid_err, ok_eval, ok_eval]
+
+        def fake_runner(argv, **_kwargs):
+            calls.append(list(argv))
+            return responses.pop(0)
+
+        provider = AgyCLIProvider(
+            model="gemini-3.8-flash-medium",
+            runner=fake_runner,
+            which=lambda _n: FAKE_BIN,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = JobDatabase(Path(tmp) / "test.db")
+            db.init_db()
+            db.upsert_job(
+                {
+                    "source": "gupy",
+                    "title": "Dev Node 1",
+                    "company": "A",
+                    "url": "https://a.gupy.io/1",
+                    "match_score": 80,
+                }
+            )
+            db.upsert_job(
+                {
+                    "source": "gupy",
+                    "title": "Dev Node 2",
+                    "company": "B",
+                    "url": "https://b.gupy.io/2",
+                    "match_score": 78,
+                }
+            )
+            settings = AppSettings(ai_provider="agy_cli", agy_model="gemini-3.8-flash-medium")
+            pipeline = JobSearchPipeline(db=db, settings=settings, profile=SAMPLE_PROFILE)
+            errors: list[str] = []
+            warnings: list[str] = []
+            from unittest.mock import patch
+
+            with patch("job_agent.pipeline.get_provider", return_value=provider):
+                analyzed, skipped = pipeline._run_ai_batch(errors, warnings, lambda s: s)
+
+        self.assertEqual((analyzed, skipped, errors), (2, 0, []))
+        # 1ª chamada: com --model inválido; 2ª chamada (retry): sem --model; 3ª chamada (vaga 2): já sem --model
+        self.assertEqual(len(calls), 3)
+        self.assertIn("--model", calls[0])
+        self.assertNotIn("--model", calls[1])
+        self.assertNotIn("--model", calls[2])
+        # Aviso único na coleta, não um por vaga
+        self.assertEqual(warnings, [INVALID_MODEL_FALLBACK_WARNING])
+
+    def test_list_agy_models_single_flight_negative_cache_and_cf_stripping(self) -> None:
+        import threading
+        from job_agent.ai_providers.agy_cli import (
+            clear_agy_models_cache,
+            list_agy_models,
+            parse_agy_models_output,
+        )
+
+        # 1. Remoção de Unicode Cf (bidi RLO \u202e, zero-width \u200b, BOM \ufeff)
+        dirty = "gemini-4-neon-medium\tGemini\u200b 4 \u202eNeon\ufeff (Medium)\n"
+        parsed = parse_agy_models_output(dirty)
+        self.assertEqual(parsed, [{"id": "gemini-4-neon-medium", "label": "Gemini 4 Neon (Medium)"}])
+
+        # 2. Single-flight: 8 chamadas concorrentes disparam 1 único processo
+        clear_agy_models_cache()
+        entered = threading.Event()
+        release = threading.Event()
+        cli_calls = 0
+
+        def slow_ok_runner(*_a, **_k):
+            nonlocal cli_calls
+            cli_calls += 1
+            entered.set()
+            release.wait(timeout=5)
+            return CLIResult(0, "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n", "")
+
+        results: list[dict] = []
+        threads = [
+            threading.Thread(
+                target=lambda: results.append(
+                    list_agy_models(runner=slow_ok_runner, which=lambda _n: FAKE_BIN, use_cache=True)
+                )
+            )
+            for _ in range(8)
+        ]
+        for t in threads:
+            t.start()
+        self.assertTrue(entered.wait(timeout=5))
+        release.set()
+        for t in threads:
+            t.join(timeout=5)
+
+        self.assertEqual(cli_calls, 1)
+        self.assertEqual(len(results), 8)
+        self.assertTrue(all(r["source"] == "cli" for r in results))
+
+        # 3. Cache negativo de 60 s: falha não repete subprocesso a cada requisição
+        clear_agy_models_cache()
+        fail_calls = 0
+
+        def failing_runner(*_a, **_k):
+            nonlocal fail_calls
+            fail_calls += 1
+            return CLIResult(1, "", "offline")
+
+        for _ in range(3):
+            res = list_agy_models(runner=failing_runner, which=lambda _n: FAKE_BIN, use_cache=True)
+            self.assertEqual(res["source"], "fallback")
+        self.assertEqual(fail_calls, 1)

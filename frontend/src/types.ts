@@ -215,8 +215,22 @@ export interface ResumeProposal {
   differentials: string[];
   languages: Record<string, string>;
   experience: NonNullable<Profile["experience"]>;
+  /** Formação lida do currículo (back-end novo; ausente em versões antigas). */
+  education?: ProfileEducationItem[];
+  /** Certificações lidas do currículo (back-end novo; ausente em versões antigas). */
+  certifications?: ProfileCertificationItem[];
   tracks: string[];
   target_levels: string[];
+}
+
+export interface AgyModelOption {
+  id: string;
+  label: string;
+}
+
+export interface AgyModelsResponse {
+  models: AgyModelOption[];
+  source: "cli" | "fallback";
 }
 
 export interface ResumeImportResponse {

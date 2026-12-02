@@ -260,6 +260,15 @@ class JobSearchPipeline:
             pending = self.db.get_jobs_pending_ai(limit=self.settings.max_ai_analyses_per_run)
 
         analyzed = 0
+        fallback_warning_added = False
+
+        def _record_model_fallback() -> None:
+            nonlocal fallback_warning_added
+            fb_warn = getattr(provider, "model_fallback_warning", "")
+            if fb_warn and not fallback_warning_added:
+                warnings.append(fb_warn)
+                fallback_warning_added = True
+
         for idx, job_dict in enumerate(pending):
             if idx > 0 and self.ai_delay_seconds > 0:
                 time.sleep(self.ai_delay_seconds)
@@ -267,7 +276,9 @@ class JobSearchPipeline:
                 analysis = provider.evaluate_job(job_dict, self.profile)
                 self.db.update_job_analysis(int(job_dict["id"]), analysis)
                 analyzed += 1
+                _record_model_fallback()
             except AIProviderError as exc:
+                _record_model_fallback()
                 errors.append(redact(f"{label} (vaga #{job_dict['id']}): {exc}"))
                 if exc.kind == "quota" and is_cli:
                     self.ai_state.block_quota(provider.id)
@@ -289,6 +300,7 @@ class JobSearchPipeline:
                     return analyzed, remaining
             except Exception as exc:  # noqa: BLE001 - conector com bug não pode falhar a execução
                 errors.append(redact(f"{label} (vaga #{job_dict['id']}): falha inesperada ({type(exc).__name__})."))
+        _record_model_fallback()
         return analyzed, 0
 
     def analyze_single_job(self, job_id: int) -> dict[str, Any]:

@@ -7,6 +7,7 @@ import type {
   PublicSettings,
   ResumeImportResponse,
   AiProvidersResponse,
+  AgyModelsResponse,
   ApplicationKit,
   AtsReport,
   KitGenerateResponse,
@@ -185,6 +186,10 @@ export const api = {
     }),
 
   getSettings: () => apiFetch<{ settings: PublicSettings }>("/api/settings"),
+
+  /** Modelos do Gemini disponíveis na conta (agy CLI); o back-end cai no fallback se a CLI falhar. */
+  getAgyModels: () =>
+    apiFetch<AgyModelsResponse>("/api/ai/providers/agy_cli/models", { timeoutMs: 20000 }),
 
   saveSettings: (payload: SettingsPayload) =>
     apiFetch<{ settings: PublicSettings }>("/api/settings", {

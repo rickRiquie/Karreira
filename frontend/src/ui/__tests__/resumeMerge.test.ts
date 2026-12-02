@@ -79,17 +79,16 @@ describe("prévia do currículo", () => {
     expect(row(rows, "tracks")?.proposed).toBe("Front-end");
   });
 
-  it("experiências substituem e só vêm marcadas se vazias", () => {
+  it("experiências só acrescentam as novas e vêm marcadas (nunca substituem)", () => {
     const exp = (role: string) => ({ role, company: "Empresa X", period: "2024", highlights: [] });
     const rows = buildPreviewRows(
       form({ experience: [exp("Estagiária")] }),
-      proposal({ experience: [exp("Dev Júnior"), exp("Dev Pleno")] }),
+      proposal({ experience: [exp("estagiaria"), exp("Dev Júnior"), exp("Dev Pleno")] }),
       TRACK_NAMES
     );
     const r = row(rows, "experience");
-    expect(r?.defaultChecked).toBe(false);
-    expect(r?.proposed).toContain("Dev Júnior");
-    expect(r?.proposed).toContain("Dev Pleno");
+    expect(r?.defaultChecked).toBe(true);
+    expect(r?.proposed).toBe("2 · Dev Júnior — Empresa X · Dev Pleno — Empresa X");
   });
 
   it("aplicar junta tecnologias e substitui só o marcado", () => {

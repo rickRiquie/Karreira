@@ -99,7 +99,7 @@ describe("Ajustes · IA multi-provedor", () => {
     expect(agySelect).toHaveValue("");
     expect(Array.from(agySelect.querySelectorAll("option")).map((o) => o.getAttribute("value"))).toEqual([
       "",
-      "gemini-3.8-flash-medium",
+      "gemini-4-hydrogen-medium",
       "gemini-4-neon-medium",
       "gemini-4-carbon-medium",
     ]);
