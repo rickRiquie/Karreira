@@ -127,6 +127,8 @@ export interface SearchStatusResponse {
   search: {
     running: boolean;
     started_at: string;
+    /** Cancelamento pedido e ainda em curso (back-end novo; ausente em versões antigas). */
+    cancelling?: boolean;
     last_result: {
       run_id: number;
       status: string;
@@ -137,6 +139,8 @@ export interface SearchStatusResponse {
       updated_jobs: number;
       ai_analyzed: number;
       errors: string[];
+      /** A busca terminou porque a pessoa cancelou. */
+      cancelled?: boolean;
     } | null;
     last_error: string;
   };

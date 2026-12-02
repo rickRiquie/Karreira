@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 from job_agent.ai_providers.base import AIProviderError
+from job_agent.cancellation import current_cancel_event
 
 MAX_STDOUT_BYTES = 2 * 1024 * 1024
 MAX_STDERR_BYTES = 64 * 1024
@@ -50,6 +51,27 @@ _BLOCKED_ENV_NAMES = frozenset(
 
 # Um processo de IA por vez: o servidor é threaded e a cota da assinatura é compartilhada.
 _AI_CALL_LOCK = threading.Lock()
+_CANCEL_POLL_SECONDS = 0.1
+CANCELLED_MESSAGE = "Análise interrompida: a busca foi cancelada."
+
+
+def _cancelled_error(provider: str) -> AIProviderError:
+    return AIProviderError(CANCELLED_MESSAGE, kind="cancelled", provider=provider)
+
+
+def _acquire_lock(lock_timeout: float, cancel_event: threading.Event | None) -> bool:
+    """Espera a trava global em fatias curtas para o cancelamento não ficar preso na fila."""
+    if cancel_event is None:
+        return _AI_CALL_LOCK.acquire(timeout=lock_timeout)
+    deadline = time.monotonic() + lock_timeout
+    while True:
+        if cancel_event.is_set():
+            return False
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        if _AI_CALL_LOCK.acquire(timeout=min(_CANCEL_POLL_SECONDS, remaining)):
+            return True
 
 
 @dataclass
@@ -187,11 +209,17 @@ def run_cli(
 ) -> CLIResult:
     """Roda a ferramenta em diretório temporário vazio e devolve o resultado decodificado.
 
-    Erros viram AIProviderError: not_installed, timeout, output_too_large, busy (lock ocupado), unknown.
+    Erros viram AIProviderError: not_installed, timeout, output_too_large, busy (lock ocupado),
+    cancelled (busca cancelada: o grupo de processos é morto e a trava liberada), unknown.
     """
     if not argv:
         raise AIProviderError("Comando vazio.", kind="config", provider=provider)
-    if use_lock and not _AI_CALL_LOCK.acquire(timeout=lock_timeout):
+    cancel_event = current_cancel_event()
+    if cancel_event is not None and cancel_event.is_set():
+        raise _cancelled_error(provider)
+    if use_lock and not _acquire_lock(lock_timeout, cancel_event):
+        if cancel_event is not None and cancel_event.is_set():
+            raise _cancelled_error(provider)
         raise AIProviderError(
             "A IA já está analisando outra vaga. Tente de novo em instantes.",
             kind="busy",
@@ -202,7 +230,9 @@ def run_cli(
         if temp_files:
             _write_temp_files(tmpdir, temp_files, provider)
         resolved_argv = [arg.replace("{TMPDIR}", tmpdir) for arg in argv]
-        return _run_in(resolved_argv, tmpdir, stdin_text, timeout, provider, max_stdout, max_stderr, env_base)
+        return _run_in(
+            resolved_argv, tmpdir, stdin_text, timeout, provider, max_stdout, max_stderr, env_base, cancel_event
+        )
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
         if use_lock:
@@ -226,6 +256,7 @@ def _run_in(
     max_stdout: int,
     max_stderr: int,
     env_base: dict[str, str] | None,
+    cancel_event: threading.Event | None = None,
 ) -> CLIResult:
     env = build_cli_env(argv[0], tmpdir, env_base)
     try:
@@ -248,7 +279,9 @@ def _run_in(
         ) from exc
 
     try:
-        out, err, returncode = _pump(proc, stdin_text.encode("utf-8"), timeout, provider, max_stdout, max_stderr)
+        out, err, returncode = _pump(
+            proc, stdin_text.encode("utf-8"), timeout, provider, max_stdout, max_stderr, cancel_event
+        )
     finally:
         # Só fechamos as nossas pontas dos pipes (nunca bloqueia, mesmo com um neto segurando o outro lado).
         for stream in (proc.stdin, proc.stdout, proc.stderr):
@@ -267,6 +300,7 @@ def _pump(
     provider: str,
     max_stdout: int,
     max_stderr: int,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[bytes, bytes, int]:
     """Laço único com selectors e prazo TOTAL: escreve o stdin, lê stdout/stderr com teto e mata no prazo.
 
@@ -298,6 +332,9 @@ def _pump(
     try:
         while True:
             now = time.monotonic()
+            if cancel_event is not None and cancel_event.is_set():
+                _kill_group(proc)
+                raise _cancelled_error(provider)
             if now >= deadline:
                 _kill_group(proc)
                 raise AIProviderError(

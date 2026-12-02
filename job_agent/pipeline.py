@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import time
+import threading
 from pathlib import Path
 from typing import Any
 
+from job_agent.cancellation import cancel_scope
 from job_agent.config import AppSettings, redact_secrets
 from job_agent.db import JobDatabase, normalize_url
 from job_agent.filters import evaluate_filters, extract_salary, extract_tags
@@ -26,6 +27,13 @@ from job_agent.scorer import heuristic_analyze
 from job_agent.sources import SOURCE_REGISTRY
 from job_agent.sources.base import JobSource
 from job_agent.tracks import resolve_tracks
+
+
+def cancelled_summary_message(new_jobs: int, ai_analyzed: int) -> str:
+    """Mensagem PT-BR do resultado de uma busca cancelada (números já salvos)."""
+    vagas = "1 vaga nova salva" if new_jobs == 1 else f"{new_jobs} vagas novas salvas"
+    analisadas = "1 analisada com IA" if ai_analyzed == 1 else f"{ai_analyzed} analisadas com IA"
+    return f"Busca cancelada. {vagas}, {analisadas}."
 
 
 class JobSearchPipeline:
@@ -53,8 +61,24 @@ class JobSearchPipeline:
         self,
         selected_sources: list[str] | None = None,
         use_ai: bool = True,
+        cancel_event: threading.Event | None = None,
     ) -> dict[str, Any]:
-        """Executa uma rodada completa de busca e análise de vagas."""
+        """Executa uma rodada completa de busca e análise de vagas.
+
+        `cancel_event` (opcional) interrompe de forma cooperativa: entre fontes, antes de cada
+        requisição HTTP das fontes e antes de cada vaga do lote de IA (CLI em andamento é morta).
+        O que já foi salvo permanece; o registro da execução termina com status `cancelled`.
+        """
+        cancel = cancel_event or threading.Event()
+        with cancel_scope(cancel):
+            return self._run(selected_sources, use_ai, cancel)
+
+    def _run(
+        self,
+        selected_sources: list[str] | None,
+        use_ai: bool,
+        cancel: threading.Event,
+    ) -> dict[str, Any]:
         prefs = self.profile.get("preferences") or {}
         default_sources = prefs.get("enabled_sources") or [
             "linkedin",
@@ -135,14 +159,18 @@ class JobSearchPipeline:
 
         try:
             for src_name in active_sources:
+                if cancel.is_set():
+                    break
                 source_obj = self.sources[src_name]
                 try:
                     result = source_obj.fetch(queries, self.profile, self.settings)
                 except Exception as exc:  # noqa: BLE001 - isola falha de uma fonte
-                    errors.append(_redact(f"{src_name}: {exc}"))
+                    if not cancel.is_set():
+                        errors.append(_redact(f"{src_name}: {exc}"))
                     continue
 
-                if result.error:
+                # Fonte interrompida pelo cancelamento: o erro é esperado; as vagas já lidas são salvas.
+                if result.error and not cancel.is_set():
                     errors.append(_redact(result.error))
 
                 for raw_job in result.jobs:
@@ -190,8 +218,8 @@ class JobSearchPipeline:
                     if job_id not in candidate_job_ids:
                         candidate_job_ids.append(job_id)
 
-            if use_ai and provider_id is not None:
-                ai_analyzed, ai_skipped = self._run_ai_batch(errors, ai_warnings, _redact)
+            if use_ai and provider_id is not None and not cancel.is_set():
+                ai_analyzed, ai_skipped = self._run_ai_batch(errors, ai_warnings, _redact, cancel)
 
         except Exception as exc:
             # Nunca deixa a execução presa em "running" no histórico
@@ -208,7 +236,11 @@ class JobSearchPipeline:
             )
             raise
 
-        final_status = "completed" if not (errors or ai_warnings) else "completed_with_warnings"
+        cancelled = cancel.is_set()
+        if cancelled:
+            final_status = "cancelled"
+        else:
+            final_status = "completed" if not (errors or ai_warnings) else "completed_with_warnings"
         self.db.finish_search_run(
             run_id=run_id,
             status=final_status,
@@ -233,10 +265,19 @@ class JobSearchPipeline:
             "ai_provider": provider_id if (use_ai and provider_id) else "local",
             "ai_warning": " ".join(dict.fromkeys(ai_warnings)),
             "ai_skipped": ai_skipped,
+            "cancelled": cancelled,
+            "message": cancelled_summary_message(new_jobs, ai_analyzed) if cancelled else "",
         }
 
-    def _run_ai_batch(self, errors: list[str], warnings: list[str], redact) -> tuple[int, int]:
+    def _run_ai_batch(
+        self,
+        errors: list[str],
+        warnings: list[str],
+        redact,
+        cancel: threading.Event | None = None,
+    ) -> tuple[int, int]:
         """Analisa com IA as vagas de maior nota local. Nenhuma falha aqui derruba a execução."""
+        cancel = cancel or threading.Event()
         provider = get_provider(self.settings, batch=True)
         if provider is None:
             return 0, 0
@@ -271,7 +312,10 @@ class JobSearchPipeline:
 
         for idx, job_dict in enumerate(pending):
             if idx > 0 and self.ai_delay_seconds > 0:
-                time.sleep(self.ai_delay_seconds)
+                cancel.wait(self.ai_delay_seconds)
+            if cancel.is_set():
+                _record_model_fallback()
+                return analyzed, len(pending) - idx
             try:
                 analysis = provider.evaluate_job(job_dict, self.profile)
                 self.db.update_job_analysis(int(job_dict["id"]), analysis)
@@ -279,6 +323,8 @@ class JobSearchPipeline:
                 _record_model_fallback()
             except AIProviderError as exc:
                 _record_model_fallback()
+                if exc.kind == "cancelled" or cancel.is_set():
+                    return analyzed, len(pending) - idx
                 errors.append(redact(f"{label} (vaga #{job_dict['id']}): {exc}"))
                 if exc.kind == "quota" and is_cli:
                     self.ai_state.block_quota(provider.id)

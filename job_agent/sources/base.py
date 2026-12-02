@@ -11,6 +11,7 @@ from abc import ABC, abstractmethod
 from html.parser import HTMLParser
 from typing import Any
 
+from job_agent.cancellation import is_cancelled
 from job_agent.config import AppSettings
 from job_agent.http_security import (
     SafeRedirectHandler as _SafeRedirectHandler,
@@ -24,6 +25,7 @@ MAX_HTTP_RESPONSE_BYTES = 5 * 1024 * 1024  # 5 MB
 
 __all__ = [
     "JobSource",
+    "SourceCancelledError",
     "SourceFetchError",
     "_SafeRedirectHandler",
     "http_get_json",
@@ -36,6 +38,10 @@ __all__ = [
 
 class SourceFetchError(RuntimeError):
     """Erro ao consultar uma fonte externa de vagas."""
+
+
+class SourceCancelledError(SourceFetchError):
+    """Busca cancelada: nenhuma requisição nova é feita (a em andamento termina no timeout normal)."""
 
 
 def _read_limited(resp: Any, max_bytes: int, source_label: str) -> bytes:
@@ -138,6 +144,8 @@ def http_get_text(
     max_bytes: int = MAX_HTTP_RESPONSE_BYTES,
 ) -> str:
     """Realiza GET HTTP seguro com validação anti-SSRF e teto máximo de leitura."""
+    if is_cancelled():
+        raise SourceCancelledError("Busca cancelada.")
     try:
         validate_external_http_url(url)
     except ValueError as exc:

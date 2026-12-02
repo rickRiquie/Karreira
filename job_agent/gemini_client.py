@@ -35,6 +35,7 @@ from job_agent.ai_providers.sanitize import (  # noqa: F401 - reexportados para 
     parse_job_analysis,
     sanitize_untrusted_prompt_text,
 )
+from job_agent.cancellation import is_cancelled
 from job_agent.config import is_valid_model_name, redact_secrets
 from job_agent.http_security import (
     UnsafeDestinationError,
@@ -225,6 +226,8 @@ class GeminiClient:
                 )
             except GeminiAPIError as exc:
                 last_err = exc
+                if exc.kind == "cancelled":
+                    raise
                 if exc.status_code == 429 and has_tools:
                     raise
                 if exc.status_code in (404, 429, 503) or exc.status_code is None:
@@ -253,6 +256,9 @@ class GeminiClient:
 
         last_err: Exception | None = None
         for attempt in range(self.max_retries + 1):
+            # Busca cancelada: não abre requisição nova (a que está no ar termina no timeout normal).
+            if is_cancelled():
+                raise GeminiAPIError("Análise interrompida: a busca foi cancelada.", kind="cancelled")
             req = urllib.request.Request(url, data=data, headers=headers, method=method)
             # Chave como header "unredirected": nunca é reenviada se houver redirect
             add_headers_safely(req, {"x-goog-api-key": self.api_key})

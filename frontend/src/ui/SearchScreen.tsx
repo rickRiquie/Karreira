@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, Check, Clock, Lock, RefreshCw, Search, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, CircleStop, Clock, Lock, RefreshCw, Search, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Job, SearchRun } from "../types";
 import { DIRECT_SEARCH_SOURCES, formatElapsed, formatRelativeDate, SOURCE_LABELS } from "../utils";
@@ -24,6 +24,10 @@ interface SearchScreenProps {
   onToggleAi?: (v: boolean) => void;
   onToggleSource?: (src: string) => void;
   onStartSearch?: () => void;
+  /** Para a busca em andamento (POST /api/search/cancel). */
+  onCancelSearch?: () => void;
+  /** Cancelamento pedido e ainda em curso. */
+  cancelling?: boolean;
   recentJobs?: Job[];
   onOpenJob?: (jobId: number) => void;
 }
@@ -44,6 +48,8 @@ export function SearchScreen({
   onToggleAi,
   onToggleSource,
   onStartSearch,
+  onCancelSearch,
+  cancelling = false,
   recentJobs = [],
   onOpenJob,
 }: SearchScreenProps) {
@@ -93,7 +99,7 @@ export function SearchScreen({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onRefresh}
@@ -117,6 +123,22 @@ export function SearchScreen({
               Buscar agora
             </button>
           )}
+          {running && onCancelSearch && (
+            <button
+              type="button"
+              data-cancel-search
+              onClick={onCancelSearch}
+              disabled={cancelling}
+              aria-describedby="k-cancel-search-status"
+              className="k-press min-h-11 sm:min-h-10 px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-[var(--k-surface)] border border-[var(--k-border-strong)] text-[var(--k-ink)] hover:bg-[var(--k-surface-hover)] disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              <CircleStop size={14} strokeWidth={1.9} aria-hidden="true" />
+              {cancelling ? "Cancelando…" : "Cancelar busca"}
+            </button>
+          )}
+          <span id="k-cancel-search-status" role="status" aria-live="polite" className="sr-only">
+            {running && cancelling ? "Cancelando a busca. As vagas já coletadas ficam salvas." : ""}
+          </span>
         </div>
       </div>
 

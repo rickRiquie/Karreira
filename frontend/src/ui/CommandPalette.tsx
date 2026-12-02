@@ -1,4 +1,5 @@
 import {
+  CircleStop,
   Columns2,
   Compass,
   FileUp,
@@ -30,6 +31,10 @@ interface CommandPaletteProps {
   onToggleTheme: () => void;
   onOpenManual: () => void;
   onStartSearch: () => void;
+  /** Busca em andamento: troca "Buscar" por "Cancelar busca". */
+  searchRunning?: boolean;
+  searchCancelling?: boolean;
+  onCancelSearch?: () => void;
   onImportResume?: () => void;
   totalJobs?: number;
   onOpenPrune?: () => void;
@@ -60,6 +65,9 @@ export function CommandPalette({
   onToggleTheme,
   onOpenManual,
   onStartSearch,
+  searchRunning = false,
+  searchCancelling = false,
+  onCancelSearch,
   onImportResume,
   totalJobs,
   onOpenPrune,
@@ -112,12 +120,25 @@ export function CommandPalette({
             onChangeViewMode("kanban");
           },
         },
-        {
-          id: "search",
-          label: "Buscar novas vagas agora (abrir Radar)",
-          Icon: Compass,
-          run: () => onStartSearch(),
-        },
+        ...(searchRunning && onCancelSearch
+          ? searchCancelling
+            ? []
+            : [
+                {
+                  id: "cancel-search",
+                  label: "Cancelar busca em andamento",
+                  Icon: CircleStop,
+                  run: () => onCancelSearch(),
+                },
+              ]
+          : [
+              {
+                id: "search",
+                label: "Buscar novas vagas agora (abrir Radar)",
+                Icon: Compass,
+                run: () => onStartSearch(),
+              },
+            ]),
         ...(onImportResume
           ? [
               {
@@ -186,6 +207,9 @@ export function CommandPalette({
       onNavigate,
       onChangeViewMode,
       onStartSearch,
+      searchRunning,
+      searchCancelling,
+      onCancelSearch,
       onImportResume,
       onOpenManual,
       onOpenPrune,

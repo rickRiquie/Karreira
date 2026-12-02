@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { NoteDrafts, type SaveNote } from "./noteDrafts";
 import {
   analysisProviderLabel,
@@ -98,6 +98,13 @@ export function applyKanbanReorder(
 }
 
 /** Mensagem de conclusão da busca sem penalizar o modo local com "0 lidas pela IA". */
+/** Toast neutro de busca cancelada, com as vagas que já foram salvas. */
+export function formatSearchCancelledToast(result: { new_jobs: number }): string {
+  const n = Math.max(0, Number(result.new_jobs) || 0);
+  if (n === 0) return "Busca cancelada. Nenhuma vaga nova foi salva.";
+  return `Busca cancelada. ${n} ${n === 1 ? "vaga nova salva" : "vagas novas salvas"}.`;
+}
+
 export function formatSearchDoneToast(result: {
   new_jobs: number;
   updated_jobs: number;
@@ -155,6 +162,7 @@ export function useKarreira() {
   const [enabledSources, setEnabledSources] = useState<string[]>([...DIRECT_SEARCH_SOURCES]);
   const [useAiOnSearch, setUseAiOnSearch] = useState(false);
   const [searchRunning, setSearchRunning] = useState(false);
+  const [searchCancelling, setSearchCancelling] = useState(false);
   const [searchStartedAt, setSearchStartedAt] = useState<number | null>(null);
   const [lastSearchError, setLastSearchError] = useState("");
 
@@ -470,14 +478,21 @@ export function useKarreira() {
     pollTimerRef.current = window.setInterval(async () => {
       try {
         const res = await api.searchStatus();
-        if (res.search.running) return;
+        if (res.search.running) {
+          if (res.search.cancelling) setSearchCancelling(true);
+          return;
+        }
         if (pollTimerRef.current !== null) {
           window.clearInterval(pollTimerRef.current);
           pollTimerRef.current = null;
         }
         setSearchRunning(false);
+        setSearchCancelling(false);
         setSearchStartedAt(null);
-        if (res.search.last_error) {
+        if (res.search.last_result?.cancelled) {
+          setLastSearchError("");
+          pushToast(formatSearchCancelledToast(res.search.last_result), "info");
+        } else if (res.search.last_error) {
           setLastSearchError(res.search.last_error);
           pushToast(`Erro na busca: ${res.search.last_error}`, "error");
         } else if (res.search.last_result) {
@@ -496,6 +511,7 @@ export function useKarreira() {
           pollTimerRef.current = null;
         }
         setSearchRunning(false);
+        setSearchCancelling(false);
         setSearchStartedAt(null);
         pushToast(err instanceof Error ? err.message : String(err), "error");
       }
@@ -510,6 +526,7 @@ export function useKarreira() {
         const parsed = Date.parse(res.search.started_at);
         setSearchStartedAt(Number.isFinite(parsed) ? parsed : Date.now());
         setSearchRunning(true);
+        setSearchCancelling(Boolean(res.search.cancelling));
         startPolling();
       })
       .catch(() => {
@@ -526,6 +543,7 @@ export function useKarreira() {
     setLastSearchError("");
     setSearchStartedAt(Date.now());
     setSearchRunning(true);
+    setSearchCancelling(false);
     try {
       await api.startSearch(enabledSources, useAiOnSearch);
       startPolling();
@@ -535,6 +553,24 @@ export function useKarreira() {
       const msg = err instanceof Error ? err.message : String(err);
       setLastSearchError(msg);
       pushToast(msg, "error");
+    }
+  };
+
+  /**
+   * Para a busca em andamento. Sem confirmação (dá para buscar de novo). O polling segue até
+   * running=false e mostra o toast de cancelada; 409 = já tinha acabado, segue o fluxo normal.
+   */
+  const handleCancelSearch = async () => {
+    if (!searchRunning || searchCancelling) return;
+    setSearchCancelling(true);
+    if (pollTimerRef.current === null) startPolling();
+    try {
+      await api.cancelSearch();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) return;
+      setSearchCancelling(false);
+      const msg = err instanceof Error ? err.message : String(err);
+      pushToast(`Não consegui cancelar a busca: ${msg}`, "error");
     }
   };
 
@@ -1039,6 +1075,7 @@ export function useKarreira() {
     useAiOnSearch,
     setUseAiOnSearch,
     searchRunning,
+    searchCancelling,
     searchStartedAt,
     lastSearchError,
     analyzingJobId,
@@ -1059,6 +1096,7 @@ export function useKarreira() {
     loadRuns,
     handleSelectJob,
     handleStartSearch,
+    handleCancelSearch,
     handleChangeJobStatus,
     handleReorderKanban,
     handleSaveNotes,

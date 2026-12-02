@@ -166,6 +166,13 @@ export const api = {
 
   searchStatus: () => apiFetch<SearchStatusResponse>("/api/search/status"),
 
+  /** Pede para parar a busca em andamento (202); 409 se ela já tinha acabado. */
+  cancelSearch: () =>
+    apiFetch<{ search: SearchStatusResponse["search"] }>("/api/search/cancel", {
+      method: "POST",
+      body: "{}",
+    }),
+
   listTracks: () => apiFetch<{ tracks: TrackInfo[] }>("/api/tracks"),
 
   listRuns: () => apiFetch<{ runs: SearchRun[] }>("/api/runs"),
