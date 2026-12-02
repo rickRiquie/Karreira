@@ -67,9 +67,9 @@ export const PROVIDER_OPTIONS: ProviderOption[] = [
 /* Padrão dos rótulos em todos os provedores: "<Modelo> · <custo>", com custo
  * econômico → equilibrado → mais forte, do mais leve ao mais pesado. */
 export const CLAUDE_MODELS = [
-  { id: "haiku", label: "Claude Haiku · econômico (recomendado)" },
-  { id: "sonnet", label: "Claude Sonnet · equilibrado" },
-  { id: "opus", label: "Claude Opus · mais forte" },
+  { id: "haiku", label: "Claude Haiku 5.5 · econômico (recomendado)" },
+  { id: "sonnet", label: "Claude Sonnet 5.5 · equilibrado" },
+  { id: "opus", label: "Claude Opus 5.5 · mais forte" },
 ];
 
 export const AGY_DEFAULT_MODEL: AgyModelOption = { id: "", label: "Padrão da conta (recomendado)" };
