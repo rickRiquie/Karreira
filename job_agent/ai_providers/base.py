@@ -33,11 +33,14 @@ ERROR_KINDS: frozenset[str] = frozenset(
         "network",
         "config",
         "busy",  # outro processo de IA em andamento (lock global)
+        "cancelled",  # busca cancelada pelo usuário (processo da CLI encerrado)
         "unknown",
     }
 )
 # timeout também para o lote: cada tentativa da CLI leva até 120 s e a busca ficaria minutos parada.
-STOP_BATCH_KINDS: frozenset[str] = frozenset({"not_installed", "not_logged_in", "quota", "config", "timeout"})
+STOP_BATCH_KINDS: frozenset[str] = frozenset(
+    {"not_installed", "not_logged_in", "quota", "config", "timeout", "cancelled"}
+)
 
 ProviderState = Literal[
     "ready", "not_installed", "not_logged_in", "needs_key", "quota_exhausted", "unavailable", "unknown"

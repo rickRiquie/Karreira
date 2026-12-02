@@ -466,15 +466,40 @@ class SearchManager:
         self._started_at = ""
         self._last_result: dict[str, Any] | None = None
         self._last_error = ""
+        self._cancel_event: threading.Event | None = None
+        self._thread: threading.Thread | None = None
+
+    def _status_unlocked(self) -> dict[str, Any]:
+        return {
+            "running": self._running,
+            "cancelling": bool(
+                self._running and self._cancel_event is not None and self._cancel_event.is_set()
+            ),
+            "started_at": self._started_at,
+            "last_result": self._last_result,
+            "last_error": self._last_error,
+        }
 
     def status(self) -> dict[str, Any]:
         with self._lock:
-            return {
-                "running": self._running,
-                "started_at": self._started_at,
-                "last_result": self._last_result,
-                "last_error": self._last_error,
-            }
+            return self._status_unlocked()
+
+    def cancel(self) -> dict[str, Any] | None:
+        """Pede o fim da busca em andamento (idempotente). None quando não há busca rodando."""
+        with self._lock:
+            if not self._running or self._cancel_event is None:
+                return None
+            self._cancel_event.set()
+            return self._status_unlocked()
+
+    def wait_idle(self, timeout: float | None = None) -> bool:
+        """Aguarda o worker atual terminar (uso em testes e desligamento)."""
+        with self._lock:
+            thread = self._thread
+        if thread is None:
+            return True
+        thread.join(timeout)
+        return not thread.is_alive()
 
     @contextmanager
     def begin_reset(self) -> Iterator[None]:
@@ -514,12 +539,13 @@ class SearchManager:
                     "Aguarde a limpeza de dados terminar antes de iniciar uma busca."
                 )
             if self._running:
-                return False, {
-                    "running": True,
-                    "started_at": self._started_at,
-                    "last_result": self._last_result,
-                    "last_error": self._last_error,
-                }
+                if self._cancel_event is not None and self._cancel_event.is_set():
+                    raise _ResetConflictError(
+                        "A busca anterior ainda está sendo cancelada. Aguarde alguns segundos."
+                    )
+                return False, self._status_unlocked()
+            cancel_event = threading.Event()
+            self._cancel_event = cancel_event
             self._running = True
             self._started_at = utc_now_iso()
             self._last_error = ""
@@ -537,22 +563,40 @@ class SearchManager:
                     profile=profile,
                     sources=ctx.custom_sources,
                 )
-                result = pipeline.run(selected_sources=selected_sources, use_ai=use_ai)
+                result = pipeline.run(
+                    selected_sources=selected_sources,
+                    use_ai=use_ai,
+                    cancel_event=cancel_event,
+                )
             except Exception as exc:  # noqa: BLE001
-                err_msg = str(exc)
-                if settings is not None:
-                    err_msg = redact_secrets(
-                        err_msg, settings.gemini_api_key, settings.github_token
-                    )
+                # Busca cancelada não é erro: a falha tardia de um worker interrompido é descartada.
+                if not cancel_event.is_set():
+                    err_msg = str(exc)
+                    if settings is not None:
+                        err_msg = redact_secrets(
+                            err_msg, settings.gemini_api_key, settings.github_token
+                        )
             finally:
                 with self._lock:
-                    self._running = False
                     if result is not None:
+                        result.setdefault("cancelled", False)
                         self._last_result = result
+                    elif cancel_event.is_set():
+                        self._last_result = {
+                            "status": "cancelled",
+                            "cancelled": True,
+                            "new_jobs": 0,
+                            "ai_analyzed": 0,
+                            "message": "Busca cancelada.",
+                        }
                     if err_msg:
                         self._last_error = err_msg
+                    self._running = False
+                    self._thread = None
 
         thread = threading.Thread(target=_worker, daemon=True, name="job-search-worker")
+        with self._lock:
+            self._thread = thread
         thread.start()
         return True, self.status()
 
@@ -1447,6 +1491,16 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     )
                     return
                 self._send_json(HTTPStatus.ACCEPTED, {"started": True, "search": status_data})
+                return
+
+            if path == "/api/search/cancel":
+                cancel_status = ctx.search_manager.cancel()
+                if cancel_status is None:
+                    self._send_json(
+                        HTTPStatus.CONFLICT, {"error": "Nenhuma busca em andamento."}
+                    )
+                    return
+                self._send_json(HTTPStatus.ACCEPTED, {"search": cancel_status})
                 return
 
             if path == "/api/jobs/reorder":

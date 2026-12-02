@@ -84,6 +84,8 @@ export function App() {
                   onToggleAi={k.setUseAiOnSearch}
                   onToggleSource={k.toggleSource}
                   onStartSearch={k.handleStartSearch}
+                  onCancelSearch={() => void k.handleCancelSearch()}
+                  cancelling={k.searchCancelling}
                   recentJobs={k.jobs}
                   onOpenJob={(jobId) => {
                     k.setActiveTab("jobs");
@@ -143,6 +145,9 @@ export function App() {
           onToggleTheme={() => setThemeChoice(nextThemeChoice(themeChoice))}
           onOpenManual={() => k.setManualModalOpen(true)}
           onStartSearch={k.handleStartSearch}
+          searchRunning={k.searchRunning}
+          searchCancelling={k.searchCancelling}
+          onCancelSearch={() => void k.handleCancelSearch()}
           onImportResume={k.openResumeImport}
           totalJobs={k.stats?.total ?? k.jobs.length}
           onOpenPrune={k.openPruneDialog}
