@@ -1255,7 +1255,7 @@ def import_resume(
             return ImportResult(local_proposal(text), "local", [LOCAL_ONLY_WARNING])
         raise ResumeImportError(
             HTTPStatus.BAD_REQUEST,
-            "Não consegui ler texto deste PDF sem IA (pode ser escaneado). Configure a chave do Gemini em Ajustes ou envie em Word (.docx).",
+            "Não consegui ler o texto deste PDF sem IA (ele pode ser escaneado, protegido ou salvo como imagem). Configure a chave do Gemini em Ajustes ou envie em Word (.docx).",
         )
 
     text = extract_docx_text(data)
@@ -1280,7 +1280,7 @@ def _import_with_cli_provider(
     if kind == "pdf" and sum(ch.isalpha() for ch in text) < MIN_PDF_ALPHA_CHARS:
         raise ResumeImportError(
             HTTPStatus.BAD_REQUEST,
-            "Não consegui ler texto deste PDF (pode ser escaneado), e a IA escolhida só recebe texto. "
+            "Não consegui ler o texto deste PDF (ele pode ser escaneado, protegido ou salvo como imagem), e a IA escolhida só recebe texto. "
             "Envie em Word (.docx).",
         )
     warning = AI_FALLBACK_WARNING.format(label=label, kind=kind_label)
