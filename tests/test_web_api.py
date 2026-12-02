@@ -868,6 +868,25 @@ class TestWebAPI(unittest.TestCase):
         self.assertIn("node.js", pdf_kw)
         self.assertNotIn("kubernetes", pdf_kw)
 
+    def test_agy_models_endpoint_requires_csrf_header_and_returns_models(self) -> None:
+        # Sem header X-Karreira-Request → 403
+        req = urllib.request.Request(f"{self.base_url}/api/ai/providers/agy_cli/models", method="GET")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+        ctx.exception.close()
+
+        # Com header → 200 {"models": [...], "source": "cli" | "fallback"}
+        mock_payload = {
+            "models": [{"id": "gemini-4-neon-medium", "label": "Gemini 4 Neon (Medium)"}],
+            "source": "cli",
+        }
+        with patch("job_agent.web.server.list_agy_models", return_value=mock_payload):
+            code, raw, _ = self._request("GET", "/api/ai/providers/agy_cli/models")
+        self.assertEqual(code, 200, raw)
+        data = json.loads(raw)
+        self.assertEqual(data, mock_payload)
+
 
 class TestRedFlagsAPI(unittest.TestCase):
     """Contrato `red_flags` (Fase A, determinístico) em GET /api/jobs e GET /api/jobs/{id}."""

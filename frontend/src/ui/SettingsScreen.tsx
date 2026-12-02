@@ -16,7 +16,10 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { api } from "../api";
 import type {
+  AgyModelOption,
+  AgyModelsResponse,
   AiProviderId,
   AiProviderState,
   AiProviderStatus,
@@ -40,6 +43,8 @@ interface SettingsScreenProps {
   onResetAllData?: () => Promise<void>;
   /** Busca em andamento bloqueia o reset (evita 409). */
   searchRunning?: boolean;
+  /** GET /api/ai/providers/agy_cli/models; falha cai na lista fixa AGY_MODELS. */
+  loadAgyModels?: () => Promise<AgyModelsResponse>;
 }
 
 interface ProviderOption {
@@ -65,12 +70,59 @@ const CLAUDE_MODELS = [
   { id: "opus", label: "Opus" },
 ];
 
-export const AGY_MODELS = [
-  { id: "", label: "Padrão da conta (recomendado)" },
-  { id: "gemini-3.8-flash-medium", label: "Gemini 3.8 Flash (econômico)" },
+export const AGY_DEFAULT_MODEL: AgyModelOption = { id: "", label: "Padrão da conta (recomendado)" };
+
+/** Lista usada enquanto a rota carrega ou se ela falhar. */
+export const AGY_MODELS: AgyModelOption[] = [
+  AGY_DEFAULT_MODEL,
+  { id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (econômico)" },
   { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (equilibrado)" },
   { id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon" },
 ];
+
+export const AGY_MODEL_GONE = "Esse modelo saiu da sua conta. Escolha outro ou use o padrão.";
+
+/** Família do Gemini 4 → ordem no seletor (mais econômico primeiro) e dica de custo. */
+const AGY_FAMILIES: { key: string; hint: string }[] = [
+  { key: "hydrogen", hint: "econômico" },
+  { key: "neon", hint: "equilibrado" },
+  { key: "carbon", hint: "" },
+];
+const AGY_EFFORTS = ["low", "medium", "high", "xhigh"];
+
+function agyRank(id: string): [number, number] {
+  const low = id.toLowerCase();
+  const fam = AGY_FAMILIES.findIndex((f) => low.includes(`-${f.key}`));
+  const effort = AGY_EFFORTS.findIndex((e) => low.endsWith(`-${e}`));
+  return [fam < 0 ? AGY_FAMILIES.length : fam, effort < 0 ? AGY_EFFORTS.length : effort];
+}
+
+function agyLabel(id: string, label: string): string {
+  const fam = AGY_FAMILIES.find((f) => id.toLowerCase().includes(`-${f.key}`));
+  return fam?.hint ? `${label} · ${fam.hint}` : label;
+}
+
+/** Lista da conta com "Padrão da conta" sempre em primeiro, sem ids repetidos ou vazios,
+ *  ordenada do mais econômico (Hydrogen) ao mais forte e com dica de custo no rótulo. */
+export function agyOptionsFrom(models: unknown): AgyModelOption[] | null {
+  if (!Array.isArray(models)) return null;
+  const items: AgyModelOption[] = [];
+  const seen = new Set<string>([""]);
+  for (const m of models) {
+    if (!m || typeof m !== "object") continue;
+    const id = typeof (m as AgyModelOption).id === "string" ? (m as AgyModelOption).id.trim() : "";
+    if (!id || seen.has(id)) continue;
+    const label = typeof (m as AgyModelOption).label === "string" && (m as AgyModelOption).label.trim();
+    seen.add(id);
+    items.push({ id, label: agyLabel(id, label || id) });
+  }
+  items.sort((a, b) => {
+    const [fa, ea] = agyRank(a.id);
+    const [fb, eb] = agyRank(b.id);
+    return fa - fb || ea - eb;
+  });
+  return items.length > 0 ? [AGY_DEFAULT_MODEL, ...items] : null;
+}
 
 export const CODEX_MODELS = [
   { id: "", label: "Padrão da conta (recomendado)" },
@@ -163,6 +215,7 @@ export function SettingsScreen({
   onTestProvider,
   onResetAllData,
   searchRunning = false,
+  loadAgyModels = api.getAgyModels,
 }: SettingsScreenProps) {
   const [key, setKey] = useState("");
   const [model, setModel] = useState("");
@@ -182,6 +235,8 @@ export function SettingsScreen({
   const [provider, setProvider] = useState<AiProviderId>("local");
   const [claudeModel, setClaudeModel] = useState("haiku");
   const [agyModel, setAgyModel] = useState("");
+  const [agyOptions, setAgyOptions] = useState<AgyModelOption[]>(AGY_MODELS);
+  const [agyModelsState, setAgyModelsState] = useState<"idle" | "loading" | "done">("idle");
   const [codexModel, setCodexModel] = useState("");
   const [cliMax, setCliMax] = useState(5);
   const [cliMinScore, setCliMinScore] = useState(50);
@@ -207,6 +262,34 @@ export function SettingsScreen({
     setCliMax(settings.ai_cli_max_analyses_per_run ?? 5);
     setCliMinScore(settings.ai_cli_min_local_score ?? 50);
   }, [settings]);
+
+  /* Busca os modelos da conta só quando o Gemini (assinatura) é escolhido; uma vez por tela. */
+  const agyRequestedRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (provider !== "agy_cli" || agyRequestedRef.current) return;
+    agyRequestedRef.current = true;
+    setAgyModelsState("loading");
+    loadAgyModels()
+      .then((res) => {
+        if (mountedRef.current) setAgyOptions(agyOptionsFrom(res?.models) ?? AGY_MODELS);
+      })
+      .catch(() => {
+        if (mountedRef.current) setAgyOptions(AGY_MODELS);
+      })
+      .finally(() => {
+        if (mountedRef.current) setAgyModelsState("done");
+      });
+  }, [provider, loadAgyModels]);
+
+  const agyModelGone =
+    agyModelsState === "done" && Boolean(agyModel) && !agyOptions.some((m) => m.id === agyModel);
 
   const statusFor = (id: AiProviderId): AiProviderStatus | null => {
     const fromApi = aiProviders?.providers?.find((p) => p.id === id);
@@ -714,18 +797,30 @@ export function SettingsScreen({
                     id="k-agy-model"
                     className="k-select w-full"
                     value={agyModel}
-                    aria-describedby="k-agy-model-hint"
+                    aria-describedby={agyModelGone ? "k-agy-model-gone k-agy-model-hint" : "k-agy-model-hint"}
+                    aria-busy={agyModelsState === "loading" || undefined}
                     onChange={(e) => setAgyModel(e.target.value)}
                   >
-                    {AGY_MODELS.map((m) => (
+                    {agyOptions.map((m) => (
                       <option key={m.id || "default"} value={m.id}>
                         {m.label}
                       </option>
                     ))}
-                    {agyModel && !AGY_MODELS.some((m) => m.id === agyModel) && (
-                      <option value={agyModel}>{agyModel}</option>
+                    {agyModel && !agyOptions.some((m) => m.id === agyModel) && (
+                      <option value={agyModel}>{agyModel} (indisponível)</option>
                     )}
                   </select>
+                  {agyModelGone && (
+                    <p
+                      id="k-agy-model-gone"
+                      role="status"
+                      data-agy-model-gone
+                      className="m-0 inline-flex items-start gap-1.5 text-xs font-semibold text-[var(--k-danger-text)]"
+                    >
+                      <AlertTriangle size={14} strokeWidth={1.9} aria-hidden="true" className="shrink-0 mt-px" />
+                      {AGY_MODEL_GONE}
+                    </p>
+                  )}
                   <small id="k-agy-model-hint" className="text-xs font-normal text-[var(--k-ink-muted)]">
                     Deixe no padrão da conta para evitar falhas quando os modelos mudarem
                   </small>

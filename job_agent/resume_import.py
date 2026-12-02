@@ -82,6 +82,8 @@ PROPOSAL_KEYS = (
     "differentials",
     "languages",
     "experience",
+    "education",
+    "certifications",
     "tracks",
     "target_levels",
 )
@@ -188,6 +190,21 @@ def _parse_without_doctype(raw: bytes) -> ET.Element:
         raise _invalid_docx() from None
 
 
+def _is_docx_list_paragraph(p_el: ET.Element) -> bool:
+    """Detecta parágrafo de lista automática do Word/LibreOffice (w:numPr ou estilo List*)."""
+    for child in p_el:
+        if child.tag != f"{_W}pPr":
+            continue
+        for prop in child:
+            if prop.tag == f"{_W}numPr":
+                return True
+            if prop.tag == f"{_W}pStyle":
+                val = str(prop.attrib.get(f"{_W}val") or "").lower()
+                if "list" in val:
+                    return True
+    return False
+
+
 def _collect_paragraphs(el: ET.Element, current: list[str] | None, out: list[str]) -> None:
     """Junta o texto de cada w:p iterativamente (sem RecursionError) respeitando MAX_XML_DEPTH.
     Parágrafos aninhados (caixas de texto) viram linhas próprias, e mc:Fallback é ignorado."""
@@ -195,7 +212,15 @@ def _collect_paragraphs(el: ET.Element, current: list[str] | None, out: list[str
     while stack:
         action, payload, cur, depth = stack.pop()
         if action == "close_p":
-            out.append("".join(payload))
+            parts_list, is_list = payload
+            line = "".join(parts_list)
+            if is_list:
+                trimmed = line.lstrip("\t ")
+                if trimmed:
+                    line = trimmed if _BULLET_PREFIX_RE.match(trimmed) else f"• {trimmed}"
+                else:
+                    line = ""
+            out.append(line)
             continue
         if action == "text":
             if cur is not None:
@@ -209,7 +234,8 @@ def _collect_paragraphs(el: ET.Element, current: list[str] | None, out: list[str
                 continue
             if tag == f"{_W}p":
                 parts: list[str] = []
-                stack.append(("close_p", parts, None, depth + 1))
+                is_list = _is_docx_list_paragraph(child)
+                stack.append(("close_p", (parts, is_list), None, depth + 1))
                 stack.append(("visit", child, parts, depth + 1))
             elif cur is not None and tag == f"{_W}t":
                 stack.append(("text", child.text or "", cur, depth + 1))
@@ -1047,7 +1073,7 @@ def _extract_pdf_with_ocr(data: bytes) -> str:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-def extract_pdf_text(data: bytes) -> str:
+def extract_pdf_text(data: bytes, *, allow_ocr: bool = True) -> str:
     """Extrai texto de PDF em cascata local: pdftotext (Poppler) → parser Python puro → OCR offline."""
     if not data or not data.startswith(b"%PDF-"):
         return ""
@@ -1063,6 +1089,9 @@ def extract_pdf_text(data: bytes) -> str:
             return pure
         if (_useful_word_count(pure), _alpha_count(pure)) > (_useful_word_count(best), _alpha_count(best)):
             best = pure
+
+    if not allow_ocr:
+        return best
 
     # Texto digital ausente ou muito curto (ex.: PDF escaneado com linha de rodapé): tenta OCR offline.
     ocr = _extract_pdf_with_ocr(data)
@@ -1215,6 +1244,42 @@ _SUMMARY_HEADERS = frozenset(
         "profile",
     }
 )
+_EXPERIENCE_HEADERS = frozenset(
+    {
+        "experiencia",
+        "experiencia profissional",
+        "experiencias",
+        "experiencias profissionais",
+        "historico profissional",
+        "professional experience",
+        "work experience",
+        "experience",
+    }
+)
+_EDUCATION_HEADERS = frozenset(
+    {
+        "formacao",
+        "formacao academica",
+        "educacao",
+        "escolaridade",
+        "academic background",
+        "education",
+    }
+)
+_CERTIFICATION_HEADERS = frozenset(
+    {
+        "certificacoes",
+        "certificacoes e cursos",
+        "cursos e certificacoes",
+        "cursos",
+        "certificados",
+        "certifications",
+        "certifications & courses",
+        "certifications and courses",
+        "courses",
+        "licenses & certifications",
+    }
+)
 _OTHER_SECTION_HEADERS = frozenset(
     {
         "competencias",
@@ -1224,20 +1289,6 @@ _OTHER_SECTION_HEADERS = frozenset(
         "conhecimentos",
         "technical skills",
         "skills",
-        "experiencia",
-        "experiencia profissional",
-        "experiencias",
-        "professional experience",
-        "experience",
-        "formacao",
-        "formacao academica",
-        "educacao",
-        "education",
-        "certificacoes",
-        "certificacoes e cursos",
-        "cursos",
-        "certifications",
-        "certifications & courses",
         "idiomas",
         "languages",
         "projetos",
@@ -1245,6 +1296,20 @@ _OTHER_SECTION_HEADERS = frozenset(
         "applied ai project",
         "diferenciais",
     }
+)
+_BULLET_PREFIX_RE = re.compile(r"^(?:[•▪●○◦‣▸►\uf0b7\uf0a7\uf076\uf0d8]\s*|[–—*-]\s+)")
+_SEP_SPLIT_RE = re.compile(r"\s*(?:\||—|–|\s-\s)\s*")
+_PERIOD_RE = re.compile(
+    r"(?:\b(?:19|20)\d{2}\b|\b(?:0?[1-9]|1[0-2])/(?:19|20)\d{2}\b|"
+    r"\b(?:presente|atual|atualmente|current|present)\b)",
+    re.IGNORECASE,
+)
+_TRAILING_PAREN_RE = re.compile(r"^(.*?)\s*\(([^()]{2,40})\)\s*$")
+_YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+_STATUS_RE = re.compile(
+    r"\b(?:em\s+andamento|cursando|conclu[ií]d[oa]|completo|trancad[oa]|incompleto|"
+    r"in\s+progress|ongoing|completed|expected)\b",
+    re.IGNORECASE,
 )
 _NAME_CONNECTORS = frozenset({"da", "de", "do", "das", "dos", "e"})
 
@@ -1296,11 +1361,16 @@ def _extract_local_name(text: str) -> str:
     return ""
 
 
-def _extract_local_sections(text: str) -> tuple[str, str]:
-    """Extrai objetivo (target_role) e resumo (summary) por cabeçalhos comuns de currículo."""
+def _split_local_sections(text: str) -> dict[str, list[str]]:
+    """Separa linhas do currículo por cabeçalhos conhecidos (PT/EN, com ou sem acento)."""
+    sections: dict[str, list[str]] = {
+        "objetivo": [],
+        "resumo": [],
+        "experience": [],
+        "education": [],
+        "certifications": [],
+    }
     section: str | None = None
-    obj_lines: list[str] = []
-    sum_lines: list[str] = []
     for raw_line in (text or "").splitlines():
         line = " ".join(raw_line.split())
         if not line:
@@ -1312,13 +1382,300 @@ def _extract_local_sections(text: str) -> tuple[str, str]:
         if norm_hdr in _SUMMARY_HEADERS:
             section = "resumo"
             continue
+        if norm_hdr in _EXPERIENCE_HEADERS:
+            section = "experience"
+            continue
+        if norm_hdr in _EDUCATION_HEADERS:
+            section = "education"
+            continue
+        if norm_hdr in _CERTIFICATION_HEADERS:
+            section = "certifications"
+            continue
         if norm_hdr in _OTHER_SECTION_HEADERS:
             section = None
             continue
-        if section == "objetivo":
-            obj_lines.append(line)
-        elif section == "resumo":
-            sum_lines.append(line)
+        if section is not None:
+            sections[section].append(line)
+    return sections
+
+
+def _join_bullet_continuations(lines: list[str]) -> list[str]:
+    """Agrupa bullets quebrados em múltiplas linhas sem grudar itens independentes sem bullet."""
+    has_bullets = any(_BULLET_PREFIX_RE.match(ln) for ln in lines)
+    if not has_bullets:
+        return list(lines)
+    items: list[str] = []
+    for line in lines:
+        if _BULLET_PREFIX_RE.match(line):
+            cleaned = _BULLET_PREFIX_RE.sub("", line, count=1).strip()
+            if cleaned:
+                items.append(cleaned)
+        elif items:
+            prev = items[-1]
+            # Se o item anterior já terminou em "." e a nova linha começa com maiúscula, é um item próprio.
+            if prev.endswith(".") and line[:1].isupper():
+                items.append(line)
+            else:
+                items[-1] = f"{prev} {line}".strip()
+        else:
+            items.append(line)
+    return items
+
+
+def _split_item_fields(line: str, *, split_dot: bool = False) -> list[str]:
+    """Divide campos respeitando hierarquia de separadores (| > — > –/ - ), opcionalmente também ' · '."""
+    if "|" in line:
+        primary = [p.strip() for p in line.split("|") if p.strip()]
+    elif "—" in line:
+        primary = [p.strip() for p in line.split("—") if p.strip()]
+    else:
+        primary = [p.strip() for p in re.split(r"\s+(?:–|-)\s+", line) if p.strip()]
+    if not split_dot:
+        return primary
+    out: list[str] = []
+    for part in primary:
+        if " · " in part:
+            out.extend(sub.strip() for sub in part.split(" · ") if sub.strip())
+        else:
+            out.append(part)
+    return out
+
+
+def _extract_trailing_paren_period(text: str) -> tuple[str, str]:
+    """Extrai '(2026)' / '(2021 - 2025)' do final de uma string preservando o prefixo."""
+    m = _TRAILING_PAREN_RE.match(text.strip())
+    if m and _PERIOD_RE.search(m.group(2)):
+        return m.group(1).strip(), m.group(2).strip()
+    return text.strip(), ""
+
+
+def _is_standalone_period(line: str) -> bool:
+    """True para linha curta de data/período (ex.: '2020 – 2023', '08/2024 - Presente', '2020')."""
+    clean = line.strip().rstrip(".")
+    if not clean or len(clean) > 40 or not _PERIOD_RE.search(clean):
+        return False
+    # Rejeita frases comuns que apenas citam um ano no meio.
+    if len(clean.split()) > 6:
+        return False
+    return True
+
+
+def _is_short_header_line(line: str) -> bool:
+    """Linha candidata a cargo ou empresa em cabeçalho de 2–3 linhas separadas."""
+    clean = line.strip()
+    if not clean or len(clean) > 80 or _BULLET_PREFIX_RE.match(clean):
+        return False
+    if clean.endswith(".") or not clean[0].isupper():
+        return False
+    if _is_standalone_period(clean):
+        return False
+    return True
+
+
+def _parse_experience_header(line: str, *, strict_period: bool = False) -> dict[str, Any] | None:
+    """Reconhece cabeçalho de experiência exigindo período real quando dentro de bullet."""
+    clean = line.strip()
+    if not clean or len(clean) > 220:
+        return None
+    if strict_period and clean.endswith("."):
+        return None
+    parts = _split_item_fields(clean)
+    if len(parts) < 2:
+        return None
+    has_pipe = "|" in clean
+    # Se usou '–' ou '-' como separador e as duas últimas partes formam intervalo (ex.: '2025' e 'Presente'), une.
+    if not has_pipe and "—" not in clean and len(parts) >= 4 and _PERIOD_RE.search(parts[-1]) and _PERIOD_RE.search(parts[-2]):
+        parts = [*parts[:-2], f"{parts[-2]} – {parts[-1]}"]
+    last_is_period = bool(_PERIOD_RE.search(parts[-1])) and len(parts[-1]) <= 40
+    if strict_period:
+        if not last_is_period:
+            return None
+    else:
+        if not (last_is_period or (has_pipe and not clean.endswith("."))):
+            return None
+    if len(parts) >= 3:
+        role = parts[0]
+        if last_is_period:
+            period = parts[-1]
+            company = " — ".join(parts[1:-1])
+        else:
+            company = parts[1]
+            period = " — ".join(parts[2:])
+    else:
+        role = parts[0]
+        if last_is_period:
+            company = ""
+            period = parts[1]
+        else:
+            company = parts[1]
+            period = ""
+    return {"role": role, "company": company, "period": period, "highlights": []}
+
+
+def _parse_experience_lines(lines: list[str]) -> list[dict[str, Any]]:
+    """Extrai experiências juntando bullets quebrados e aceitando cabeçalhos em 1, 2 ou 3 linhas."""
+    entries: list[dict[str, Any]] = []
+    in_bullet = False
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        if _BULLET_PREFIX_RE.match(line):
+            bullet_text = _BULLET_PREFIX_RE.sub("", line, count=1).strip()
+            if bullet_text:
+                if not entries:
+                    entries.append({"role": "", "company": "", "period": "", "highlights": []})
+                entries[-1]["highlights"].append(bullet_text)
+                in_bullet = True
+            i += 1
+            continue
+
+        header = _parse_experience_header(line, strict_period=in_bullet)
+        if header is not None:
+            entries.append(header)
+            in_bullet = False
+            i += 1
+            continue
+
+        # Lookahead: cabeçalho em 3 linhas separadas (Cargo / Empresa / Período)
+        if (
+            i + 2 < n
+            and _is_short_header_line(line)
+            and _is_short_header_line(lines[i + 1])
+            and _is_standalone_period(lines[i + 2])
+        ):
+            entries.append(
+                {
+                    "role": line,
+                    "company": lines[i + 1],
+                    "period": lines[i + 2],
+                    "highlights": [],
+                }
+            )
+            in_bullet = False
+            i += 3
+            continue
+
+        # Lookahead: cabeçalho em 2 linhas separadas (Cargo / Período)
+        prev_ended = not (in_bullet and entries and entries[-1]["highlights"]) or entries[-1]["highlights"][-1].endswith((".", "!", "?", ";"))
+        if i + 1 < n and prev_ended and _is_short_header_line(line) and _is_standalone_period(lines[i + 1]):
+            entries.append(
+                {
+                    "role": line,
+                    "company": "",
+                    "period": lines[i + 1],
+                    "highlights": [],
+                }
+            )
+            in_bullet = False
+            i += 2
+            continue
+
+        if in_bullet and entries and entries[-1]["highlights"]:
+            entries[-1]["highlights"][-1] = f"{entries[-1]['highlights'][-1]} {line}".strip()
+            i += 1
+            continue
+
+        if entries and not entries[-1]["highlights"] and not entries[-1]["period"] and _is_standalone_period(line):
+            entries[-1]["period"] = line
+            i += 1
+            continue
+
+        if not _is_standalone_period(line):
+            entries.append({"role": line, "company": "", "period": "", "highlights": []})
+            in_bullet = False
+        i += 1
+    return entries[:15]
+
+
+def _parse_education_lines(lines: list[str]) -> list[dict[str, str]]:
+    """Extrai formação acadêmica (Curso — Instituição — período/status) sem descartar texto bruto."""
+    items = _join_bullet_continuations(lines)
+    result: list[dict[str, str]] = []
+    for raw in items[:20]:
+        cleaned = raw.rstrip(".").strip()
+        if not cleaned:
+            continue
+        parts = [p.strip().rstrip(".").strip() for p in _split_item_fields(cleaned, split_dot=True) if p.strip()]
+        if len(parts) <= 1:
+            course_txt, paren_period = _extract_trailing_paren_period(cleaned)
+            result.append({"course": course_txt or cleaned, "institution": "", "period": paren_period, "status": ""})
+            continue
+        course = parts[0]
+        institution = ""
+        period = ""
+        status = ""
+        for part in parts[1:]:
+            base_part, paren_period = _extract_trailing_paren_period(part)
+            if paren_period and not period:
+                period = paren_period
+            if not base_part:
+                continue
+            if _STATUS_RE.search(base_part):
+                if not status:
+                    status = base_part
+                year_m = _YEAR_RE.search(base_part)
+                if year_m and not period:
+                    period = year_m.group(0)
+            elif _PERIOD_RE.search(base_part) and not period and len(base_part) <= 40:
+                period = base_part
+            elif not institution:
+                institution = base_part
+            elif not status:
+                status = base_part
+        result.append({"course": course, "institution": institution, "period": period, "status": status})
+    return result
+
+
+def _parse_certification_lines(lines: list[str]) -> list[dict[str, str]]:
+    """Extrai certificações/cursos (Nome — Emissor — ano?), preservando status 'em andamento' quando houver."""
+    items = _join_bullet_continuations(lines)
+    result: list[dict[str, str]] = []
+    for raw in items[:20]:
+        cleaned = raw.rstrip(".").strip()
+        if not cleaned:
+            continue
+        parts = [p.strip().rstrip(".").strip() for p in _split_item_fields(cleaned, split_dot=True) if p.strip()]
+        if len(parts) <= 1:
+            cert_txt, paren_year = _extract_trailing_paren_period(cleaned)
+            result.append({"name": cert_txt or cleaned, "issuer": "", "year": paren_year[:20]})
+            continue
+        cert_name = parts[0]
+        issuer = ""
+        year = ""
+        status = ""
+        for part in parts[1:]:
+            base_part, paren_period = _extract_trailing_paren_period(part)
+            if paren_period and not year:
+                year = paren_period[:20]
+            if not base_part:
+                continue
+            status_m = _STATUS_RE.search(base_part)
+            year_m = _YEAR_RE.search(base_part)
+            if status_m:
+                if not status:
+                    status = status_m.group(0).strip()
+                if year_m and not year:
+                    year = year_m.group(0)
+                continue
+            if year_m and (issuer or len(base_part) <= 20):
+                if not year:
+                    year = year_m.group(0) if len(base_part) > 20 else base_part
+                continue
+            if not issuer:
+                issuer = base_part
+        entry: dict[str, str] = {"name": cert_name, "issuer": issuer, "year": year}
+        if status:
+            entry["status"] = status
+        result.append(entry)
+    return result
+
+
+def _extract_local_sections(text: str) -> tuple[str, str]:
+    """Extrai objetivo (target_role) e resumo (summary) por cabeçalhos comuns de currículo."""
+    sections = _split_local_sections(text)
+    obj_lines = sections["objetivo"]
+    sum_lines = sections["resumo"]
 
     target_role = ""
     if obj_lines:
@@ -1368,7 +1725,11 @@ def local_proposal(text: str) -> dict[str, Any]:
             if hits >= MIN_SKILLS_PER_TRACK and has_core:
                 per_track.append((weight, -order, track_id))
     per_track.sort(reverse=True)
-    target_role, summary = _extract_local_sections(raw_text)
+    sections = _split_local_sections(raw_text)
+    target_role = ""
+    if sections["objetivo"]:
+        target_role = re.split(r"[|•·]", sections["objetivo"][0])[0].strip()[:120]
+    summary = " ".join(sections["resumo"]).strip()
     return clean_proposal(
         {
             "name": _extract_local_name(raw_text),
@@ -1377,6 +1738,9 @@ def local_proposal(text: str) -> dict[str, Any]:
             "summary": summary,
             "core_skills": _readable_skills(skills),
             "languages": _extract_local_languages(norm),
+            "experience": _parse_experience_lines(sections["experience"]),
+            "education": _parse_education_lines(sections["education"]),
+            "certifications": _parse_certification_lines(sections["certifications"]),
             "tracks": [tid for _h, _o, tid in per_track[:MAX_SUGGESTED_TRACKS]],
             "target_levels": _extract_local_levels(target_role, summary),
         }
@@ -1436,6 +1800,46 @@ def clean_proposal(raw: dict[str, Any]) -> dict[str, Any]:
             if item["role"] or item["company"] or item["period"] or item["highlights"]:
                 experience.append(item)
 
+    education: list[dict[str, str]] = []
+    if isinstance(raw.get("education"), list):
+        for entry in raw["education"]:
+            if len(education) >= 20:
+                break
+            if isinstance(entry, str):
+                course = _txt(entry, 150)
+                if course:
+                    education.append({"course": course, "institution": "", "period": "", "status": ""})
+            elif isinstance(entry, dict):
+                item = {
+                    "course": _txt(entry.get("course"), 150),
+                    "institution": _txt(entry.get("institution"), 150),
+                    "period": _txt(entry.get("period"), 80),
+                    "status": _txt(entry.get("status"), 60),
+                }
+                if any(item.values()):
+                    education.append(item)
+
+    certifications: list[dict[str, str]] = []
+    if isinstance(raw.get("certifications"), list):
+        for entry in raw["certifications"]:
+            if len(certifications) >= 20:
+                break
+            if isinstance(entry, str):
+                cert_name = _txt(entry, 150)
+                if cert_name:
+                    certifications.append({"name": cert_name, "issuer": "", "year": ""})
+            elif isinstance(entry, dict):
+                item = {
+                    "name": _txt(entry.get("name"), 150),
+                    "issuer": _txt(entry.get("issuer"), 150),
+                    "year": _txt(entry.get("year"), 20),
+                }
+                cert_status = _txt(entry.get("status"), 60)
+                if cert_status:
+                    item["status"] = cert_status
+                if any(item.values()):
+                    certifications.append(item)
+
     tracks = [t for t in dict.fromkeys(_txt_list(raw.get("tracks"), 20, 40)) if t in available]
     chosen_levels = {lvl.lower() for lvl in _txt_list(raw.get("target_levels"), 10, 20)}
 
@@ -1448,14 +1852,25 @@ def clean_proposal(raw: dict[str, Any]) -> dict[str, Any]:
         "differentials": list(dict.fromkeys(_txt_list(raw.get("differentials"), 40, 250))),
         "languages": languages,
         "experience": experience,
+        "education": education,
+        "certifications": certifications,
         "tracks": tracks[:MAX_SUGGESTED_TRACKS],
         "target_levels": [lvl for lvl in LEVELS if lvl in chosen_levels],
     }
 
 
+def _merge_ai_with_local(ai_proposal: dict[str, Any], local: dict[str, Any]) -> dict[str, Any]:
+    """Garante que a IA nunca piore o resultado local: completa listas vazias com o que o local extraiu."""
+    merged = dict(ai_proposal)
+    for key in ("experience", "education", "certifications", "core_skills"):
+        if not merged.get(key) and local.get(key):
+            merged[key] = local[key]
+    return merged
+
+
 LOCAL_ONLY_WARNING = (
-    "Leitura local: vou reconhecer as tecnologias e sugerir trilhas. "
-    "Nome, resumo e experiências você confere depois."
+    "Leitura local: extraí dados básicos, tecnologias, experiências, formação e certificações. "
+    "Confira os campos antes de salvar."
 )
 IMPORT_GEMINI_BUDGET_SECONDS = 50.0
 GEMINI_FALLBACK_WARNING = "O Gemini não respondeu agora; usei a leitura local do Word."
@@ -1519,7 +1934,13 @@ def import_resume(
             client = client_factory(settings.gemini_api_key, settings.gemini_model)
             try:
                 raw = client.extract_profile(pdf_bytes=data, track_ids=track_ids, levels=list(LEVELS))
-                return ImportResult(clean_proposal(raw), "ai", [], ai_provider="gemini_api")
+                proposal = clean_proposal(raw)
+                if not (proposal["experience"] and proposal["education"] and proposal["certifications"]):
+                    # Pós-IA: nunca acionar OCR (até 45 s) para não estourar o orçamento da requisição.
+                    local_text = extract_pdf_text(data, allow_ocr=False)
+                    if _alpha_count(local_text) >= MIN_PDF_ALPHA_CHARS:
+                        proposal = _merge_ai_with_local(proposal, local_proposal(local_text))
+                return ImportResult(proposal, "ai", [], ai_provider="gemini_api")
             except (AIProviderError, OSError):
                 text = extract_pdf_text(data)
                 if sum(ch.isalpha() for ch in text) >= MIN_PDF_ALPHA_CHARS:
@@ -1541,7 +1962,8 @@ def import_resume(
         client = client_factory(settings.gemini_api_key, settings.gemini_model)
         try:
             raw = client.extract_profile(text=text, track_ids=track_ids, levels=list(LEVELS))
-            return ImportResult(clean_proposal(raw), "ai", [], ai_provider="gemini_api")
+            proposal = _merge_ai_with_local(clean_proposal(raw), local_proposal(text))
+            return ImportResult(proposal, "ai", [], ai_provider="gemini_api")
         except (AIProviderError, OSError):
             return ImportResult(local_proposal(text), "local", [GEMINI_FALLBACK_WARNING, LOCAL_ONLY_WARNING])
     return ImportResult(local_proposal(text), "local", [LOCAL_ONLY_WARNING])
@@ -1568,7 +1990,12 @@ def _import_with_cli_provider(
     if provider is not None:
         try:
             raw = provider.extract_profile(text=text, track_ids=track_ids, levels=list(LEVELS))
-            return ImportResult(clean_proposal(raw), "ai", [], ai_provider=provider.id)
+            proposal = _merge_ai_with_local(clean_proposal(raw), local_proposal(text))
+            ai_warnings: list[str] = []
+            fb_warn = getattr(provider, "model_fallback_warning", "")
+            if fb_warn:
+                ai_warnings.append(fb_warn)
+            return ImportResult(proposal, "ai", ai_warnings, ai_provider=provider.id)
         except AIProviderError as exc:
             if exc.kind == "quota":
                 if ai_state is not None:

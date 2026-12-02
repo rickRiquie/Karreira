@@ -50,6 +50,7 @@ from job_agent.ai_providers import (
     resolve_provider_id,
     state_store_for,
 )
+from job_agent.ai_providers.agy_cli import list_agy_models
 from job_agent.config import AI_CLI_MAX_ANALYSES_RANGE, AI_PROVIDER_CHOICES, CLAUDE_MODEL_CHOICES
 from job_agent.application_kit import (
     KitValidationError,
@@ -242,6 +243,9 @@ def _generate_kit(ctx: Any, job: dict[str, Any], mode: str) -> tuple[HTTPStatus,
                 try:
                     raw = provider.generate_application_kit(job, profile, local)
                     kit, guard_warnings = merge_ai_kit(local, raw, profile, job)
+                    fb_warn = getattr(provider, "model_fallback_warning", "")
+                    if fb_warn:
+                        warnings.append(fb_warn)
                     warnings.extend(guard_warnings)
                     source, provider_id = "ai", provider.id
                     kit.update({"source": "ai", "ai_provider": provider.id, "ai_label": label})
@@ -1108,6 +1112,16 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     HTTPStatus.OK,
                     {"active": active_provider_id(settings, statuses), "providers": statuses},
                 )
+                return
+
+            if path == "/api/ai/providers/agy_cli/models":
+                if (self.headers.get("X-Karreira-Request") or "").strip() != "1":
+                    self._send_json(
+                        HTTPStatus.FORBIDDEN,
+                        {"error": "Requisição bloqueada: header anti-CSRF X-Karreira-Request ausente."},
+                    )
+                    return
+                self._send_json(HTTPStatus.OK, list_agy_models())
                 return
 
             if path == "/api/jobs":

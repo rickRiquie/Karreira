@@ -3,7 +3,14 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ResumeImportResponse } from "../types";
 import { CapyMascot } from "./CapyMascot";
 import { ModalDialog } from "./Overlay";
-import { applyRows, buildPreviewRows, type FieldKey, type MergeForm, type PreviewRow } from "./resumeMerge";
+import {
+  applyRows,
+  buildPreviewRows,
+  importSectionSummary,
+  type FieldKey,
+  type MergeForm,
+  type PreviewRow,
+} from "./resumeMerge";
 
 export const MAX_RESUME_BYTES = 5 * 1024 * 1024;
 
@@ -31,7 +38,15 @@ export function aiImportNotice(aiLabel = "Gemini"): string {
 }
 
 /** Campos que se juntam ao que já existe (os outros substituem). */
-const MERGED = new Set<FieldKey>(["skills", "differentials", "tracks", "languages"]);
+const MERGED = new Set<FieldKey>([
+  "skills",
+  "differentials",
+  "tracks",
+  "languages",
+  "experience",
+  "education",
+  "certifications",
+]);
 
 export type ImportRequest = { filename: string; content_base64: string; use_ai: boolean };
 
@@ -276,6 +291,9 @@ export function ResumeImportFlow({
               {w}
             </p>
           ))}
+          <p data-import-summary className="m-0 text-sm font-semibold text-[var(--k-ink)]">
+            Veio do currículo: {importSectionSummary(stage.result.proposal)}
+          </p>
           {hasTrackOutsideProposal && (
             <label className="flex items-center gap-2.5 min-h-9 text-sm text-[var(--k-ink-2)] cursor-pointer">
               <input

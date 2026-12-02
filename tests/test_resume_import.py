@@ -467,7 +467,7 @@ class TestImportResume(unittest.TestCase):
         r = import_resume("cv.docx", _b64(DOCX_PY), True, NO_KEY)
         self.assertEqual(r.source, "local")
         self.assertIn("Python", r.proposal["core_skills"])
-        self.assertTrue(any("Nome, resumo e experiências" in w for w in r.warnings))
+        self.assertTrue(any("experiências, formação e certificações" in w for w in r.warnings))
 
     def test_docx_with_key_uses_gemini(self) -> None:
         fake = _FakeClient({"name": "Ana Fictícia", "tracks": ["backend-python", "xx"]})
@@ -854,6 +854,327 @@ class TestPdfThreeLayerCascade(unittest.TestCase):
             with self.assertRaises(ResumeImportError) as ctx:
                 import_resume("escaneado.pdf", _b64(empty_pdf), True, NO_KEY)
             self.assertEqual(ctx.exception.status, 400)
+
+
+class TestResumeImportSectionsExtraction(unittest.TestCase):
+    SAMPLE_RESUME = (
+        "João Silva\n"
+        "Santos - SP | joao@exemplo.com\n"
+        "OBJETIVO PROFISSIONAL\n"
+        "Desenvolvedor Back-end Júnior\n"
+        "EXPERIÊNCIA PROFISSIONAL\n"
+        "Desenvolvedor Web | Acme Tech | 2020 – Presente\n"
+        "• Construção de um catálogo de produtos em Python com consulta via APIs\n"
+        "  REST.\n"
+        "• Automação de relatórios e avisos por e-mail.\n"
+        "• Criação de telas de consulta para a equipe.\n"
+        "• Manutenção do site institucional.\n"
+        "• Escrita de guias de uso.\n"
+        "Estagiário de Suporte a Sistemas | Beta Sistemas | 03/2018 – 12/2019\n"
+        "• Atendimento de chamados e registro de incidentes.\n"
+        "• Roteiros de teste manual.\n"
+        "• Consultas simples em banco de dados.\n"
+        "• Organização do inventário de equipamentos.\n"
+        "FORMAÇÃO ACADÊMICA\n"
+        "• Pós-graduação em Arquitetura de Sistemas — Faculdade Exemplo — em andamento.\n"
+        "• CST em Redes de Computadores — Centro Universitário Modelo — 2019.\n"
+        "CERTIFICAÇÕES E CURSOS\n"
+        "• Certified Kubernetes Administrator — CNCF.\n"
+        "• ITIL 4: Foundation Level — Axelos.\n"
+        "• Linux Essentials — LPI — 2024.\n"
+        "• Curso Avançado de Testes (CAT) — Escola Exemplo — em andamento (automação e qualidade).\n"
+        "IDIOMAS\n"
+        "Inglês: Intermediário\n"
+    )
+
+    def test_local_proposal_extracts_experience_education_and_certifications(self) -> None:
+        proposal = local_proposal(self.SAMPLE_RESUME)
+        self.assertEqual(len(proposal["experience"]), 2)
+        exp0, exp1 = proposal["experience"]
+        self.assertEqual(exp0["role"], "Desenvolvedor Web")
+        self.assertEqual(exp0["company"], "Acme Tech")
+        self.assertEqual(exp0["period"], "2020 – Presente")
+        self.assertEqual(len(exp0["highlights"]), 5)
+        self.assertIn("APIs REST.", exp0["highlights"][0])
+
+        self.assertEqual(exp1["role"], "Estagiário de Suporte a Sistemas")
+        self.assertEqual(exp1["company"], "Beta Sistemas")
+        self.assertEqual(exp1["period"], "03/2018 – 12/2019")
+        self.assertEqual(len(exp1["highlights"]), 4)
+
+        self.assertEqual(len(proposal["education"]), 2)
+        edu0, edu1 = proposal["education"]
+        self.assertEqual(edu0["course"], "Pós-graduação em Arquitetura de Sistemas")
+        self.assertEqual(edu0["institution"], "Faculdade Exemplo")
+        self.assertEqual(edu0["status"], "em andamento")
+        self.assertEqual(edu1["course"], "CST em Redes de Computadores")
+        self.assertEqual(edu1["institution"], "Centro Universitário Modelo")
+        self.assertEqual(edu1["period"], "2019")
+
+        self.assertEqual(len(proposal["certifications"]), 4)
+        self.assertEqual(proposal["certifications"][0], {"name": "Certified Kubernetes Administrator", "issuer": "CNCF", "year": ""})
+        self.assertEqual(proposal["certifications"][1], {"name": "ITIL 4: Foundation Level", "issuer": "Axelos", "year": ""})
+        self.assertEqual(proposal["certifications"][2], {"name": "Linux Essentials", "issuer": "LPI", "year": "2024"})
+        self.assertEqual(proposal["certifications"][3]["name"], "Curso Avançado de Testes (CAT)")
+        self.assertEqual(proposal["certifications"][3]["issuer"], "Escola Exemplo")
+        self.assertEqual(proposal["certifications"][3].get("status"), "em andamento")
+
+    def test_unstructured_lines_are_kept_without_silent_drop_and_missing_sections_are_empty(self) -> None:
+        text = (
+            "EXPERIÊNCIA\n"
+            "Freelancer em sistemas web diversos\n"
+            "FORMAÇÃO\n"
+            "Bootcamp Intensivo de Python\n"
+            "CERTIFICAÇÕES\n"
+            "Certificado Genérico Sem Separador\n"
+        )
+        p = local_proposal(text)
+        self.assertEqual(p["experience"][0]["role"], "Freelancer em sistemas web diversos")
+        self.assertEqual(p["education"][0]["course"], "Bootcamp Intensivo de Python")
+        self.assertEqual(p["certifications"][0]["name"], "Certificado Genérico Sem Separador")
+
+        empty_sections = local_proposal("Ana Silva\nPython, Docker, FastAPI")
+        self.assertEqual(empty_sections["experience"], [])
+        self.assertEqual(empty_sections["education"], [])
+        self.assertEqual(empty_sections["certifications"], [])
+
+    def test_ai_import_completes_empty_sections_from_local_and_schema_includes_new_keys(self) -> None:
+        from job_agent.ai_providers.prompts import build_profile_schema
+
+        schema = build_profile_schema(["backend-node"], ["junior"])
+        self.assertIn("education", schema["properties"])
+        self.assertIn("certifications", schema["properties"])
+
+        docx_with_sections = make_docx("".join(para(t(line)) for line in self.SAMPLE_RESUME.splitlines()))
+        fake_cli = _FakeCLIProvider()  # devolve experience/education/certifications ausentes
+        with patch("job_agent.resume_import.get_provider", return_value=fake_cli):
+            res = import_resume("cv.docx", _b64(docx_with_sections), True, CLAUDE)
+        self.assertEqual(res.source, "ai")
+        self.assertEqual(len(res.proposal["experience"]), 2)
+        self.assertEqual(len(res.proposal["education"]), 2)
+        self.assertEqual(len(res.proposal["certifications"]), 4)
+
+    def test_gemini_pdf_post_ai_merge_never_invokes_ocr(self) -> None:
+        empty_pdf = b"%PDF-1.4\n%%EOF\n"
+        fake_client = _FakeClient(result={"name": "Ana Silva", "target_role": "Dev Python"})
+        with patch("job_agent.resume_import._extract_pdf_with_ocr") as mock_ocr:
+            res = import_resume(
+                "cv.pdf",
+                _b64(empty_pdf),
+                True,
+                WITH_KEY,
+                client_factory=lambda _k, _m: fake_client,
+            )
+        self.assertEqual(res.source, "ai")
+        mock_ocr.assert_not_called()
+
+    def test_word_numpr_lists_and_libreoffice_pua_bullets(self) -> None:
+        # A1 (DOCX): parágrafos com w:numPr sem marcador literal ganham "• " no extract_docx_text
+        def list_para(text: str) -> str:
+            return (
+                "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>"
+                f"{t(text)}</w:p>"
+            )
+
+        docx_bytes = make_docx(
+            para(t("EXPERIÊNCIA PROFISSIONAL"))
+            + para(t("Desenvolvedor Web | Acme Tech | 2020 – Presente"))
+            + list_para("\t\tConstrução de catálogo em Python e APIs REST.")
+            + list_para("\t\tAutomação de relatórios.")
+            + para(t("FORMAÇÃO ACADÊMICA"))
+            + list_para("\t\tCST em Redes de Computadores — Centro Universitário Modelo — 2019.")
+            + para(t("CERTIFICAÇÕES E CURSOS"))
+            + list_para("\t\tCertified Kubernetes Administrator — CNCF.")
+        )
+        extracted = extract_docx_text(docx_bytes)
+        self.assertIn("• Construção de catálogo em Python e APIs REST.", extracted)
+        p_docx = local_proposal(extracted)
+        self.assertEqual(len(p_docx["experience"]), 1)
+        self.assertEqual(len(p_docx["experience"][0]["highlights"]), 2)
+        self.assertEqual(p_docx["education"][0]["institution"], "Centro Universitário Modelo")
+        self.assertEqual(p_docx["certifications"][0]["issuer"], "CNCF")
+
+        # A1 (PDF LibreOffice): bullets PUA U+F0B7/U+F0A7/U+F076/U+F0D8 e símbolos comuns
+        pua_text = (
+            "EXPERIÊNCIA PROFISSIONAL\n"
+            "Desenvolvedor Back-end | Empresa A | 2024 – Presente\n"
+            "\uf0b7 Construção de APIs em Python.\n"
+            "\uf0a7 Testes automatizados.\n"
+            "\uf076 Deploy em Docker.\n"
+            "\uf0d8 Monitoramento em produção.\n"
+            "FORMAÇÃO ACADÊMICA\n"
+            "▪ Sistemas de Informação — USP — 2025.\n"
+            "CERTIFICAÇÕES E CURSOS\n"
+            "○ AWS Cloud Practitioner — AWS.\n"
+            "– Linux Essentials — LPI — 2024.\n"
+            "* Docker Certified — Docker.\n"
+        )
+        p_pua = local_proposal(pua_text)
+        self.assertEqual(len(p_pua["experience"]), 1)
+        self.assertEqual(len(p_pua["experience"][0]["highlights"]), 4)
+        self.assertEqual(len(p_pua["education"]), 1)
+        self.assertEqual(len(p_pua["certifications"]), 3)
+
+    def test_m1_bullet_continuation_with_hyphens_and_three_line_experience_header(self) -> None:
+        text = (
+            "EXPERIÊNCIA PROFISSIONAL\n"
+            "Desenvolvedor Back-end | Empresa A | 2023 – Presente\n"
+            "• Construção de mensageria assíncrona com\n"
+            "Kafka - Redis - PostgreSQL.\n"
+            "• Otimização de consultas SQL críticas.\n"
+            "Analista de Sistemas\n"
+            "Empresa B\n"
+            "2020 – 2023\n"
+            "• Manutenção de serviços legados.\n"
+        )
+        p = local_proposal(text)
+        self.assertEqual(len(p["experience"]), 2)
+        self.assertEqual(p["experience"][0]["role"], "Desenvolvedor Back-end")
+        self.assertEqual(len(p["experience"][0]["highlights"]), 2)
+        self.assertIn("Kafka - Redis - PostgreSQL.", p["experience"][0]["highlights"][0])
+        self.assertEqual(p["experience"][1]["role"], "Analista de Sistemas")
+        self.assertEqual(p["experience"][1]["company"], "Empresa B")
+        self.assertEqual(p["experience"][1]["period"], "2020 – 2023")
+        self.assertEqual(p["experience"][1]["highlights"], ["Manutenção de serviços legados."])
+
+    def test_m2_round_trip_with_app_generated_cv_docx_and_pdf(self) -> None:
+        from job_agent.docx_writer import build_base_cv, build_cv_docx
+        from job_agent.pdf_writer import build_cv_pdf
+
+        profile = {
+            "name": "João Silva",
+            "location": "Santos - SP",
+            "target_role": "Desenvolvedor Back-end Júnior",
+            "summary": "Experiência em Python, Node.js, APIs REST e bancos SQL.",
+            "core_skills": ["Python", "Node.js", "Docker"],
+            "experience": [
+                {
+                    "role": "Desenvolvedor Web",
+                    "company": "Acme Tech",
+                    "period": "2020 – Presente",
+                    "highlights": ["Integrações REST em produção.", "Automação de relatórios."],
+                }
+            ],
+            "education": [
+                {"course": "Pós-graduação em Arquitetura de Sistemas", "institution": "Faculdade Exemplo", "period": "", "status": "em andamento"},
+                {"course": "CST em Redes de Computadores", "institution": "Centro Universitário Modelo", "period": "2019", "status": ""},
+            ],
+            "certifications": [
+                {"name": "ITIL 4: Foundation Level", "issuer": "Axelos", "year": "2024"},
+                {"name": "Certified Kubernetes Administrator", "issuer": "CNCF", "year": ""},
+            ],
+            "languages": {"portugues": "nativo", "ingles": "intermediario"},
+        }
+        cv = build_base_cv(profile)
+        docx_bytes = build_cv_docx(cv, {}, profile["name"], location=profile["location"])
+        pdf_bytes = build_cv_pdf(cv, {}, profile["name"], location=profile["location"])
+
+        for label, text in (("docx", extract_docx_text(docx_bytes)), ("pdf", extract_pdf_text(pdf_bytes))):
+            p = local_proposal(text)
+            self.assertEqual(len(p["experience"]), 1, label)
+            self.assertEqual(p["experience"][0]["company"], "Acme Tech", label)
+            self.assertEqual(len(p["education"]), 2, label)
+            self.assertEqual(p["education"][0]["institution"], "Faculdade Exemplo", label)
+            self.assertEqual(p["education"][0]["status"], "em andamento", label)
+            self.assertEqual(p["education"][1]["institution"], "Centro Universitário Modelo", label)
+            self.assertEqual(p["education"][1]["period"], "2019", label)
+            self.assertEqual(len(p["certifications"]), 2, label)
+            self.assertEqual(p["certifications"][0]["issuer"], "Axelos", label)
+            self.assertEqual(p["certifications"][0]["year"], "2024", label)
+            self.assertEqual(p["certifications"][1]["issuer"], "CNCF", label)
+
+    def test_b1_unbulleted_line_after_period_becomes_own_item(self) -> None:
+        text = (
+            "CERTIFICAÇÕES E CURSOS\n"
+            "• Certified Kubernetes Administrator — CNCF.\n"
+            "Curso livre de Linux sem emissor\n"
+        )
+        p = local_proposal(text)
+        self.assertEqual(len(p["certifications"]), 2)
+        self.assertEqual(p["certifications"][0], {"name": "Certified Kubernetes Administrator", "issuer": "CNCF", "year": ""})
+        self.assertEqual(p["certifications"][1], {"name": "Curso livre de Linux sem emissor", "issuer": "", "year": ""})
+
+    def test_libreoffice_real_html_list_docx_and_pdf_if_installed(self) -> None:
+        import shutil
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        soffice = shutil.which("soffice")
+        if not soffice:
+            self.skipTest("soffice (LibreOffice) não instalado neste ambiente")
+
+        html = (
+            "<!doctype html><html><head><meta charset='utf-8'></head><body>"
+            "<h1>João Silva</h1>"
+            "<p>Santos - SP</p>"
+            "<h2>EXPERIÊNCIA PROFISSIONAL</h2>"
+            "<p>Desenvolvedor Web | Acme Tech | 2020 – Presente</p>"
+            "<ul>"
+            "<li>Construção de um catálogo de produtos em Python via APIs REST.</li>"
+            "<li>Automação de relatórios e avisos por e-mail.</li>"
+            "</ul>"
+            "<h2>FORMAÇÃO ACADÊMICA</h2>"
+            "<ul>"
+            "<li>Pós-graduação em Arquitetura de Sistemas — Faculdade Exemplo — em andamento.</li>"
+            "<li>CST em Redes de Computadores — Centro Universitário Modelo — 2019.</li>"
+            "</ul>"
+            "<h2>CERTIFICAÇÕES E CURSOS</h2>"
+            "<ul>"
+            "<li>Certified Kubernetes Administrator — CNCF.</li>"
+            "<li>Curso Avançado de Testes (CAT) — Escola Exemplo — em andamento (automação).</li>"
+            "</ul>"
+            "</body></html>"
+        )
+        with tempfile.TemporaryDirectory(prefix="karreira-lo-test-") as tmp:
+            html_path = Path(tmp) / "cv.html"
+            html_path.write_text(html, encoding="utf-8")
+            profile_dir = Path(tmp) / "lo-profile"
+            r_docx = subprocess.run(
+                [
+                    soffice,
+                    f"-env:UserInstallation=file://{profile_dir}",
+                    "--headless",
+                    "--convert-to",
+                    "docx:MS Word 2007 XML",
+                    "--outdir",
+                    tmp,
+                    str(html_path),
+                ],
+                capture_output=True,
+                timeout=30,
+            )
+            if r_docx.returncode != 0:
+                self.skipTest(f"soffice falhou ao converter para docx: rc={r_docx.returncode}")
+            docx_path = Path(tmp) / "cv.docx"
+            r_pdf = subprocess.run(
+                [
+                    soffice,
+                    f"-env:UserInstallation=file://{profile_dir}",
+                    "--headless",
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    tmp,
+                    str(docx_path),
+                ],
+                capture_output=True,
+                timeout=30,
+            )
+            if r_pdf.returncode != 0:
+                self.skipTest(f"soffice falhou ao converter para pdf: rc={r_pdf.returncode}")
+
+            docx_text = extract_docx_text(docx_path.read_bytes())
+            pdf_text = extract_pdf_text((Path(tmp) / "cv.pdf").read_bytes())
+
+        for label, text in (("soffice-docx", docx_text), ("soffice-pdf", pdf_text)):
+            p = local_proposal(text)
+            self.assertEqual(len(p["experience"]), 1, f"{label}: {p['experience']}")
+            self.assertEqual(len(p["experience"][0]["highlights"]), 2, f"{label}: {p['experience']}")
+            self.assertEqual(len(p["education"]), 2, f"{label}: {p['education']}")
+            self.assertEqual(len(p["certifications"]), 2, f"{label}: {p['certifications']}")
+            self.assertEqual(p["certifications"][0]["issuer"], "CNCF", label)
+            self.assertEqual(p["certifications"][1].get("status"), "em andamento", label)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,9 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import threading
+import time
+import unicodedata
 from typing import Any, Callable, Sequence
 
 from job_agent.ai_providers.base import AIProviderError, make_status
@@ -37,10 +40,33 @@ BINARY_NAME = "agy"
 EVALUATE_TIMEOUT = 120.0
 PROFILE_TIMEOUT = 60.0
 STATUS_TIMEOUT = 10.0
+MODELS_TIMEOUT = 15.0
+MODELS_CACHE_TTL_SECONDS = 600.0
+MODELS_FALLBACK_CACHE_TTL_SECONDS = 60.0
 TEST_TIMEOUT = 60.0
 KIT_TIMEOUT = 90.0
 BATCH_LOCK_TIMEOUT = EVALUATE_TIMEOUT + 15.0
 INTERACTIVE_LOCK_TIMEOUT = 5.0
+
+FALLBACK_AGY_MODELS: tuple[dict[str, str], ...] = (
+    {"id": "gemini-4-neon-medium", "label": "Gemini 4 Neon (Medium)"},
+    {"id": "gemini-4-carbon-medium", "label": "Gemini 4 Carbon (Medium)"},
+    {"id": "gemini-4-hydrogen-medium", "label": "Gemini 4 Hydrogen (Medium)"},
+)
+INVALID_MODEL_FALLBACK_WARNING = (
+    "O modelo escolhido para o Gemini (assinatura) saiu da sua conta; "
+    "usei o padrão da conta. Escolha outro em Configurações."
+)
+_INVALID_MODEL_MARKERS = (
+    "invalid model selection",
+    "not recognized as a known model",
+    "unknown model",
+)
+_MODELS_CACHE_LOCK = threading.Lock()
+_MODELS_FETCH_LOCK = threading.Lock()
+# (monotonic_ts, ttl_seconds, source, models)
+_MODELS_CACHE: tuple[float, float, str, list[dict[str, str]]] | None = None
+_FORBIDDEN_LABEL_CATS = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs"})
 
 INSTALL_HINT = "Instale a CLI (agy) em antigravity.google/docs/install"
 LOGIN_HINT = "agy"
@@ -133,6 +159,96 @@ _FRIENDLY: dict[str, str] = {
 }
 
 
+def clear_agy_models_cache() -> None:
+    """Limpa o cache em memória de `agy models` (útil em testes)."""
+    global _MODELS_CACHE
+    with _MODELS_CACHE_LOCK:
+        _MODELS_CACHE = None
+
+
+def parse_agy_models_output(stdout: str) -> list[dict[str, str]]:
+    """Extrai modelos `gemini-*` válidos da saída de `agy models` (formato `id<TAB>rótulo`)."""
+    models: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw_line in (stdout or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = raw_line.split("\t", 1)
+        model_id = parts[0].strip()
+        if not model_id or not is_valid_optional_model_name(model_id):
+            continue
+        lowered = model_id.lower()
+        if not lowered.startswith("gemini-") or "orchestrator" in lowered:
+            continue
+        if model_id in seen:
+            continue
+        seen.add(model_id)
+        raw_label = parts[1].strip() if len(parts) > 1 else ""
+        cleaned_label = "".join(
+            " " if ch in ("\t", "\r", "\n") else ch
+            for ch in raw_label
+            if unicodedata.category(ch) not in _FORBIDDEN_LABEL_CATS
+        )
+        label = " ".join(cleaned_label.split())[:120] or model_id
+        models.append({"id": model_id, "label": label})
+    return models
+
+
+def _fetch_agy_models(
+    *,
+    runner: Callable[..., CLIResult],
+    which: Callable[[str], str | None],
+) -> dict[str, Any]:
+    fallback = {"models": [dict(m) for m in FALLBACK_AGY_MODELS], "source": "fallback"}
+    binary = resolve_binary(BINARY_NAME, which=which)
+    if not binary:
+        return fallback
+
+    try:
+        res = runner([binary, "models"], timeout=MODELS_TIMEOUT, provider=PROVIDER_ID, use_lock=False)
+    except Exception:  # noqa: BLE001 - rota nunca devolve 500
+        return fallback
+
+    if res is None or res.returncode != 0:
+        return fallback
+
+    models = parse_agy_models_output(res.stdout)
+    if not models:
+        return fallback
+    return {"models": models, "source": "cli"}
+
+
+def list_agy_models(
+    *,
+    runner: Callable[..., CLIResult] = run_cli,
+    which: Callable[[str], str | None] = shutil.which,
+    force_refresh: bool = False,
+    use_cache: bool | None = None,
+) -> dict[str, Any]:
+    """Lista modelos `gemini-*` do `agy` com single-flight sob lock e cache (10 min ok / 60 s fallback)."""
+    global _MODELS_CACHE
+    cache_enabled = (runner is run_cli and which is shutil.which) if use_cache is None else use_cache
+    if not cache_enabled:
+        return _fetch_agy_models(runner=runner, which=which)
+
+    if not force_refresh:
+        with _MODELS_CACHE_LOCK:
+            if _MODELS_CACHE is not None and (time.monotonic() - _MODELS_CACHE[0]) < _MODELS_CACHE[1]:
+                return {"models": [dict(m) for m in _MODELS_CACHE[3]], "source": _MODELS_CACHE[2]}
+
+    with _MODELS_FETCH_LOCK:
+        if not force_refresh:
+            with _MODELS_CACHE_LOCK:
+                if _MODELS_CACHE is not None and (time.monotonic() - _MODELS_CACHE[0]) < _MODELS_CACHE[1]:
+                    return {"models": [dict(m) for m in _MODELS_CACHE[3]], "source": _MODELS_CACHE[2]}
+        result = _fetch_agy_models(runner=runner, which=which)
+        ttl = MODELS_CACHE_TTL_SECONDS if result["source"] == "cli" else MODELS_FALLBACK_CACHE_TTL_SECONDS
+        with _MODELS_CACHE_LOCK:
+            _MODELS_CACHE = (time.monotonic(), ttl, result["source"], [dict(m) for m in result["models"]])
+        return {"models": [dict(m) for m in result["models"]], "source": result["source"]}
+
+
 class AgyCLIProvider:
     """Provedor Gemini pela linha de comando oficial (`agy`)."""
 
@@ -154,6 +270,8 @@ class AgyCLIProvider:
         self.lock_timeout = lock_timeout
         self._runner = runner
         self._which = which
+        self.model_fallback_used = False
+        self.model_fallback_warning = ""
 
     # ------------------------------------------------------------------ comando
     def _binary(self) -> str:
@@ -200,17 +318,17 @@ class AgyCLIProvider:
         payload = {"event": "user", "message": {"content": f"{system_text}\n\n{user_text}"}}
         return json.dumps(payload, ensure_ascii=False) + "\n"
 
-    def _invoke(
+    def _run_once(
         self,
+        binary: str,
         system_text: str,
         user_text: str,
         schema: dict[str, Any],
         *,
         timeout: float,
-        model: str | None = None,
+        chosen_model: str,
     ) -> Any:
-        binary = self._binary()
-        argv = self.build_argv(binary, schema, timeout, model)
+        argv = self.build_argv(binary, schema, timeout, chosen_model)
         stdin_text = self._build_stdin(system_text, user_text)
         try:
             result = self._runner(
@@ -228,6 +346,30 @@ class AgyCLIProvider:
                 f"Falha ao executar o Gemini (assinatura): {type(exc).__name__}.", kind="unknown", provider=self.id
             ) from exc
         return self._parse_stream(result)
+
+    def _invoke(
+        self,
+        system_text: str,
+        user_text: str,
+        schema: dict[str, Any],
+        *,
+        timeout: float,
+        model: str | None = None,
+    ) -> Any:
+        binary = self._binary()
+        if model is None:
+            chosen = "" if self.model_fallback_used else self.model
+        else:
+            chosen = model if is_valid_optional_model_name(model) else ""
+        try:
+            return self._run_once(binary, system_text, user_text, schema, timeout=timeout, chosen_model=chosen)
+        except AIProviderError as exc:
+            lowered = str(exc).lower()
+            if chosen and exc.kind == "config" and any(m in lowered for m in _INVALID_MODEL_MARKERS):
+                self.model_fallback_used = True
+                self.model_fallback_warning = INVALID_MODEL_FALLBACK_WARNING
+                return self._run_once(binary, system_text, user_text, schema, timeout=timeout, chosen_model="")
+            raise
 
     def _error(self, kind: str, detail: str) -> AIProviderError:
         safe = redact_provider_message(detail, max_len=200)

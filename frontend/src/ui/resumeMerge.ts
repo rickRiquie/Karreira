@@ -1,5 +1,5 @@
 /** Regras da prévia do currículo: o que mostrar, o que vem marcado e como aplicar ao formulário. */
-import type { ResumeProposal } from "../types";
+import type { ProfileCertificationItem, ProfileEducationItem, ResumeProposal } from "../types";
 import { LEVEL_OPTIONS } from "../utils";
 
 export const MAX_TRACKS = 6;
@@ -18,6 +18,10 @@ export type MergeForm = {
   differentials: string[];
   languages: Record<string, string>;
   experience: ResumeProposal["experience"];
+  /** Formação atual (vista normalizada; só usada para comparar e acrescentar itens novos). */
+  education?: ProfileEducationItem[];
+  /** Certificações atuais (vista normalizada; só usada para comparar e acrescentar itens novos). */
+  certifications?: ProfileCertificationItem[];
 };
 
 export type MergeOptions = {
@@ -35,7 +39,9 @@ export type FieldKey =
   | "tracks"
   | "levels"
   | "languages"
-  | "experience";
+  | "experience"
+  | "education"
+  | "certifications";
 
 export type PreviewRow = {
   key: FieldKey;
@@ -51,6 +57,7 @@ const norm = (s: string) =>
   s
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
+    .replace(/\s+/g, " ")
     .trim()
     .toLocaleLowerCase("pt-BR");
 
@@ -175,6 +182,128 @@ const fmtLanguages = (langs: Record<string, string>) =>
 
 const fmtExperience = (exp: ResumeProposal["experience"]) =>
   exp.map((e) => [e.role, e.company].filter(Boolean).join(" — ")).join(" · ");
+
+const fmtEducation = (items: ProfileEducationItem[]) =>
+  items.map((e) => [e.course, e.institution].filter(Boolean).join(" — ")).join(" · ");
+
+const fmtCertifications = (items: ProfileCertificationItem[]) =>
+  items.map((c) => [c.name, c.issuer].filter(Boolean).join(" — ")).join(" · ");
+
+const str = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "");
+
+/** Proposta de formação limpa (ignora itens sem curso nem instituição). */
+export function proposalEducation(p: ResumeProposal): ProfileEducationItem[] {
+  if (!Array.isArray(p.education)) return [];
+  return p.education
+    .filter((e) => e && typeof e === "object")
+    .map((e) => ({
+      course: str(e.course),
+      institution: str(e.institution),
+      period: str(e.period),
+      status: str(e.status),
+    }))
+    .filter((e) => e.course || e.institution);
+}
+
+/** Proposta de certificações limpa (ignora itens sem nome). */
+export function proposalCertifications(p: ResumeProposal): ProfileCertificationItem[] {
+  if (!Array.isArray(p.certifications)) return [];
+  return p.certifications
+    .filter((c) => c && typeof c === "object")
+    .map((c) => ({ name: str(c.name), issuer: str(c.issuer), year: str(c.year) }))
+    .filter((c) => c.name);
+}
+
+const expKey = (e: { role?: string; company?: string }) => `${norm(e.role || "")}|${norm(e.company || "")}`;
+const eduKey = (e: { course?: string; institution?: string }) =>
+  `${norm(e.course || "")}|${norm(e.institution || "")}`;
+const certKey = (c: { name?: string }) => norm(c.name || "");
+
+/** Separadores comuns em itens legados salvos como texto ("Curso — Instituição (2020)"). */
+const LEGACY_SEP_RE = /\s[—–\-|·]\s|\(/;
+
+/** Texto sem acento, minúsculo, sem separadores e com espaços colapsados. */
+const loose = (s: string) =>
+  norm(s)
+    .replace(/[—–\-|·()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * Formas de comparar um item já salvo que só tem o campo principal (string legada ou
+ * dict desconhecido): texto inteiro e o trecho antes do primeiro separador.
+ */
+function legacyForms(whole: string): Set<string> {
+  const forms = new Set<string>();
+  const w = norm(whole);
+  if (w) forms.add(w);
+  const head = norm(whole.split(LEGACY_SEP_RE)[0] || "");
+  if (head) forms.add(head);
+  return forms;
+}
+
+/**
+ * Itens da proposta que ainda não existem no perfil, sem repetir entre si.
+ * `primary`/`secondary` são os campos comparados (curso+instituição, nome+emissor…).
+ */
+function newItemsFor<T>(
+  current: T[],
+  proposed: T[],
+  key: (item: T) => string,
+  primary: (item: T) => string,
+  secondary: (item: T) => string,
+  legacyAware = true
+): T[] {
+  const seen = new Set(current.map(key));
+  const legacy = (legacyAware ? current : [])
+    .filter((c) => primary(c).trim() && !secondary(c).trim())
+    .map((c) => ({ forms: legacyForms(primary(c)), whole: loose(primary(c)) }));
+  const out: T[] = [];
+  for (const item of proposed) {
+    const k = key(item);
+    if (!k.replace(/\|/g, "") || seen.has(k)) continue;
+    const main = norm(primary(item));
+    const joined = loose(`${primary(item)} ${secondary(item)}`);
+    const dupLegacy = legacy.some((l) => (main && l.forms.has(main)) || (joined && l.whole === joined));
+    if (dupLegacy) continue;
+    seen.add(k);
+    out.push(item);
+  }
+  return out;
+}
+
+export function newExperience(form: MergeForm, p: ResumeProposal) {
+  return newItemsFor(form.experience, p.experience || [], expKey, (e) => e.role || "", (e) => e.company || "", false);
+}
+export function newEducation(form: MergeForm, p: ResumeProposal) {
+  return newItemsFor(
+    form.education || [],
+    proposalEducation(p),
+    eduKey,
+    (e) => e.course || "",
+    (e) => e.institution || ""
+  );
+}
+export function newCertifications(form: MergeForm, p: ResumeProposal) {
+  return newItemsFor(
+    form.certifications || [],
+    proposalCertifications(p),
+    (c) => certKey(c),
+    (c) => c.name || "",
+    (c) => c.issuer || ""
+  );
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Resumo do que veio em cada seção, ex.: "2 experiências · 2 formações · 4 certificações". */
+export function importSectionSummary(p: ResumeProposal): string {
+  return [
+    plural((p.experience || []).length, "experiência", "experiências"),
+    plural(proposalEducation(p).length, "formação", "formações"),
+    plural(proposalCertifications(p).length, "certificação", "certificações"),
+  ].join(" · ");
+}
 
 function mergedLanguages(current: Record<string, string>, proposed: Record<string, string>) {
   const out: Record<string, string> = { ...current };
@@ -320,15 +449,25 @@ export function buildPreviewRows(
     });
   }
 
-  if (p.experience.length && JSON.stringify(p.experience) !== JSON.stringify(form.experience)) {
+  // Seções em lista: só acrescentam o que ainda não existe; nunca apagam o que a pessoa já tem.
+  const listRow = (key: FieldKey, label: string, currentCount: number, currentText: string, added: number, addedText: string) => {
+    if (!added) return;
     rows.push({
-      key: "experience",
-      label: "Experiências",
-      current: form.experience.length ? `${form.experience.length} · ${fmtExperience(form.experience)}` : "",
-      proposed: `${p.experience.length} · ${fmtExperience(p.experience)}`,
-      defaultChecked: form.experience.length === 0,
+      key,
+      label,
+      current: currentCount ? `${currentCount} · ${currentText}` : "",
+      proposed: `${added} · ${addedText}`,
+      defaultChecked: true,
     });
-  }
+  };
+  const addExp = newExperience(form, p);
+  listRow("experience", "Experiências", form.experience.length, fmtExperience(form.experience), addExp.length, fmtExperience(addExp));
+  const curEdu = form.education || [];
+  const addEdu = newEducation(form, p);
+  listRow("education", "Formação", curEdu.length, fmtEducation(curEdu), addEdu.length, fmtEducation(addEdu));
+  const curCert = form.certifications || [];
+  const addCert = newCertifications(form, p);
+  listRow("certifications", "Certificações", curCert.length, fmtCertifications(curCert), addCert.length, fmtCertifications(addCert));
 
   return rows;
 }
@@ -369,6 +508,22 @@ export function applyRows(
   }
   if (on.has("levels") && p.target_levels.length) next.levels = [...p.target_levels];
   if (on.has("languages")) next.languages = mergedLanguages(form.languages, p.languages);
-  if (on.has("experience") && p.experience.length) next.experience = p.experience.map((e) => ({ ...e }));
+  if (on.has("experience")) {
+    const added = newExperience(form, p);
+    if (added.length) {
+      next.experience = [
+        ...form.experience,
+        ...added.map((e) => ({ ...e, highlights: [...(e.highlights || [])] })),
+      ];
+    }
+  }
+  if (on.has("education")) {
+    const added = newEducation(form, p);
+    if (added.length) next.education = [...(form.education || []), ...added.map((e) => ({ ...e }))];
+  }
+  if (on.has("certifications")) {
+    const added = newCertifications(form, p);
+    if (added.length) next.certifications = [...(form.certifications || []), ...added.map((c) => ({ ...c }))];
+  }
   return next;
 }

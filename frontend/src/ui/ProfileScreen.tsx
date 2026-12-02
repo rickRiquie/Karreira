@@ -67,6 +67,8 @@ interface EducationRow extends ProfileEducationItem {
   institutionKey?: string;
   periodKey?: string;
   statusKey?: string;
+  /** Valor original de period/ano quando numérico (ex.: 2023), preservado se não alterado. */
+  rawPeriod?: unknown;
   /** Chaves extras não canônicas (ex.: gpa) preservadas intactas ao salvar. */
   extras?: Record<string, unknown>;
   /** Dict sem nenhuma chave conhecida: devolvido intacto se a linha não for editada. */
@@ -223,6 +225,7 @@ function normalizeEducationList(raw?: ProfileEducationEntry[]): EducationRow[] {
           institutionKey,
           periodKey,
           statusKey,
+          rawPeriod: periodKey ? obj[periodKey] : undefined,
           extras: Object.keys(extras).length > 0 ? extras : undefined,
         });
       } else {
@@ -274,7 +277,10 @@ function serializeEducationList(rows: EducationRow[]): ProfileEducationEntry[] {
     const obj: Record<string, unknown> = { ...(row.extras || {}) };
     if (course || row.courseKey || isCanonicalNew) obj[courseKey] = course;
     if (institution || row.institutionKey || isCanonicalNew) obj[institutionKey] = institution;
-    if (period || row.periodKey || isCanonicalNew) obj[periodKey] = period;
+    if (period || row.periodKey || isCanonicalNew) {
+      obj[periodKey] =
+        typeof row.rawPeriod === "number" && String(row.rawPeriod) === period ? row.rawPeriod : period;
+    }
     if (status || row.statusKey || isCanonicalNew) obj[statusKey] = status;
     out.push(obj);
   }
@@ -541,16 +547,30 @@ function toProfilePayload(profile: Profile, form: Form): Profile {
   };
 }
 
-/** Aplica a prévia da importação preservando integralmente contact, education e certifications. */
+/**
+ * Aplica a prévia da importação. Contato fica intacto; formação e certificações existentes
+ * ficam exatamente como estão (incluindo chaves legadas) e só recebem as linhas novas no fim.
+ */
 function appliedForm(form: Form, next: MergeForm): Form {
+  const addedEducation = (next.education || []).slice(form.education.length).map(
+    (e): EducationRow => ({
+      course: e.course || "",
+      institution: e.institution || "",
+      period: e.period || "",
+      status: e.status || "",
+    })
+  );
+  const addedCertifications = (next.certifications || []).slice(form.certifications.length).map(
+    (c): CertificationRow => ({ name: c.name || "", issuer: c.issuer || "", year: c.year || "" })
+  );
   return {
     ...form,
     ...next,
     languages: recordToLanguages(next.languages),
     contact: form.contact,
     contactExtras: form.contactExtras,
-    education: form.education,
-    certifications: form.certifications,
+    education: [...form.education, ...addedEducation],
+    certifications: [...form.certifications, ...addedCertifications],
     cities: next.cities ?? form.cities,
     states: next.states ?? form.states,
     maxYears:
@@ -572,6 +592,13 @@ function toMergeForm(form: Form): MergeForm {
     differentials: form.differentials,
     languages: languagesToRecord(form.languages),
     experience: form.experience,
+    education: form.education.map((e) => ({
+      course: e.course,
+      institution: e.institution,
+      period: e.period,
+      status: e.status || "",
+    })),
+    certifications: form.certifications.map((c) => ({ name: c.name, issuer: c.issuer, year: c.year })),
   };
 }
 
