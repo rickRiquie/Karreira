@@ -9,13 +9,21 @@ from __future__ import annotations
 import base64
 import binascii
 import io
+import os
 import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unicodedata
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
 import zipfile
 import zlib
-from http import HTTPStatus
 from dataclasses import dataclass, field
+from http import HTTPStatus
+from pathlib import Path
 from typing import Any, Callable, Literal
 
 from job_agent.ai_providers import (
@@ -47,6 +55,16 @@ MAX_CMAP_SRC_HEX = 8
 MAX_CMAP_DST_HEX = 32
 MAX_OBJSTM_TOTAL_BYTES = 2 * 1024 * 1024
 MIN_PDF_ALPHA_CHARS = 15
+OCR_SKIP_MIN_ALPHA_CHARS = 80
+OCR_SKIP_MIN_WORDS = 12
+MAX_PDF_TOOL_OUTPUT_BYTES = 256 * 1024
+PDFTOTEXT_TIMEOUT_SECONDS = 10.0
+PDFTOPPM_TIMEOUT_SECONDS = 15.0
+TESSERACT_LANGS_TIMEOUT_SECONDS = 5.0
+TESSERACT_PAGE_TIMEOUT_SECONDS = 15.0
+OCR_TOTAL_BUDGET_SECONDS = 45.0
+MAX_OCR_PAGES = 4
+OCR_DPI = 200
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
@@ -695,8 +713,145 @@ def _extract_text_from_content_stream(
     return "".join(out)
 
 
-def extract_pdf_text(data: bytes) -> str:
-    """Extrai texto de PDF digital usando apenas a biblioteca padrão (sem OCR nem deps externas)."""
+def _normalize_extracted_pdf_text(text: str) -> str:
+    """Normaliza texto extraído de PDF em Unicode NFC, sem controles e limitado a MAX_TEXT_CHARS."""
+    clean = unicodedata.normalize("NFC", text or "")
+    clean = _CONTROL_RE.sub("", clean)
+    clean = re.sub(r"[ \t]+\n", "\n", clean)
+    clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
+    return clean[:MAX_TEXT_CHARS]
+
+
+_ALPHA_WORD_RE = re.compile(r"[A-Za-zÀ-ÿ]{3,}")
+
+
+def _alpha_count(text: str) -> int:
+    return sum(ch.isalpha() for ch in text)
+
+
+def _useful_word_count(text: str) -> int:
+    return len(_ALPHA_WORD_RE.findall(text))
+
+
+def _has_useful_digital_text(text: str) -> bool:
+    """Critério para pular OCR: texto digital substancial (não apenas 1 linha de rodapé/URL)."""
+    return (
+        _alpha_count(text) >= OCR_SKIP_MIN_ALPHA_CHARS
+        and _useful_word_count(text) >= OCR_SKIP_MIN_WORDS
+    )
+
+
+def _clean_subprocess_env() -> dict[str, str]:
+    """Ambiente mínimo para utilitários locais de PDF, sem expor chaves/tokens do processo."""
+    env: dict[str, str] = {}
+    for key in ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TESSDATA_PREFIX", "TMPDIR", "HOME"):
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
+    return env
+
+
+def _run_bounded_command(
+    argv: list[str],
+    *,
+    timeout: float,
+    input_bytes: bytes | None = None,
+    max_output_bytes: int = MAX_PDF_TOOL_OUTPUT_BYTES,
+) -> tuple[int, bytes]:
+    """Executa comando local (shell=False) com timeout rígido e teto de leitura em stdout."""
+    if timeout <= 0:
+        return -1, b""
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE if input_bytes is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            shell=False,
+            env=_clean_subprocess_env(),
+        )
+    except OSError:
+        return -1, b""
+
+    timed_out = False
+
+    def _on_timeout() -> None:
+        nonlocal timed_out
+        timed_out = True
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    timer = threading.Timer(timeout, _on_timeout)
+    timer.daemon = True
+    timer.start()
+
+    writer_thread: threading.Thread | None = None
+    if input_bytes is not None and proc.stdin is not None:
+        def _feed_stdin() -> None:
+            assert proc.stdin is not None
+            try:
+                proc.stdin.write(input_bytes)
+                proc.stdin.flush()
+            except OSError:
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+
+        writer_thread = threading.Thread(target=_feed_stdin, daemon=True)
+        writer_thread.start()
+
+    chunks: list[bytes] = []
+    total = 0
+    truncated = False
+    try:
+        assert proc.stdout is not None
+        while True:
+            remaining = max_output_bytes - total
+            if remaining <= 0:
+                truncated = True
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                break
+            chunk = proc.stdout.read(min(16384, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+    except OSError:
+        pass
+    finally:
+        try:
+            if proc.stdout is not None:
+                proc.stdout.close()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=2.0)
+        except (subprocess.TimeoutExpired, OSError):
+            try:
+                proc.kill()
+                proc.wait(timeout=1.0)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+        timer.cancel()
+        if writer_thread is not None:
+            writer_thread.join(timeout=1.0)
+
+    if timed_out:
+        return -1, b""
+    rc = 0 if truncated else (proc.returncode if proc.returncode is not None else -1)
+    return rc, b"".join(chunks)
+
+
+def extract_pdf_text_pure(data: bytes) -> str:
+    """Camada 1: extrai texto de PDF digital usando apenas a biblioteca padrão (sem binários externos)."""
     if not data or not data.startswith(b"%PDF-"):
         return ""
 
@@ -786,11 +941,134 @@ def extract_pdf_text(data: bytes) -> str:
         _extract_text_from_content_stream(stm, font_cmaps, fallback_cmap or None)
         for stm in content_streams
     ]
-    text = "\n".join(c for c in chunks if c)
-    text = _CONTROL_RE.sub("", text)
-    text = re.sub(r"[ \t]+\n", "\n", text)
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return text[:MAX_TEXT_CHARS]
+    return _normalize_extracted_pdf_text("\n".join(c for c in chunks if c))
+
+
+def _extract_pdf_with_pdftotext(data: bytes) -> str:
+    """Camada 2: fallback local via Poppler `pdftotext` usando stdin/stdout sem gravar em disco."""
+    pdftotext_bin = shutil.which("pdftotext")
+    if not pdftotext_bin:
+        return ""
+    rc, out = _run_bounded_command(
+        [pdftotext_bin, "-enc", "UTF-8", "-nopgbrk", "-", "-"],
+        timeout=PDFTOTEXT_TIMEOUT_SECONDS,
+        input_bytes=data,
+    )
+    if rc != 0 or not out:
+        return ""
+    return _normalize_extracted_pdf_text(out.decode("utf-8", errors="replace"))
+
+
+def _detect_tesseract_lang(tesseract_bin: str) -> str:
+    """Seleciona por+eng, por ou eng conforme idiomas instalados no Tesseract."""
+    rc, out = _run_bounded_command(
+        [tesseract_bin, "--list-langs"],
+        timeout=TESSERACT_LANGS_TIMEOUT_SECONDS,
+        max_output_bytes=32 * 1024,
+    )
+    if rc != 0 or not out:
+        return "eng"
+    lines = [line.strip().lower() for line in out.decode("utf-8", errors="ignore").splitlines() if line.strip()]
+    langs = {line for line in lines[1:] if re.fullmatch(r"[a-z0-9_-]{2,20}", line)}
+    if "por" in langs and "eng" in langs:
+        return "por+eng"
+    if "por" in langs:
+        return "por"
+    return "eng"
+
+
+def _extract_pdf_with_ocr(data: bytes) -> str:
+    """Camada 3: fallback OCR 100% offline via `pdftoppm` + `tesseract` em tmpdir 0o700."""
+    pdftoppm_bin = shutil.which("pdftoppm")
+    tesseract_bin = shutil.which("tesseract")
+    if not pdftoppm_bin or not tesseract_bin:
+        return ""
+
+    deadline = time.monotonic() + OCR_TOTAL_BUDGET_SECONDS
+    lang = _detect_tesseract_lang(tesseract_bin)
+
+    tmpdir = tempfile.mkdtemp(prefix="karreira-ocr-")
+    try:
+        os.chmod(tmpdir, 0o700)
+        input_pdf = os.path.join(tmpdir, "input.pdf")
+        fd = os.open(input_pdf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            fh = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with fh:
+            fh.write(data)
+
+        prefix = os.path.join(tmpdir, "page")
+        ppm_timeout = min(PDFTOPPM_TIMEOUT_SECONDS, deadline - time.monotonic())
+        rc, _ = _run_bounded_command(
+            [
+                pdftoppm_bin,
+                "-png",
+                "-r",
+                str(OCR_DPI),
+                "-f",
+                "1",
+                "-l",
+                str(MAX_OCR_PAGES),
+                input_pdf,
+                prefix,
+            ],
+            timeout=ppm_timeout,
+            max_output_bytes=8192,
+        )
+        if rc != 0:
+            return ""
+
+        pngs = sorted(str(p) for p in Path(tmpdir).glob("page-*.png"))[:MAX_OCR_PAGES]
+        if not pngs:
+            return ""
+
+        page_texts: list[str] = []
+        chars_collected = 0
+        for img_path in pngs:
+            page_timeout = min(TESSERACT_PAGE_TIMEOUT_SECONDS, deadline - time.monotonic())
+            if page_timeout <= 0 or chars_collected >= MAX_TEXT_CHARS:
+                break
+            rc_ocr, out_ocr = _run_bounded_command(
+                [tesseract_bin, img_path, "stdout", "-l", lang, "--psm", "6"],
+                timeout=page_timeout,
+            )
+            if rc_ocr == 0 and out_ocr:
+                decoded = out_ocr.decode("utf-8", errors="replace").strip()
+                if decoded:
+                    page_texts.append(decoded)
+                    chars_collected += len(decoded)
+        return _normalize_extracted_pdf_text("\n\n".join(page_texts))
+    except OSError:
+        return ""
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def extract_pdf_text(data: bytes) -> str:
+    """Extrai texto de PDF em cascata local: pdftotext (Poppler) → parser Python puro → OCR offline."""
+    if not data or not data.startswith(b"%PDF-"):
+        return ""
+
+    best = _extract_pdf_with_pdftotext(data)
+    if _has_useful_digital_text(best):
+        return best
+
+    # Fallback 100% Python puro quando pdftotext não está no PATH ou não extraiu texto suficiente.
+    if _alpha_count(best) < MIN_PDF_ALPHA_CHARS:
+        pure = extract_pdf_text_pure(data)
+        if _has_useful_digital_text(pure):
+            return pure
+        if (_useful_word_count(pure), _alpha_count(pure)) > (_useful_word_count(best), _alpha_count(best)):
+            best = pure
+
+    # Texto digital ausente ou muito curto (ex.: PDF escaneado com linha de rodapé): tenta OCR offline.
+    ocr = _extract_pdf_with_ocr(data)
+    if (_useful_word_count(ocr), _alpha_count(ocr)) > (_useful_word_count(best), _alpha_count(best)):
+        best = ocr
+    return best
 
 
 _VALID_UFS = frozenset(uf.upper() for uf in _UF_NAMES)

@@ -651,5 +651,210 @@ class TestResumeImportWithSubscriptionCLI(unittest.TestCase):
         self.assertEqual(r.source, "local")
 
 
+class TestPdfThreeLayerCascade(unittest.TestCase):
+    def test_pdftotext_preferred_over_pure_even_when_pure_has_garbage_text(self) -> None:
+        # B1: PDF do Word/LibreOffice pode sair como lixo com >=15 letras no parser puro;
+        # quando pdftotext está disponível, ele deve ser preferido e não acionar OCR.
+        pdf = b"%PDF-1.4\n%%EOF\n"
+        clean_poppler = (
+            "João Conceição — Desenvolvedor Back-end Python Sênior\n"
+            "Experiência em APIs REST, FastAPI, Django, PostgreSQL, Docker, AWS e testes automatizados."
+        )
+        with patch(
+            "job_agent.resume_import.extract_pdf_text_pure",
+            return_value="kr-eúnRicnE cãa SãUeBlMD lixo ilegivel",
+        ) as mock_pure, patch(
+            "job_agent.resume_import._extract_pdf_with_pdftotext", return_value=clean_poppler
+        ) as mock_poppler, patch(
+            "job_agent.resume_import._extract_pdf_with_ocr"
+        ) as mock_ocr:
+            text = extract_pdf_text(pdf)
+        self.assertEqual(text, clean_poppler)
+        mock_poppler.assert_called_once()
+        mock_pure.assert_not_called()
+        mock_ocr.assert_not_called()
+
+    def test_pure_fallback_when_pdftotext_missing_or_fails_skips_ocr_on_substantial_text(self) -> None:
+        long_text = (
+            "Ana Ficticia Desenvolvedora Back-end Python com experiencia em Django FastAPI "
+            "PostgreSQL Docker Kubernetes AWS arquitetura distribuida e testes automatizados"
+        )
+        stream = f"BT /F1 12 Tf 72 720 Td ({long_text}) Tj ET"
+        pdf = _make_pdf((1, f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream"))
+        with patch("job_agent.resume_import.shutil.which", return_value=None), patch(
+            "job_agent.resume_import._extract_pdf_with_ocr"
+        ) as mock_ocr:
+            text = extract_pdf_text(pdf)
+        self.assertIn("Python", text)
+        self.assertIn("PostgreSQL", text)
+        mock_ocr.assert_not_called()
+
+    def test_short_footer_line_still_triggers_ocr_and_keeps_longer_ocr_text(self) -> None:
+        # M1: PDF de imagem com 1 linha de rodapé (>15 letras, mas <80 letras / <12 palavras)
+        # deve acionar OCR e ficar com o texto maior retornado pelo OCR.
+        pdf = b"%PDF-1.4\n%%EOF\n"
+        footer_only = "file:///tmp/curriculo.jpg 01/12/2026"
+        ocr_text = (
+            "Maria Silva — Engenheira de Software Back-end\n"
+            "Experiência em Python, FastAPI, PostgreSQL, Docker, Linux e arquitetura de APIs REST."
+        )
+        with patch("job_agent.resume_import._extract_pdf_with_pdftotext", return_value=footer_only), patch(
+            "job_agent.resume_import._extract_pdf_with_ocr", return_value=ocr_text
+        ) as mock_ocr:
+            text = extract_pdf_text(pdf)
+        mock_ocr.assert_called_once()
+        self.assertEqual(text, ocr_text)
+
+        # Se o OCR não estiver disponível (retorna ""), preserva o texto digital curto
+        with patch("job_agent.resume_import._extract_pdf_with_pdftotext", return_value=footer_only), patch(
+            "job_agent.resume_import._extract_pdf_with_ocr", return_value=""
+        ):
+            self.assertEqual(extract_pdf_text(pdf), footer_only)
+
+    def test_layer2_pdftotext_mock_normalizes_nfc_and_bounds_text(self) -> None:
+        import unicodedata
+
+        empty_pdf = b"%PDF-1.4\n%%EOF\n"
+        nfd_text = unicodedata.normalize("NFD", "João Conceição — Python, FastAPI e PostgreSQL\x00\x07")
+        with patch("job_agent.resume_import.shutil.which", side_effect=lambda name: "/usr/bin/pdftotext" if name == "pdftotext" else None), patch(
+            "job_agent.resume_import._run_bounded_command", return_value=(0, nfd_text.encode("utf-8"))
+        ) as mock_run:
+            text = extract_pdf_text(empty_pdf)
+        self.assertIn("João Conceição", text)
+        self.assertTrue(unicodedata.is_normalized("NFC", text))
+        self.assertNotIn("\x00", text)
+        self.assertEqual(mock_run.call_count, 1)
+        argv = mock_run.call_args[0][0]
+        self.assertEqual(argv, ["/usr/bin/pdftotext", "-enc", "UTF-8", "-nopgbrk", "-", "-"])
+
+    def test_layer2_pdftotext_real_if_installed(self) -> None:
+        import shutil
+
+        if not shutil.which("pdftotext"):
+            self.skipTest("pdftotext não instalado neste ambiente")
+        from job_agent.pdf_writer import build_cv_pdf
+
+        pdf = build_cv_pdf(
+            {
+                "headline": {"text": "Desenvolvedor Python Sênior"},
+                "summary": {"text": "Experiência em automação, APIs REST e bancos PostgreSQL."},
+                "skills": ["Python", "FastAPI", "Docker"],
+            },
+            {},
+            "João Conceição",
+        )
+        with patch("job_agent.resume_import.extract_pdf_text_pure", return_value=""):
+            text = extract_pdf_text(pdf)
+        self.assertIn("João Conceição", text)
+        self.assertIn("Desenvolvedor Python Sênior", text)
+        self.assertIn("PostgreSQL", text)
+
+    def test_bounded_command_timeout_and_output_limit(self) -> None:
+        import sys
+        from job_agent.resume_import import _run_bounded_command
+
+        rc, out = _run_bounded_command(
+            [sys.executable, "-c", "import time; time.sleep(5)"],
+            timeout=0.08,
+        )
+        self.assertEqual((rc, out), (-1, b""))
+
+        rc_lim, out_lim = _run_bounded_command(
+            [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'A' * 200000)"],
+            timeout=5.0,
+            max_output_bytes=4096,
+        )
+        self.assertEqual(rc_lim, 0)
+        self.assertEqual(len(out_lim), 4096)
+
+    def test_layer3_ocr_lang_selection_page_limit_permissions_and_cleanup(self) -> None:
+        import os
+        import stat
+        from pathlib import Path
+        from job_agent.resume_import import MAX_OCR_PAGES, _detect_tesseract_lang
+
+        # Seleção de idioma: por+eng, por, eng
+        with patch("job_agent.resume_import._run_bounded_command", return_value=(0, b"List:\neng\npor\nosd\n")):
+            self.assertEqual(_detect_tesseract_lang("/usr/bin/tesseract"), "por+eng")
+        with patch("job_agent.resume_import._run_bounded_command", return_value=(0, b"List:\npor\n")):
+            self.assertEqual(_detect_tesseract_lang("/usr/bin/tesseract"), "por")
+        with patch("job_agent.resume_import._run_bounded_command", return_value=(0, b"List:\neng\n")):
+            self.assertEqual(_detect_tesseract_lang("/usr/bin/tesseract"), "eng")
+
+        # Fluxo OCR completo com 6 PNGs simulados → tesseract roda no máximo MAX_OCR_PAGES (4),
+        # tmpdir nasce 0o700, input.pdf nasce 0o600 e tmpdir é removido ao final.
+        seen_tmpdir: list[Path] = []
+        ocr_pages_called: list[str] = []
+
+        def fake_run(argv, **_kwargs):
+            cmd = argv[0]
+            if cmd.endswith("tesseract") and "--list-langs" in argv:
+                return 0, b"List of available languages (2):\neng\npor\n"
+            if cmd.endswith("pdftoppm"):
+                input_pdf = Path(argv[-2])
+                prefix = Path(argv[-1])
+                tmpdir = input_pdf.parent
+                seen_tmpdir.append(tmpdir)
+                self.assertEqual(stat.S_IMODE(os.stat(tmpdir).st_mode), 0o700)
+                self.assertEqual(input_pdf.name, "input.pdf")
+                self.assertEqual(stat.S_IMODE(os.stat(input_pdf).st_mode), 0o600)
+                # Simula 6 páginas geradas para garantir que o corte MAX_OCR_PAGES=4 vale
+                for i in range(1, 7):
+                    (tmpdir / f"{prefix.name}-{i}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+                return 0, b""
+            if cmd.endswith("tesseract"):
+                ocr_pages_called.append(argv[1])
+                self.assertIn("por+eng", argv)
+                return 0, f"Página OCR {len(ocr_pages_called)} Python FastAPI Docker".encode("utf-8")
+            return -1, b""
+
+        def fake_which(name: str) -> str | None:
+            return f"/usr/bin/{name}" if name in ("pdftoppm", "tesseract") else None
+
+        empty_pdf = b"%PDF-1.4\n%%EOF\n"
+        with patch("job_agent.resume_import.shutil.which", side_effect=fake_which), patch(
+            "job_agent.resume_import._run_bounded_command", side_effect=fake_run
+        ):
+            text = extract_pdf_text(empty_pdf)
+
+        self.assertEqual(len(ocr_pages_called), MAX_OCR_PAGES)
+        self.assertIn("Página OCR 1 Python FastAPI Docker", text)
+        self.assertIn("Página OCR 4 Python FastAPI Docker", text)
+        self.assertNotIn("Página OCR 5", text)
+        self.assertEqual(len(seen_tmpdir), 1)
+        self.assertFalse(seen_tmpdir[0].exists(), "tmpdir deve ser removido ao final")
+
+    def test_layer3_ocr_cleans_tmpdir_on_failure_and_degrades_without_binaries(self) -> None:
+        from pathlib import Path
+
+        seen_tmpdir: list[Path] = []
+
+        def failing_run(argv, **_kwargs):
+            if argv[0].endswith("tesseract") and "--list-langs" in argv:
+                return 0, b"List:\neng\n"
+            if argv[0].endswith("pdftoppm"):
+                seen_tmpdir.append(Path(argv[-2]).parent)
+                return -1, b""
+            return -1, b""
+
+        def fake_which(name: str) -> str | None:
+            return f"/usr/bin/{name}" if name in ("pdftoppm", "tesseract") else None
+
+        empty_pdf = b"%PDF-1.4\n%%EOF\n"
+        with patch("job_agent.resume_import.shutil.which", side_effect=fake_which), patch(
+            "job_agent.resume_import._run_bounded_command", side_effect=failing_run
+        ):
+            self.assertEqual(extract_pdf_text(empty_pdf), "")
+        self.assertEqual(len(seen_tmpdir), 1)
+        self.assertFalse(seen_tmpdir[0].exists(), "tmpdir deve ser removido mesmo quando pdftoppm falha")
+
+        # Sem nenhum binário no PATH: degrada silenciosamente e import_resume mantém erro 400
+        with patch("job_agent.resume_import.shutil.which", return_value=None):
+            self.assertEqual(extract_pdf_text(empty_pdf), "")
+            with self.assertRaises(ResumeImportError) as ctx:
+                import_resume("escaneado.pdf", _b64(empty_pdf), True, NO_KEY)
+            self.assertEqual(ctx.exception.status, 400)
+
+
 if __name__ == "__main__":
     unittest.main()
