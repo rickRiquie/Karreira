@@ -237,7 +237,7 @@ describe("Ajustes · modelos do Gemini (assinatura)", () => {
     );
     expect(screen.getByRole("option", { name: "Gemini 4 Hydrogen (Low) · econômico" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Gemini 4 Neon (Low) · equilibrado" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Gemini 4 Carbon (Medium)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Gemini 4 Carbon (Medium) · mais forte" })).toBeInTheDocument();
   });
 
   it("falha na rota cai na lista fixa sem o 3.8 Flash", async () => {
@@ -251,10 +251,10 @@ describe("Ajustes · modelos do Gemini (assinatura)", () => {
     ]);
     await waitFor(() => expect(select).not.toHaveAttribute("aria-busy"));
     expect(values(select)).not.toContain("gemini-3.8-flash-medium");
-    expect(screen.getByRole("option", { name: "Gemini 4 Hydrogen (econômico)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Gemini 4 Hydrogen (Medium) · econômico" })).toBeInTheDocument();
   });
 
-  it("modelo salvo que saiu da conta: aviso curto e select continua funcionando", async () => {
+  it("modelo salvo que saiu da conta: volta para o padrão, sem opção 'indisponível', com aviso", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -265,11 +265,23 @@ describe("Ajustes · modelos do Gemini (assinatura)", () => {
     );
     const select = renderAgy("gemini-3.8-flash-medium");
     expect(await screen.findByText(AGY_MODEL_GONE)).toBeInTheDocument();
-    expect(select).toHaveValue("gemini-3.8-flash-medium");
-    expect(select.getAttribute("aria-describedby")).toContain("k-agy-model-gone");
-    fireEvent.change(select, { target: { value: "" } });
     expect(select).toHaveValue("");
+    expect(values(select)).not.toContain("gemini-3.8-flash-medium");
+    expect(select.textContent).not.toContain("indisponível");
+    expect(select.getAttribute("aria-describedby")).toContain("k-agy-model-gone");
+    fireEvent.change(select, { target: { value: "gemini-4-neon-medium" } });
+    expect(select).toHaveValue("gemini-4-neon-medium");
     expect(screen.queryByText(AGY_MODEL_GONE)).toBeNull();
+  });
+});
+
+describe("Padrão de nomes dos modelos", () => {
+  it("Claude, Gemini e Codex usam '<Modelo> · econômico/equilibrado/mais forte'", async () => {
+    const { CLAUDE_MODELS, CODEX_MODELS, AGY_MODELS } = await import("../SettingsScreen");
+    const re = / · (econômico|equilibrado|mais forte)( \(recomendado\))?$/;
+    for (const m of [...CLAUDE_MODELS, ...CODEX_MODELS, ...AGY_MODELS].filter((x) => x.id)) {
+      expect(m.label).toMatch(re);
+    }
   });
 });
 

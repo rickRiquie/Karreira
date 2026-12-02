@@ -64,10 +64,12 @@ export const PROVIDER_OPTIONS: ProviderOption[] = [
   { id: "codex_cli", title: "Codex", subtitle: "Sua assinatura do ChatGPT, pelo Codex CLI", vendor: "a OpenAI" },
 ];
 
-const CLAUDE_MODELS = [
-  { id: "haiku", label: "Haiku — mais leve, padrão" },
-  { id: "sonnet", label: "Sonnet" },
-  { id: "opus", label: "Opus" },
+/* Padrão dos rótulos em todos os provedores: "<Modelo> · <custo>", com custo
+ * econômico → equilibrado → mais forte, do mais leve ao mais pesado. */
+export const CLAUDE_MODELS = [
+  { id: "haiku", label: "Claude Haiku · econômico (recomendado)" },
+  { id: "sonnet", label: "Claude Sonnet · equilibrado" },
+  { id: "opus", label: "Claude Opus · mais forte" },
 ];
 
 export const AGY_DEFAULT_MODEL: AgyModelOption = { id: "", label: "Padrão da conta (recomendado)" };
@@ -75,18 +77,19 @@ export const AGY_DEFAULT_MODEL: AgyModelOption = { id: "", label: "Padrão da co
 /** Lista usada enquanto a rota carrega ou se ela falhar. */
 export const AGY_MODELS: AgyModelOption[] = [
   AGY_DEFAULT_MODEL,
-  { id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (econômico)" },
-  { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (equilibrado)" },
-  { id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon" },
+  { id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (Medium) · econômico" },
+  { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium) · equilibrado" },
+  { id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium) · mais forte" },
 ];
 
-export const AGY_MODEL_GONE = "Esse modelo saiu da sua conta. Escolha outro ou use o padrão.";
+export const AGY_MODEL_GONE =
+  "O modelo salvo saiu da sua conta e foi trocado pelo padrão da conta. Salve para confirmar.";
 
 /** Família do Gemini 4 → ordem no seletor (mais econômico primeiro) e dica de custo. */
 const AGY_FAMILIES: { key: string; hint: string }[] = [
   { key: "hydrogen", hint: "econômico" },
   { key: "neon", hint: "equilibrado" },
-  { key: "carbon", hint: "" },
+  { key: "carbon", hint: "mais forte" },
 ];
 const AGY_EFFORTS = ["low", "medium", "high", "xhigh"];
 
@@ -99,7 +102,8 @@ function agyRank(id: string): [number, number] {
 
 function agyLabel(id: string, label: string): string {
   const fam = AGY_FAMILIES.find((f) => id.toLowerCase().includes(`-${f.key}`));
-  return fam?.hint ? `${label} · ${fam.hint}` : label;
+  const base = label.replace(/\s*·.*$/, "").trim() || id;
+  return fam?.hint ? `${base} · ${fam.hint}` : base;
 }
 
 /** Lista da conta com "Padrão da conta" sempre em primeiro, sem ids repetidos ou vazios,
@@ -126,9 +130,9 @@ export function agyOptionsFrom(models: unknown): AgyModelOption[] | null {
 
 export const CODEX_MODELS = [
   { id: "", label: "Padrão da conta (recomendado)" },
-  { id: "gpt-5.4-mini", label: "GPT-5.4 Mini (econômico)" },
-  { id: "gpt-5-codex", label: "GPT-5 Codex" },
-  { id: "gpt-5.4", label: "GPT-5.4" },
+  { id: "gpt-5.4-mini", label: "GPT-5.4 Mini · econômico" },
+  { id: "gpt-5-codex", label: "GPT-5 Codex · equilibrado" },
+  { id: "gpt-5.4", label: "GPT-5.4 · mais forte" },
 ];
 
 const STATE_UI: Record<
@@ -256,9 +260,11 @@ export function SettingsScreen({
     setModel(settings.gemini_model);
     setMaxAi(settings.max_ai_analyses_per_run);
     setProvider(settings.ai_provider ?? (settings.gemini_configured ? "gemini_api" : "local"));
-    setClaudeModel(settings.claude_model || "haiku");
+    const savedClaude = settings.claude_model || "haiku";
+    setClaudeModel(CLAUDE_MODELS.some((m) => m.id === savedClaude) ? savedClaude : "haiku");
     setAgyModel(settings.agy_model ?? "");
-    setCodexModel(settings.codex_model ?? "");
+    const savedCodex = settings.codex_model ?? "";
+    setCodexModel(CODEX_MODELS.some((m) => m.id === savedCodex) ? savedCodex : "");
     setCliMax(settings.ai_cli_max_analyses_per_run ?? 5);
     setCliMinScore(settings.ai_cli_min_local_score ?? 50);
   }, [settings]);
@@ -288,8 +294,15 @@ export function SettingsScreen({
       });
   }, [provider, loadAgyModels]);
 
-  const agyModelGone =
-    agyModelsState === "done" && Boolean(agyModel) && !agyOptions.some((m) => m.id === agyModel);
+  /* Modelo salvo que saiu da conta: volta para o padrão da conta (sem opção "indisponível"). */
+  const [agyModelGone, setAgyModelGone] = useState(false);
+  useEffect(() => {
+    if (agyModelsState !== "done" || !agyModel) return;
+    if (!agyOptions.some((m) => m.id === agyModel)) {
+      setAgyModel("");
+      setAgyModelGone(true);
+    }
+  }, [agyModelsState, agyModel, agyOptions]);
 
   const statusFor = (id: AiProviderId): AiProviderStatus | null => {
     const fromApi = aiProviders?.providers?.find((p) => p.id === id);
@@ -799,16 +812,16 @@ export function SettingsScreen({
                     value={agyModel}
                     aria-describedby={agyModelGone ? "k-agy-model-gone k-agy-model-hint" : "k-agy-model-hint"}
                     aria-busy={agyModelsState === "loading" || undefined}
-                    onChange={(e) => setAgyModel(e.target.value)}
+                    onChange={(e) => {
+                      setAgyModel(e.target.value);
+                      setAgyModelGone(false);
+                    }}
                   >
                     {agyOptions.map((m) => (
                       <option key={m.id || "default"} value={m.id}>
                         {m.label}
                       </option>
                     ))}
-                    {agyModel && !agyOptions.some((m) => m.id === agyModel) && (
-                      <option value={agyModel}>{agyModel} (indisponível)</option>
-                    )}
                   </select>
                   {agyModelGone && (
                     <p
@@ -841,9 +854,6 @@ export function SettingsScreen({
                         {m.label}
                       </option>
                     ))}
-                    {codexModel && !CODEX_MODELS.some((m) => m.id === codexModel) && (
-                      <option value={codexModel}>{codexModel}</option>
-                    )}
                   </select>
                   <small id="k-codex-model-hint" className="text-xs font-normal text-[var(--k-ink-muted)]">
                     Deixe no padrão da conta para evitar falhas quando os modelos mudarem

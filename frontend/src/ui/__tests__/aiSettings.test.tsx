@@ -653,7 +653,11 @@ describe("Validação Fase 1 (Claude)", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^Claude/ }));
     const select = screen.getByLabelText("Modelo do Claude");
     const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
-    expect(labels).toEqual(["Haiku — mais leve, padrão", "Sonnet", "Opus"]);
+    expect(labels).toEqual([
+      "Claude Haiku · econômico (recomendado)",
+      "Claude Sonnet · equilibrado",
+      "Claude Opus · mais forte",
+    ]);
     expect(select).toHaveAccessibleDescription("Haiku gasta menos cota; Opus, mais");
   });
 
