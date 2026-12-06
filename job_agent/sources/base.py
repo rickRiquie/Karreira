@@ -152,7 +152,7 @@ def http_get_text(
         raise SourceFetchError(str(exc)) from exc
 
     req_headers = {
-        "User-Agent": "Karreira/1.0 (+https://github.com/local/karreira)",
+        "User-Agent": "Karreira/1.0 (+https://github.com/rickRiquie/Karreira)",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     }
     if headers:
@@ -176,7 +176,7 @@ def http_get_json(
 ) -> Any:
     """Realiza GET HTTP retornando JSON decodificado."""
     req_headers = {
-        "User-Agent": "Karreira/1.0 (+https://github.com/local/karreira)",
+        "User-Agent": "Karreira/1.0 (+https://github.com/rickRiquie/Karreira)",
         "Accept": "application/json",
     }
     if headers:

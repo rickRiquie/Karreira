@@ -151,7 +151,7 @@ def redact_provider_message(text: Any, *secrets: str, max_len: int = 500) -> str
     clean = _TOKEN_RE.sub("[token]", clean)
     home = os.path.expanduser("~")
     if home and home not in ("/", "~") and len(home) > 1:
-        # Só troca o home inteiro (seguido de "/" ou fim de palavra): /home/rickzz não vira ~z.
+        # Só troca o home inteiro (seguido de "/" ou fim de palavra): /home/anaz não vira ~z.
         clean = re.sub(re.escape(home.rstrip("/")) + r"(?=/|\b|$)(?![\w.-])", "~", clean)
     clean = redact_secrets(clean, *secrets)
     return " ".join(clean.split())[:max_len]

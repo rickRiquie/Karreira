@@ -216,7 +216,7 @@ Para buscar vagas todo dia útil às 8h30, adicione ao `crontab -e`:
 O Karreira lida com o seu currículo e com chaves de API, então a segurança foi tratada como requisito, com testes automatizados para cada proteção:
 
 - **Painel só local por padrão** (`127.0.0.1`), com validação de `Host` contra DNS rebinding e de `Origin` e `Sec-Fetch-Site`, além de um header obrigatório contra CSRF. Os headers de segurança incluem CSP restritiva, `X-Frame-Options` e `nosniff`.
-- **Modo remoto protegido** (`--host 0.0.0.0 --allow-remote`): exige um token de acesso gerado a cada execução e exibido no terminal. Ao abrir o link, o token vira um cookie `HttpOnly` + `SameSite=Strict` e sai da URL. O tráfego é HTTP sem TLS, então use apenas em rede confiável.
+- **Modo remoto protegido** (`--host 0.0.0.0 --allow-remote`): exige um token de acesso gerado a cada execução e exibido no terminal. Ao abrir o link, o token vira um cookie `HttpOnly` + `SameSite=Strict` e sai da URL. O tráfego é HTTP sem TLS, então use apenas em rede confiável ou atrás de um proxy HTTPS.
 - **Segredos protegidos:** `.env`, banco e perfil são gravados de forma atômica com permissão `0600`. Na interface, as chaves aparecem mascaradas, e valores com quebras de linha ou caracteres invisíveis são rejeitados.
 - **HTTP de saída seguro:** proteção contra SSRF, inclusive por DNS (verifica o IP realmente conectado), limite de tamanho de resposta e credenciais nunca reenviadas em redirects para outro host.
 - **Dados externos tratados como não confiáveis:** SQL parametrizado, apenas URLs `http(s)`, proteção contra *prompt injection* e validação da resposta da IA. As exportações também são protegidas: o Markdown sai escapado e o CSV, sem fórmulas executáveis.
@@ -284,7 +284,7 @@ Karreira/
 
 ## Aviso
 
-O Karreira consulta apenas páginas e APIs públicas, com um volume pequeno de requisições. Respeite os termos de uso de cada portal e use a ferramenta para fins pessoais. O projeto não tem vínculo com nenhum dos portais citados.
+O Karreira consulta apenas páginas e APIs públicas, com um volume pequeno de requisições. Respeite os termos de uso de cada portal e use a ferramenta para fins pessoais e em baixo volume. Alguns portais, como o LinkedIn, proíbem coleta automatizada nos termos de uso: desligue as fontes que não quiser usar na aba **Perfil**. O projeto não tem vínculo com nenhum dos portais citados.
 
 ## Licença
 
