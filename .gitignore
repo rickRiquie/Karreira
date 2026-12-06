@@ -34,3 +34,7 @@ frontend/dist/
 data/*
 !data/.gitkeep
 /*.docx
+
+# Notas internas de planejamento e ferramentas de design (ficam só locais)
+.impeccable/
+docs/superpowers/
