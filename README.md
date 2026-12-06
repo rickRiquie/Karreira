@@ -2,13 +2,14 @@
 
 # Karreira
 
-**Agente que busca, filtra e avalia vagas de tecnologia por você, do estágio ao sênior, com análise de aderência via Gemini e um painel web local.**
+**Agente que busca, filtra e avalia vagas de tecnologia por você, do estágio ao sênior, com análise de aderência por IA opcional (Gemini, Claude ou Codex) e um painel web local.**
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias%20Python-0-success)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
-![Gemini](https://img.shields.io/badge/Gemini%20API-opcional-8E75B2?logo=googlegemini&logoColor=white)
-![Testes](https://img.shields.io/badge/testes-127%20passando-brightgreen)
+![IA](https://img.shields.io/badge/IA-opcional-8E75B2)
+![Testes](https://img.shields.io/badge/testes-517%20Python%20%2B%20270%20front--end-brightgreen)
+![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-blue)
 
 </div>
 
@@ -21,7 +22,7 @@ Procurar vaga significa abrir os mesmos portais todos os dias, descartar dezenas
 3. **Pontua** cada vaga de 0 a 100, aponta pontos fortes, lacunas, dicas de currículo e escreve uma mensagem pronta para o recrutador.
 4. **Organiza** tudo num painel local para você acompanhar as candidaturas.
 
-O back-end é escrito **só com a biblioteca padrão do Python**: nada de `pip install`.
+O back-end é escrito **só com a biblioteca padrão do Python**: nada de `pip install`. Tudo o que é essencial funciona **100% offline**; a IA é só um aprofundamento opcional.
 
 ## Sumário
 
@@ -34,6 +35,7 @@ O back-end é escrito **só com a biblioteca padrão do Python**: nada de `pip i
 - [Segurança](#segurança)
 - [Desenvolvimento](#desenvolvimento)
 - [Estrutura do projeto](#estrutura-do-projeto)
+- [Licença](#licença)
 
 ## Funcionalidades
 
@@ -45,6 +47,7 @@ O back-end é escrito **só com a biblioteca padrão do Python**: nada de `pip i
 | **Gupy** | Portal público `portal.gupy.io` |
 | **ProgramaThor** | Listagem de vagas nos níveis escolhidos |
 | **Vagas.com.br** | Listagens pelos termos das suas trilhas e pela sua cidade |
+| **Catho, GeekHunter, 99jobs e Remotar** | Listagens públicas pelos termos das suas trilhas |
 | **GitHub** | Issues abertas nos repositórios de vagas da comunidade de cada trilha (ex.: [`backend-br/vagas`](https://github.com/backend-br/vagas), [`frontendbr/vagas`](https://github.com/frontendbr/vagas), [`qa-brasil/vagas`](https://github.com/qa-brasil/vagas)) |
 | **Busca web com Gemini** | Google Search Grounding (opcional, exige chave) |
 | **Cadastro manual** | Cole no painel qualquer vaga (LinkedIn, Indeed...) e receba a análise na hora |
@@ -66,13 +69,21 @@ As buscas são montadas a partir do seu perfil (trilhas, níveis e cidades), com
 - **Com IA** (opcional): score de 0 a 100 com rubrica rigorosa, **resumo**, **pontos fortes**, **lacunas**, **dicas para adaptar o currículo** e **mensagem para o recrutador**. Escolha o provedor em **Ajustes** (ou `AI_PROVIDER` no `.env`):
   - **Gemini API** com a sua [chave do AI Studio](https://aistudio.google.com/apikey) (há cota gratuita). É o único que faz a busca web de vagas (Glassdoor & Indeed).
   - **Claude pela sua assinatura** (Pro/Max): usa o Claude Code instalado e logado na sua máquina (`claude auth login`). O Karreira roda `claude -p` sem nenhuma ferramenta (`--tools ""`), em modo seguro (`--safe-mode`), sem salvar a conversa e em uma pasta temporária vazia; o texto da vaga vai só pela entrada padrão. O currículo e as vagas vão para a Anthropic pela sua conta, e as análises gastam a cota da assinatura, por isso cada busca analisa no máximo `AI_CLI_MAX_ANALYSES_PER_RUN` vagas (padrão 5) com nota local a partir de `AI_CLI_MIN_LOCAL_SCORE` (padrão 50). Se a cota acabar, a IA fica pausada por 1 hora e as vagas continuam com a nota local.
-  - Codex e Gemini CLI: em breve.
+  - **Gemini pela sua assinatura** (CLI `agy`) e **Codex pela sua assinatura do ChatGPT** (Codex CLI): mesmas regras de segurança e de cota do Claude. A lista de modelos do Gemini vem da sua conta.
+  - O valor inicial é sempre o modelo mais econômico de cada provedor (Claude Haiku, Gemini 4 Hydrogen Low, GPT-5.4 Mini); se um modelo sair da sua conta, o Karreira troca pelo mais econômico disponível e avisa uma vez.
 - Se a IA falhar (sem login, sem cota, tempo esgotado ou resposta inválida), a vaga continua com a análise local e a busca termina normalmente.
 - A descrição da vaga é tratada como dado não confiável, com proteção contra *prompt injection*.
 
+### Currículo e candidatura
+
+- **Importar currículo (PDF ou Word) sem IA:** lê o texto localmente e preenche perfil, experiências, formação, certificações, idiomas e trilhas sugeridas. PDFs digitais usam o `pdftotext` (Poppler) quando instalado; PDFs escaneados usam OCR offline com `tesseract`. Sem essas ferramentas, um leitor em Python puro assume.
+- **Currículo pronto para ATS:** exporta em Word e PDF, com análise de palavras-chave por vaga que nunca inventa competências que você não tem.
+- **Pacote de candidatura por vaga:** currículo ajustado, mensagem, respostas e checklist. Funciona offline; com IA, tudo o que ela escreve passa por um verificador de fatos e volta ao texto local se inventar algo.
+- **Sinais de alerta e estimativa salarial:** trechos da vaga que merecem atenção (sempre com a citação literal) e uma faixa salarial com a fonte explicada.
+
 ### Painel web local
 
-Painel em React + TypeScript + Tailwind com busca e filtros, detalhes da vaga, análise com IA sob demanda, anotações, histórico de execuções e acompanhamento por status: `nova` → `salva` → `aplicada` → `entrevista` (ou `ignorada`). Exporta relatórios em **Markdown** e **CSV**.
+Painel em React + TypeScript + Tailwind com busca e filtros, detalhes da vaga, análise com IA sob demanda, anotações, histórico de execuções e acompanhamento por status: `nova` → `salva` → `aplicada` → `entrevista` (ou `ignorada`). Uma busca em andamento pode ser cancelada a qualquer momento, sem perder o que já foi coletado. Exporta relatórios em **Markdown** e **CSV**.
 
 ## Trilhas
 
@@ -114,6 +125,8 @@ Cada execução respeita o limite `MAX_AI_ANALYSES_PER_RUN` (Gemini API) ou `AI_
 ## Início rápido
 
 **Requisito:** Python 3.11 ou superior. O Node.js só é necessário se você quiser alterar o front-end, porque o build já vem incluído.
+
+**Opcional, para ler qualquer PDF de currículo:** `sudo apt install poppler-utils tesseract-ocr tesseract-ocr-por` (no macOS, `brew install poppler tesseract tesseract-lang`).
 
 ```bash
 git clone https://github.com/rickRiquie/Karreira.git
@@ -208,7 +221,7 @@ O Karreira lida com o seu currículo e com chaves de API, então a segurança fo
 - **HTTP de saída seguro:** proteção contra SSRF, inclusive por DNS (verifica o IP realmente conectado), limite de tamanho de resposta e credenciais nunca reenviadas em redirects para outro host.
 - **Dados externos tratados como não confiáveis:** SQL parametrizado, apenas URLs `http(s)`, proteção contra *prompt injection* e validação da resposta da IA. As exportações também são protegidas: o Markdown sai escapado e o CSV, sem fórmulas executáveis.
 
-Encontrou uma vulnerabilidade? Abra uma issue sem detalhes de exploração e peça um contato privado.
+Encontrou uma vulnerabilidade? Veja como reportar em [SECURITY.md](SECURITY.md).
 
 ## Desenvolvimento
 
@@ -254,12 +267,15 @@ Karreira/
 │   ├── profile_prefs.py    # preferências do perfil com padrões e migração
 │   ├── search_plan.py      # termos e limites de busca derivados do perfil
 │   ├── gemini_client.py    # cliente REST da Gemini API
-│   ├── ai_providers/       # provedores de IA (Gemini API, Claude pela assinatura) e execução segura de CLI
+│   ├── ai_providers/       # provedores de IA (Gemini API, Gemini/Claude/Codex pela assinatura) e execução segura de CLI
+│   ├── resume_import.py    # leitura local de currículo (DOCX, PDF, OCR)
+│   ├── ats_analyzer.py     # análise ATS e currículo por vaga
+│   ├── application_kit.py  # pacote de candidatura com verificador de fatos
 │   ├── http_security.py    # HTTP de saída com proteção contra SSRF
 │   ├── db.py               # SQLite (WAL) e deduplicação
 │   ├── exporter.py         # Markdown e CSV
 │   ├── config.py           # .env, perfil e validações
-│   ├── sources/            # LinkedIn, Gupy, ProgramaThor, Vagas.com, GitHub, Gemini
+│   ├── sources/            # LinkedIn, Gupy, ProgramaThor, Vagas.com, Catho, GeekHunter, 99jobs, Remotar, GitHub, Gemini
 │   └── web/                # servidor HTTP e build do painel
 ├── frontend/               # código-fonte do painel (React + Vite)
 ├── tests/                  # testes unitários, de integração e de segurança
@@ -268,4 +284,8 @@ Karreira/
 
 ## Aviso
 
-O Karreira consulta apenas páginas e APIs públicas, com um volume pequeno de requisições. Respeite os termos de uso de cada portal e use a ferramenta para fins pessoais.
+O Karreira consulta apenas páginas e APIs públicas, com um volume pequeno de requisições. Respeite os termos de uso de cada portal e use a ferramenta para fins pessoais. O projeto não tem vínculo com nenhum dos portais citados.
+
+## Licença
+
+Distribuído sob a licença MIT. Veja [LICENSE](LICENSE).

@@ -5,9 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "karreira"
 version = "1.0.0"
-description = "Karreira — Agente autônomo em Python para busca, filtragem e análise de vagas com Gemini API e painel web local."
+description = "Karreira — Agente autônomo em Python para busca, filtragem e análise de vagas com IA opcional (Gemini, Claude ou Codex) e painel web local."
 readme = "README.md"
 requires-python = ">=3.11"
+license = { text = "MIT" }
 dependencies = []
 
 [project.scripts]
