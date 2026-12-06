@@ -125,7 +125,7 @@ Cada execução respeita o limite `MAX_AI_ANALYSES_PER_RUN` (Gemini API) ou `AI_
 
 - **Zero dependências no Python.** O back-end usa só a biblioteca padrão (HTTP, SQLite, XML, zip). Quem clona não precisa de `pip install`, e não existe dependência de terceiros para atualizar ou auditar.
 - **Local-first.** Currículo, perfil e vagas ficam num SQLite na sua máquina. Não tem cadastro, servidor na nuvem nem telemetria.
-- **IA como opcional, não como base.** Filtro, pontuação, leitura de currículo e pacote de candidatura funcionam sem IA. A IA aprofunda a análise, mas o que ela escreve passa por um verificador de fatos e nunca bloqueia o fluxo.
+- **IA como opcional, não como base.** Filtro, pontuação, leitura de currículo e pacote de candidatura funcionam sem IA. A IA aprofunda a análise e nunca bloqueia o fluxo; no pacote de candidatura, o que ela escreve passa por um verificador de fatos.
 - **Filtros determinísticos e declarativos.** Cada área é um JSON com tecnologias, pesos e cargos aceitos. Dá para criar uma área nova sem mexer em Python, e o resultado é previsível e testável.
 - **Segurança tratada como requisito.** Mesmo rodando só no `localhost`, o painel se protege de CSRF, DNS rebinding e SSRF, e cada proteção tem teste automatizado.
 
