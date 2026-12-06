@@ -172,7 +172,7 @@ Define quem você é e o que procura. Também pode ser editado na aba **Perfil**
 
 ### Variáveis de ambiente (`.env`)
 
-A forma mais simples é usar a aba **Configurações** do painel, que testa a conexão e grava o `.env` com permissão `0600`. Pelo terminal:
+A forma mais simples é usar a aba **Ajustes** do painel, que testa a conexão e grava o `.env` com permissão `0600`. Pelo terminal:
 
 ```bash
 cp .env.example .env
@@ -184,8 +184,10 @@ cp .env.example .env
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Modelo usado. Se ele estiver indisponível, outros são tentados automaticamente |
 | `GITHUB_TOKEN` | (vazio) | Opcional: aumenta o limite de requisições na API do GitHub |
 | `MAX_AI_ANALYSES_PER_RUN` | `12` | Máximo de vagas analisadas pela Gemini API por execução |
-| `AI_PROVIDER` | (vazio) | `local`, `gemini_api` ou `claude_cli`. Vazio: `gemini_api` se houver chave, senão `local` |
+| `AI_PROVIDER` | (vazio) | `local`, `gemini_api`, `agy_cli` (Gemini pela assinatura), `claude_cli` ou `codex_cli`. Vazio: `gemini_api` se houver chave, senão `local` |
 | `CLAUDE_MODEL` | `haiku` | Modelo do Claude: `haiku`, `sonnet` ou `opus` |
+| `AGY_MODEL` | `gemini-4-hydrogen-low` | Modelo do Gemini pela assinatura (a lista da sua conta aparece em **Ajustes**) |
+| `CODEX_MODEL` | `gpt-5.4-mini` | Modelo do Codex |
 | `AI_CLI_MAX_ANALYSES_PER_RUN` | `5` | Máximo de vagas analisadas pela assinatura por busca (1 a 20) |
 | `AI_CLI_MIN_LOCAL_SCORE` | `50` | Nota local mínima para a vaga ir para a IA da assinatura |
 | `JOB_AGENT_HOST` / `JOB_AGENT_PORT` | `127.0.0.1` / `8765` | Endereço do painel |
@@ -284,7 +286,7 @@ Karreira/
 
 ## Aviso
 
-O Karreira consulta apenas páginas e APIs públicas, com um volume pequeno de requisições. Respeite os termos de uso de cada portal e use a ferramenta para fins pessoais e em baixo volume. Alguns portais, como o LinkedIn, proíbem coleta automatizada nos termos de uso: desligue as fontes que não quiser usar na aba **Perfil**. O projeto não tem vínculo com nenhum dos portais citados.
+O Karreira consulta apenas páginas e APIs públicas, com um volume pequeno de requisições. Respeite os termos de uso de cada portal e use a ferramenta para fins pessoais e em baixo volume. Alguns portais, como o LinkedIn, proíbem coleta automatizada nos termos de uso: desligue as fontes que não quiser usar em **Radar → Fontes da próxima busca**. O projeto não tem vínculo com nenhum dos portais citados.
 
 ## Licença
 
