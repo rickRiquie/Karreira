@@ -29,6 +29,7 @@ O back-end é escrito **só com a biblioteca padrão do Python**: nada de `pip i
 - [Funcionalidades](#funcionalidades)
 - [Trilhas](#trilhas)
 - [Como funciona](#como-funciona)
+- [Decisões de projeto](#decisões-de-projeto)
 - [Início rápido](#início-rápido)
 - [Configuração](#configuração)
 - [Uso pela linha de comando](#uso-pela-linha-de-comando)
@@ -66,13 +67,11 @@ As buscas são montadas a partir do seu perfil (trilhas, níveis e cidades), com
 ### Análise de aderência
 
 - **Sem chave de API:** pontuação heurística instantânea e offline. Ponto forte é uma tecnologia que a vaga pede e que está no seu perfil; lacuna é uma que a vaga pede e você ainda não tem.
-- **Com IA** (opcional): score de 0 a 100 com rubrica rigorosa, **resumo**, **pontos fortes**, **lacunas**, **dicas para adaptar o currículo** e **mensagem para o recrutador**. Escolha o provedor em **Ajustes** (ou `AI_PROVIDER` no `.env`):
-  - **Gemini API** com a sua [chave do AI Studio](https://aistudio.google.com/apikey) (há cota gratuita). É o único que faz a busca web de vagas (Glassdoor & Indeed).
-  - **Claude pela sua assinatura** (Pro/Max): usa o Claude Code instalado e logado na sua máquina (`claude auth login`). O Karreira roda `claude -p` sem nenhuma ferramenta (`--tools ""`), em modo seguro (`--safe-mode`), sem salvar a conversa e em uma pasta temporária vazia; o texto da vaga vai só pela entrada padrão. O currículo e as vagas vão para a Anthropic pela sua conta, e as análises gastam a cota da assinatura, por isso cada busca analisa no máximo `AI_CLI_MAX_ANALYSES_PER_RUN` vagas (padrão 5) com nota local a partir de `AI_CLI_MIN_LOCAL_SCORE` (padrão 50). Se a cota acabar, a IA fica pausada por 1 hora e as vagas continuam com a nota local.
-  - **Gemini pela sua assinatura** (CLI `agy`) e **Codex pela sua assinatura do ChatGPT** (Codex CLI): mesmas regras de segurança e de cota do Claude. A lista de modelos do Gemini vem da sua conta.
-  - O valor inicial é sempre o modelo mais econômico de cada provedor (Claude Haiku, Gemini 4 Hydrogen Low, GPT-5.4 Mini); se um modelo sair da sua conta, o Karreira troca pelo mais econômico disponível e avisa uma vez.
-- Se a IA falhar (sem login, sem cota, tempo esgotado ou resposta inválida), a vaga continua com a análise local e a busca termina normalmente.
-- A descrição da vaga é tratada como dado não confiável, com proteção contra *prompt injection*.
+- **Com IA (opcional):** nota de 0 a 100, resumo, pontos fortes, lacunas, dicas de currículo e uma mensagem para o recrutador. Dá para usar:
+  - a **Gemini API**, com a sua [chave do AI Studio](https://aistudio.google.com/apikey) (tem cota gratuita e é a única que faz busca web de vagas);
+  - ou a **assinatura que você já paga**: Claude (Claude Code), Gemini (CLI `agy`) ou ChatGPT (Codex CLI). O Karreira chama a CLI sem ferramentas, numa pasta temporária vazia, e limita quantas vagas vão para a IA em cada busca para não gastar a sua cota.
+- O modelo padrão é sempre o mais barato de cada provedor. Se a IA falhar ou a cota acabar, a vaga fica com a nota local e a busca termina normalmente.
+- O texto da vaga é tratado como dado não confiável (proteção contra *prompt injection*).
 
 ### Currículo e candidatura
 
@@ -121,6 +120,14 @@ flowchart LR
 ```
 
 Cada execução respeita o limite `MAX_AI_ANALYSES_PER_RUN` (Gemini API) ou `AI_CLI_MAX_ANALYSES_PER_RUN` (assinatura) para não estourar a cota, e prioriza as vagas com melhor pontuação heurística.
+
+## Decisões de projeto
+
+- **Zero dependências no Python.** O back-end usa só a biblioteca padrão (HTTP, SQLite, XML, zip). Quem clona não precisa de `pip install`, e não existe dependência de terceiros para atualizar ou auditar.
+- **Local-first.** Currículo, perfil e vagas ficam num SQLite na sua máquina. Não tem cadastro, servidor na nuvem nem telemetria.
+- **IA como opcional, não como base.** Filtro, pontuação, leitura de currículo e pacote de candidatura funcionam sem IA. A IA aprofunda a análise, mas o que ela escreve passa por um verificador de fatos e nunca bloqueia o fluxo.
+- **Filtros determinísticos e declarativos.** Cada área é um JSON com tecnologias, pesos e cargos aceitos. Dá para criar uma área nova sem mexer em Python, e o resultado é previsível e testável.
+- **Segurança tratada como requisito.** Mesmo rodando só no `localhost`, o painel se protege de CSRF, DNS rebinding e SSRF, e cada proteção tem teste automatizado.
 
 ## Início rápido
 
