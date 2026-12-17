@@ -472,12 +472,20 @@ class TestPrivacyAndExport(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         files = [*root.glob("job_agent/**/*.py"), *root.glob("tests/**/*.py"), *root.glob("tests/**/*.json")]
         files += [*root.glob("frontend/src/**/*.ts*"), root / "README.md"]
+
+        def _text(path: Path) -> str:
+            text = path.read_text(encoding="utf-8", errors="ignore").lower()
+            if path.name == "README.md":
+                # Crédito de autoria no rodapé é intencional (como no LICENSE); o resto continua vigiado.
+                text = "\n".join(line for line in text.splitlines() if "feito por" not in line)
+            return text
+
         leaks = [
             f"{path.relative_to(root)}: {needle}"
             for path in files
             if path.is_file()
             for needle in needles
-            if needle in path.read_text(encoding="utf-8", errors="ignore").lower()
+            if needle in _text(path)
         ]
         self.assertEqual(leaks, [], "Dados pessoais do perfil encontrados no código")
 

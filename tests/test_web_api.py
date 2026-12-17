@@ -953,10 +953,12 @@ class TestRedFlagsAPI(unittest.TestCase):
     def test_repost_uses_saved_history(self) -> None:
         import sqlite3
 
-        older, _ = self.db.upsert_job({"source": "manual", "title": "Dev Rust", "company": "Gama",
+        # Vaga antiga já salva (fora da janela de deduplicação entre portais), com outro link.
+        older, _ = self.db.upsert_job({"source": "manual", "title": "Rascunho", "company": "Gama",
                                        "url": "https://x.io/limpa-antiga"})
         with sqlite3.connect(self.db.db_path) as conn:
-            conn.execute("UPDATE jobs SET created_at = ? WHERE id = ?", ("2020-01-02T00:00:00+00:00", older))
+            conn.execute("UPDATE jobs SET title = 'Dev Rust', created_at = ? WHERE id = ?",
+                         ("2020-01-02T00:00:00+00:00", older))
         flags = {j["id"]: j["red_flags"] for j in self._jobs()["jobs"]}
         self.assertEqual([f["id"] for f in flags[self.clean_id]["items"]], ["possivel_republicacao"])
         self.assertIn("02/01/2020", flags[self.clean_id]["items"][0]["message"])

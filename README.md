@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/testes-517%20Python%20%2B%20270%20front--end-C8B08A?style=flat-square&labelColor=181816" alt="Testes" />
+  <img src="https://img.shields.io/badge/testes-538%20Python%20%2B%20270%20front--end-C8B08A?style=flat-square&labelColor=181816" alt="Testes" />
   <img src="https://img.shields.io/badge/IA-opcional-C8B08A?style=flat-square&labelColor=181816" alt="IA opcional" />
   <img src="https://img.shields.io/badge/licen%C3%A7a-MIT-C8B08A?style=flat-square&labelColor=181816" alt="Licença MIT" />
 </p>
@@ -276,7 +276,7 @@ Para buscar vagas todo dia útil às 8h30, adicione ao `crontab -e`:
 ### Desenvolvimento
 
 ```bash
-python3 -m unittest discover -s tests -v       # 517 testes do back-end
+python3 -m unittest discover -s tests -v       # 538 testes do back-end
 cd frontend && npm install && npm test          # 270 testes do front-end (Vitest)
 npm run dev                                     # front em modo dev (com python3 run.py web rodando)
 npm run build                                   # gera o build em job_agent/web/static/

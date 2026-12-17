@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
+import unicodedata
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -94,6 +96,72 @@ def compute_fingerprint(url: str, source: str, company: str, title: str) -> str:
         ttl = " ".join((title or "").lower().split())
         payload = f"meta:{src}|{comp}|{ttl}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+# ---------------------------------------------------------------- mesma vaga em portais diferentes
+
+# Janela em que a mesma empresa + mesmo cargo (+ mesma cidade) conta como a mesma vaga.
+CROSS_SOURCE_DEDUP_DAYS = 60
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_ANON_COMPANY_KEYS = frozenset({
+    "", "naoinformada", "naoinformado", "confidencial", "empresaconfidencial", "sigilosa",
+    "empresasigilosa", "anonima", "empresaanonima",
+})
+_TITLE_SYNONYMS = {
+    "jr": "junior", "sr": "senior", "pl": "pleno", "dev": "desenvolvedor", "desenvolvedora": "desenvolvedor",
+    "engenheira": "engenheiro", "analista": "analista", "estagiaria": "estagiario", "estagio": "estagiario",
+}
+# Palavras que os portais acrescentam ao título sem mudar a vaga.
+_TITLE_NOISE = frozenset({
+    "remoto", "remota", "hibrido", "hibrida", "presencial", "home", "office", "vaga", "oportunidade",
+    "urgente", "brasil", "de", "da", "do", "das", "dos", "em", "para", "e", "a", "o", "na", "no",
+})
+_COMPANY_NOISE = frozenset({"ltda", "sa", "me", "eireli", "inc", "llc", "ltd", "brasil", "br"})
+
+
+def _fold_tokens(value: Any) -> list[str]:
+    text = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode("ascii").lower()
+    return [tok for tok in _NON_ALNUM_RE.sub(" ", text).split() if tok]
+
+
+def job_identity_key(company: Any, title: Any) -> str:
+    """Chave "empresa|cargo" que ignora acento, hífen, sufixo societário e palavras de modalidade.
+
+    "Desenvolvedor Back-end Jr (Remoto)" na "Acme Tech Ltda." e "Desenvolvedor Backend Júnior"
+    na "ACME TECH" geram a mesma chave. Empresa anônima não gera chave (não dá para afirmar que é igual).
+    """
+    company_key = "".join(t for t in _fold_tokens(company) if t not in _COMPANY_NOISE and len(t) > 1)
+    if company_key in _ANON_COMPANY_KEYS:
+        return ""
+    title_tokens = [_TITLE_SYNONYMS.get(t, t) for t in _fold_tokens(title)]
+    title_key = "".join(t for t in title_tokens if t not in _TITLE_NOISE)
+    if not title_key:
+        return ""
+    return f"{company_key}|{title_key}"[:400]
+
+
+def _city_key(location: Any, modality: Any) -> str:
+    """Cidade da vaga para comparar portais; vazio quando remota ou sem cidade (combina com qualquer uma)."""
+    if str(modality or "").strip().lower() == "remoto":
+        return ""
+    first = re.split(r"[,/|()\-–]", str(location or ""), maxsplit=1)[0]
+    tokens = [t for t in _fold_tokens(first) if t not in ("brasil", "br")]
+    key = " ".join(tokens)
+    return "" if not key or key.startswith("remot") else key
+
+
+def _same_city(a_location: Any, a_modality: Any, b_location: Any, b_modality: Any) -> bool:
+    a = _city_key(a_location, a_modality)
+    b = _city_key(b_location, b_modality)
+    return not a or not b or a == b
+
+
+def _parse_iso(raw: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(raw or "").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _safe_json_loads(raw: str | None, default: Any) -> Any:
@@ -210,7 +278,8 @@ class JobDatabase:
                     updated_at TEXT NOT NULL,
                     track TEXT NOT NULL DEFAULT '',
                     position INTEGER NOT NULL DEFAULT 0,
-                    ai_salary_json TEXT NOT NULL DEFAULT ''
+                    ai_salary_json TEXT NOT NULL DEFAULT '',
+                    identity_key TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
@@ -244,6 +313,14 @@ class JobDatabase:
             conn.execute("ALTER TABLE jobs ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
         if "ai_salary_json" not in columns:
             conn.execute("ALTER TABLE jobs ADD COLUMN ai_salary_json TEXT NOT NULL DEFAULT ''")
+        if "identity_key" not in columns:
+            conn.execute("ALTER TABLE jobs ADD COLUMN identity_key TEXT NOT NULL DEFAULT ''")
+            rows = conn.execute("SELECT id, company, title FROM jobs").fetchall()
+            conn.executemany(
+                "UPDATE jobs SET identity_key = ? WHERE id = ?",
+                [(job_identity_key(r["company"], r["title"]), r["id"]) for r in rows],
+            )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_identity ON jobs(identity_key)")
         conn.execute("UPDATE jobs SET modality = 'hibrido' WHERE modality = 'hibrido_santos'")
         conn.execute("UPDATE jobs SET modality = 'presencial' WHERE modality = 'presencial_santos'")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_track ON jobs(track)")
@@ -302,11 +379,32 @@ class JobDatabase:
         if initial_status not in VALID_STATUSES:
             initial_status = "nova"
 
+        identity_key = job_identity_key(company, title)
+
         with self._connect() as conn:
             existing = conn.execute(
                 "SELECT id, analysis_source FROM jobs WHERE fingerprint = ?",
                 (fingerprint,),
             ).fetchone()
+
+            if existing is None and identity_key:
+                twin = self._find_cross_source_twin(conn, identity_key, location, modality)
+                if twin is not None:
+                    # Mesma vaga vinda de outro portal (ou republicada com outro link): mantém o registro
+                    # original, com status, notas e análise, e só completa o que estava faltando.
+                    conn.execute(
+                        """
+                        UPDATE jobs SET
+                            description = CASE WHEN length(?) > length(description) THEN ? ELSE description END,
+                            salary = CASE WHEN salary = '' THEN ? ELSE salary END,
+                            location = CASE WHEN location = '' THEN ? ELSE location END,
+                            published_at = CASE WHEN published_at = '' THEN ? ELSE published_at END,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (description, description, salary, location, published_at, now, twin),
+                    )
+                    return twin, False
 
             if existing is None:
                 cursor = conn.execute(
@@ -316,8 +414,9 @@ class JobDatabase:
                         modality, seniority, salary, description, tags_json,
                         match_score, analysis_source, ai_summary,
                         ai_strengths_json, ai_gaps_json, ai_cv_tips_json,
-                        ai_pitch, ai_salary_json, status, notes, published_at, created_at, updated_at, track
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ai_pitch, ai_salary_json, status, notes, published_at, created_at, updated_at, track,
+                        identity_key
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         fingerprint,
@@ -345,6 +444,7 @@ class JobDatabase:
                         now,
                         now,
                         track,
+                        identity_key,
                     ),
                 )
                 return int(cursor.lastrowid), True
@@ -453,6 +553,24 @@ class JobDatabase:
                     ),
                 )
             return job_id, False
+
+    @staticmethod
+    def _find_cross_source_twin(
+        conn: sqlite3.Connection, identity_key: str, location: str, modality: str
+    ) -> int | None:
+        """Vaga já salva com a mesma empresa + cargo, na mesma cidade, nos últimos CROSS_SOURCE_DEDUP_DAYS dias."""
+        cutoff = datetime.now(timezone.utc) - timedelta(days=CROSS_SOURCE_DEDUP_DAYS)
+        rows = conn.execute(
+            "SELECT id, location, modality, created_at FROM jobs WHERE identity_key = ? ORDER BY id ASC",
+            (identity_key,),
+        ).fetchall()
+        for row in rows:
+            created = _parse_iso(row["created_at"])
+            if created is not None and created < cutoff:
+                continue
+            if _same_city(row["location"], row["modality"], location, modality):
+                return int(row["id"])
+        return None
 
     def update_job_analysis(self, job_id: int, analysis: JobAnalysis) -> bool:
         """Atualiza campos de análise de compatibilidade para uma vaga existente."""
