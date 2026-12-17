@@ -79,7 +79,7 @@ class TestPdfWriter(unittest.TestCase):
             "São Paulo - SP",
             "candidato@exemplo.com",
             "+55 (13) 99999-0000",
-            "https://linkedin.com/in/candidato",
+            "linkedin.com/in/candidato",
             PROFILE["target_role"],
             "RESUMO",
             "COMPETÊNCIAS",

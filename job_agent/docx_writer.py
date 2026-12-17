@@ -11,6 +11,7 @@ import re
 import zipfile
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import unquote, urlsplit, urlunsplit
 from xml.sax.saxutils import escape
 
 from job_agent.filters import normalize_text
@@ -48,6 +49,8 @@ ROOT_RELS = (
     'Target="docProps/core.xml"/>'
     "</Relationships>"
 )
+_R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_HYPERLINK_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
 # Sem esta relação o Word ignora o styles.xml.
 DOCUMENT_RELS = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -57,6 +60,20 @@ DOCUMENT_RELS = (
     'Target="styles.xml"/>'
     "</Relationships>"
 )
+
+
+def document_rels(links: list[str] | tuple[str, ...] = ()) -> str:
+    """Relações do document.xml: estilos (rId1) e um link externo por endereço de contato (rIdL1...)."""
+    if not links:
+        return DOCUMENT_RELS
+    extra = "".join(
+        f'<Relationship Id="rIdL{i}" Type="{_HYPERLINK_REL}" '
+        f'Target="{clean_xml_text(url)}" TargetMode="External"/>'
+        for i, url in enumerate(links, start=1)
+    )
+    return DOCUMENT_RELS.replace("</Relationships>", extra + "</Relationships>")
+
+
 _FONTS = '<w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:eastAsia="Liberation Sans" w:cs="Arial"/>'
 STYLES = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -204,30 +221,104 @@ def default_cv_metadata(cv: dict[str, Any], name: str) -> CvMetadata:
     )
 
 
-def format_contact_line(contact: dict[str, Any] | None, location: str = "") -> str:
-    """Monta a linha de contato na ordem canônica: location, email, phone, linkedin, github, portfolio, extras."""
-    items: list[str] = []
+_LINK_CONTACT_KEYS = ("linkedin", "github", "portfolio")
+# Valor sem domínio (só o usuário) vira o endereço do perfil na rede certa.
+_PROFILE_PREFIX = {"linkedin": "linkedin.com/in/", "github": "github.com/"}
+_HANDLE_RE = re.compile(r"^@?[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
+_SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ContactItem:
+    """Um item da linha de contato: o texto impresso e, para links, o endereço clicável."""
+
+    text: str
+    url: str = ""
+
+
+def pretty_contact_link(key: str, value: Any) -> ContactItem | None:
+    """`https://www.linkedin.com/in/ana/` vira `linkedin.com/in/ana`, com o endereço completo no link."""
+    raw = _collapse_ws(value)
+    if not raw:
+        return None
+    prefix = _PROFILE_PREFIX.get(key.lower())
+    if prefix and _HANDLE_RE.match(raw):
+        raw = prefix + raw.lstrip("@")
+    candidate = raw if _SCHEME_RE.match(raw) else f"https://{raw}"
+    try:
+        parts = urlsplit(candidate)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return ContactItem(raw)
+    if parts.scheme.lower() not in ("http", "https") or "." not in host or " " in raw or parts.username:
+        return ContactItem(raw)
+    shown_host = host[4:] if host.startswith("www.") else host
+    path = unquote(parts.path).rstrip("/")
+    url = urlunsplit((parts.scheme.lower(), parts.netloc, parts.path or "/", parts.query, parts.fragment))
+    return ContactItem(f"{shown_host}{path}"[:120], url[:2048])
+
+
+def format_phone(value: Any) -> str:
+    """Telefone brasileiro só com dígitos ganha espaços e hífen; qualquer outro formato fica como veio."""
+    raw = _collapse_ws(value)
+    digits = re.sub(r"\D", "", raw)
+    if not raw or not re.fullmatch(r"\+?[\d\s().-]+", raw) or re.search(r"[\s().-]", raw.lstrip("+")):
+        return raw
+    if len(digits) in (12, 13) and digits.startswith("55"):
+        ddd, num = digits[2:4], digits[4:]
+        return f"+55 {ddd} {num[:-4]}-{num[-4:]}"
+    if len(digits) in (10, 11) and not raw.startswith("+"):
+        ddd, num = digits[:2], digits[2:]
+        return f"({ddd}) {num[:-4]}-{num[-4:]}"
+    return raw
+
+
+def contact_lines(contact: dict[str, Any] | None, location: str = "") -> list[list[ContactItem]]:
+    """Contato em até 2 linhas: local, e-mail e telefone; depois links (sem https://) e extras."""
     seen: set[str] = set()
+    first: list[ContactItem] = []
+    second: list[ContactItem] = []
 
-    def _add(val: Any) -> None:
-        clean = _collapse_ws(val)
-        if clean and clean.lower() not in seen:
-            seen.add(clean.lower())
-            items.append(clean)
+    def _add(target: list[ContactItem], item: ContactItem | None) -> None:
+        if item is None or not item.text:
+            return
+        key = item.text.lower()
+        if key not in seen:
+            seen.add(key)
+            target.append(item)
 
-    _add(location)
+    loc = _collapse_ws(location)
+    if loc:
+        _add(first, ContactItem(loc))
     if isinstance(contact, dict):
         lower_map: dict[str, str] = {}
         for k, v in contact.items():
-            if isinstance(k, str) and isinstance(v, (str, int, float)):
+            if isinstance(k, str) and isinstance(v, (str, int, float)) and not isinstance(v, bool):
                 lower_map.setdefault(k.lower(), str(v))
-        for key in _CANONICAL_CONTACT_ORDER:
+        email = _collapse_ws(lower_map.get("email"))
+        if email:
+            _add(first, ContactItem(email))
+        phone = format_phone(lower_map.get("phone"))
+        if phone:
+            _add(first, ContactItem(phone))
+        for key in _LINK_CONTACT_KEYS:
             if key in lower_map:
-                _add(lower_map[key])
+                _add(second, pretty_contact_link(key, lower_map[key]))
         for k, v in contact.items():
-            if isinstance(k, str) and k.lower() not in _CANONICAL_CONTACT_ORDER and isinstance(v, (str, int, float)):
-                _add(v)
-    return " · ".join(items)
+            if (
+                isinstance(k, str)
+                and k.lower() not in _CANONICAL_CONTACT_ORDER
+                and isinstance(v, (str, int, float))
+                and not isinstance(v, bool)
+            ):
+                clean = _collapse_ws(v)
+                _add(second, ContactItem(clean) if clean else None)
+    return [line for line in (first, second) if line]
+
+
+def format_contact_line(contact: dict[str, Any] | None, location: str = "") -> str:
+    """Linha de contato em texto simples, na ordem canônica: location, email, phone, links, extras."""
+    return " · ".join(item.text for line in contact_lines(contact, location) for item in line)
 
 
 def _pick_first_key(item: dict[str, Any], keys: tuple[str, ...], used: set[str]) -> str:
@@ -403,6 +494,21 @@ def build_core_xml(metadata: CvMetadata) -> str:
     )
 
 
+def _contact_paragraph(items: list[ContactItem], links: list[str], *, last: bool) -> str:
+    runs: list[str] = []
+    for idx, item in enumerate(items):
+        if idx:
+            runs.append('<w:r><w:t xml:space="preserve"> · </w:t></w:r>')
+        text = clean_xml_text(item.text)
+        if item.url:
+            links.append(item.url)
+            runs.append(f'<w:hyperlink r:id="rIdL{len(links)}"><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:hyperlink>')
+        else:
+            runs.append(f'<w:r><w:t xml:space="preserve">{text}</w:t></w:r>')
+    spacing = "" if last else '<w:spacing w:after="0"/>'
+    return f'<w:p><w:pPr><w:pStyle w:val="ContactLine"/>{spacing}</w:pPr>{"".join(runs)}</w:p>'
+
+
 def build_document_xml(
     cv: dict[str, Any],
     contact: dict[str, Any] | None,
@@ -410,10 +516,21 @@ def build_document_xml(
     *,
     location: str = "",
 ) -> str:
+    return _build_document(cv, contact, name, location=location)[0]
+
+
+def _build_document(
+    cv: dict[str, Any],
+    contact: dict[str, Any] | None,
+    name: str,
+    *,
+    location: str = "",
+) -> tuple[str, list[str]]:
     parts: list[str] = [_paragraph(name, "Title")]
-    contact_line = format_contact_line(contact, location=location)
-    if contact_line:
-        parts.append(_paragraph(contact_line, "ContactLine"))
+    links: list[str] = []
+    lines = contact_lines(contact, location=location)
+    for idx, line in enumerate(lines):
+        parts.append(_contact_paragraph(line, links, last=idx == len(lines) - 1))
     headline = field_text(cv.get("headline"))
     if headline.strip():
         parts.append(_paragraph(headline, "Subtitle"))
@@ -460,14 +577,14 @@ def build_document_xml(
     body = "".join(p for p in parts if p)
     xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        f'<w:document xmlns:w="{_W_NS}"><w:body>{body}'
+        f'<w:document xmlns:w="{_W_NS}" xmlns:r="{_R_NS}"><w:body>{body}'
         '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
         '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="0" w:footer="0" w:gutter="0"/>'
         "</w:sectPr></w:body></w:document>"
     )
     if len(xml.encode("utf-8")) > MAX_DOCUMENT_XML_BYTES:
         raise ValueError("O CV passa do limite de 256 KB.")
-    return xml
+    return xml, links
 
 
 def _zip_entry(zf: zipfile.ZipFile, name: str, data: str) -> None:
@@ -487,7 +604,7 @@ def build_cv_docx(
     metadata: CvMetadata | None = None,
 ) -> bytes:
     """Bytes do .docx do CV (1 coluna, ATS-safe, com docProps/core.xml determinístico)."""
-    document = build_document_xml(cv, contact, name, location=location)
+    document, links = _build_document(cv, contact, name, location=location)
     meta = metadata if metadata is not None else default_cv_metadata(cv, name)
     core_xml = build_core_xml(meta)
     buf = io.BytesIO()
@@ -496,7 +613,7 @@ def build_cv_docx(
         _zip_entry(zf, "_rels/.rels", ROOT_RELS)
         _zip_entry(zf, "docProps/core.xml", core_xml)
         _zip_entry(zf, "word/document.xml", document)
-        _zip_entry(zf, "word/_rels/document.xml.rels", DOCUMENT_RELS)
+        _zip_entry(zf, "word/_rels/document.xml.rels", document_rels(links))
         _zip_entry(zf, "word/styles.xml", STYLES)
     return buf.getvalue()
 

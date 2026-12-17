@@ -24,25 +24,85 @@ export interface CvPreviewData {
 }
 
 const CONTACT_ORDER = ["email", "phone", "linkedin", "github", "portfolio"] as const;
+const LINK_KEYS = ["linkedin", "github", "portfolio"] as const;
+const PROFILE_PREFIX: Record<string, string> = { linkedin: "linkedin.com/in/", github: "github.com/" };
+const HANDLE_RE = /^@?[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 
-/** Formata linha de contato na ordem canônica da spec §4.2: location, email, phone, linkedin, github, portfolio, extras. */
-export function formatContactLine(location: string, contact?: ProfileContact | null): string {
-  const parts: string[] = [];
-  if (location?.trim()) parts.push(location.trim());
-  if (contact && typeof contact === "object") {
-    const seen = new Set<string>();
-    for (const key of CONTACT_ORDER) {
-      seen.add(key);
-      const val = contact[key]?.trim();
-      if (val) parts.push(val);
+/** Mesmo formato do CV gerado: `https://www.linkedin.com/in/ana/` vira `linkedin.com/in/ana`. */
+export function prettyContactLink(key: string, value: string): string {
+  let raw = value.trim().replace(/\s+/g, " ");
+  if (!raw) return "";
+  const prefix = PROFILE_PREFIX[key.toLowerCase()];
+  if (prefix && HANDLE_RE.test(raw)) raw = prefix + raw.replace(/^@/, "");
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
+  let url: URL;
+  try {
+    url = new URL(candidate);
+  } catch {
+    return raw;
+  }
+  if (!["http:", "https:"].includes(url.protocol) || !url.hostname.includes(".") || raw.includes(" ") || url.username) {
+    return raw;
+  }
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  let path = url.pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    /* mantém codificado */
+  }
+  return `${host}${path.replace(/\/+$/, "")}`.slice(0, 120);
+}
+
+/** Telefone brasileiro só com dígitos ganha espaços e hífen; outro formato fica como veio. */
+export function formatPhone(value: string): string {
+  const raw = value.trim().replace(/\s+/g, " ");
+  if (!/^\+?\d+$/.test(raw)) return raw;
+  const digits = raw.replace(/\D/g, "");
+  if ((digits.length === 12 || digits.length === 13) && digits.startsWith("55")) {
+    const num = digits.slice(4);
+    return `+55 ${digits.slice(2, 4)} ${num.slice(0, -4)}-${num.slice(-4)}`;
+  }
+  if ((digits.length === 10 || digits.length === 11) && !raw.startsWith("+")) {
+    const num = digits.slice(2);
+    return `(${digits.slice(0, 2)}) ${num.slice(0, -4)}-${num.slice(-4)}`;
+  }
+  return raw;
+}
+
+/** Contato em até 2 linhas, como no CV: local, e-mail e telefone; depois links e extras. */
+export function contactLines(location: string, contact?: ProfileContact | null): string[][] {
+  const seen = new Set<string>();
+  const first: string[] = [];
+  const second: string[] = [];
+  const add = (target: string[], val: string) => {
+    if (val && !seen.has(val.toLowerCase())) {
+      seen.add(val.toLowerCase());
+      target.push(val);
     }
+  };
+  if (location?.trim()) add(first, location.trim());
+  if (contact && typeof contact === "object") {
+    const get = (key: string) => {
+      const raw = (contact as Record<string, unknown>)[key];
+      return typeof raw === "string" ? raw.trim() : "";
+    };
+    add(first, get("email"));
+    add(first, formatPhone(get("phone")));
+    for (const key of LINK_KEYS) add(second, prettyContactLink(key, get(key)));
     for (const [key, raw] of Object.entries(contact)) {
-      if (seen.has(key)) continue;
-      const val = typeof raw === "string" ? raw.trim() : "";
-      if (val) parts.push(val);
+      if ((CONTACT_ORDER as readonly string[]).includes(key)) continue;
+      add(second, typeof raw === "string" ? raw.trim() : "");
     }
   }
-  return parts.join(" · ");
+  return [first, second].filter((line) => line.length > 0);
+}
+
+/** Linha de contato em texto simples, na ordem canônica: location, email, phone, links, extras. */
+export function formatContactLine(location: string, contact?: ProfileContact | null): string {
+  return contactLines(location, contact)
+    .map((line) => line.join(" · "))
+    .join(" · ");
 }
 
 function cleanStr(v: unknown): string {
@@ -164,7 +224,7 @@ export function CvPreviewModal({
   const titleId = useId();
   const disabledReasonId = useId();
 
-  const contactLine = formatContactLine(data.location, data.contact);
+  const contactRows = contactLines(data.location, data.contact);
   const educationLines = (data.education || []).map(formatEducationEntry).filter(Boolean);
   const certLines = (data.certifications || []).map(formatCertificationEntry).filter(Boolean);
   const langEntries = Object.entries(data.languages || {}).filter(([k]) => k.trim());
@@ -242,11 +302,11 @@ export function CvPreviewModal({
                     {data.name.trim()}
                   </h3>
                 )}
-                {contactLine && (
-                  <p className="m-0 text-xs text-[var(--k-ink-2)] leading-relaxed break-words">
-                    {contactLine}
+                {contactRows.map((row) => (
+                  <p key={row.join("|")} className="m-0 text-xs text-[var(--k-ink-2)] leading-relaxed break-words">
+                    {row.join(" · ")}
                   </p>
-                )}
+                ))}
                 {data.headline.trim() && (
                   <p className="m-0 pt-1 text-sm font-bold text-[var(--k-ink)] break-words">
                     {data.headline.trim()}

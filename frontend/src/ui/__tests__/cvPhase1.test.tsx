@@ -8,6 +8,9 @@ import {
   CvPreviewModal,
   formatCertificationEntry,
   formatContactLine,
+  contactLines,
+  prettyContactLink,
+  formatPhone,
   formatEducationEntry,
 } from "../CvPreviewModal";
 import { ProfileScreen, validateContactFields } from "../ProfileScreen";
@@ -391,7 +394,20 @@ describe("CvPreviewModal e formatadores", () => {
         email: "a@b.com",
         extra: "valor",
       })
-    ).toBe("Santos - SP · a@b.com · https://github.com/a · valor");
+    ).toBe("Santos - SP · a@b.com · github.com/a · valor");
+    expect(
+      contactLines("Santos - SP", {
+        email: "a@b.com",
+        phone: "+5513999990000",
+        linkedin: "https://www.linkedin.com/in/ana-souza/",
+        github: "anaz",
+      })
+    ).toEqual([
+      ["Santos - SP", "a@b.com", "+55 13 99999-0000"],
+      ["linkedin.com/in/ana-souza", "github.com/anaz"],
+    ]);
+    expect(prettyContactLink("portfolio", "javascript:alert(1)")).toBe("javascript:alert(1)");
+    expect(formatPhone("+55 (13) 99999-0000")).toBe("+55 (13) 99999-0000");
 
     expect(
       formatEducationEntry({ course: "ADS", institution: "FATEC", period: "2022–2025", status: "Concluído" })

@@ -179,7 +179,7 @@ class TestDocxWriter(unittest.TestCase):
         # Ordem canônica de contato: location antes de email, email antes de phone, phone antes de linkedin
         self.assertLess(text.index("Santos - SP"), text.index("dev@exemplo.com"))
         self.assertLess(text.index("dev@exemplo.com"), text.index("+55 11 99999-0000"))
-        self.assertLess(text.index("+55 11 99999-0000"), text.index("https://linkedin.com/in/teste"))
+        self.assertLess(text.index("+55 11 99999-0000"), text.index("linkedin.com/in/teste"))
 
     def test_base_cv_filename_and_pdf_extension(self) -> None:
         self.assertEqual(base_cv_filename("João da Silva", "docx"), "CV-joao-da-silva.docx")

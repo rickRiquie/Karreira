@@ -17,7 +17,7 @@ from job_agent.docx_writer import (
     default_cv_metadata,
     field_text,
     format_certification_items,
-    format_contact_line,
+    contact_lines,
     format_education_items,
     format_language_entry,
 )
@@ -256,6 +256,7 @@ class _Block:
     continuation_indent_x: float = 0.0
     draw_rule: bool = False
     keep_with_next: bool = False
+    links: tuple[tuple[str, str], ...] = ()  # (texto impresso, endereço) que vira área clicável
 
 
 def _build_blocks(
@@ -282,6 +283,7 @@ def _build_blocks(
         rule: bool = False,
         keep_next: bool = False,
         uppercase: bool = False,
+        links: tuple[tuple[str, str], ...] = (),
     ) -> None:
         clean = sanitize_pdf_text(text)
         if not clean:
@@ -306,6 +308,7 @@ def _build_blocks(
                 continuation_indent_x=cont_indent,
                 draw_rule=rule,
                 keep_with_next=keep_next,
+                links=links,
             )
         )
 
@@ -337,9 +340,17 @@ def _build_blocks(
 
     _add("title", name, bold=True, size=18.0, leading=22.0, color=_COLOR_INK, after=4.0)
 
-    contact_line = format_contact_line(contact, location=location)
-    if contact_line:
-        _add("contact", contact_line, size=9.5, leading=13.0, color=_COLOR_CONTACT, after=6.0)
+    lines = contact_lines(contact, location=location)
+    for idx, line in enumerate(lines):
+        _add(
+            "contact",
+            " · ".join(item.text for item in line),
+            size=9.5,
+            leading=13.0,
+            color=_COLOR_CONTACT,
+            after=6.0 if idx == len(lines) - 1 else 0.0,
+            links=tuple((sanitize_pdf_text(item.text), item.url) for item in line if item.url),
+        )
 
     headline = field_text(cv.get("headline"))
     if headline.strip():
@@ -497,7 +508,16 @@ def _keep_group_height(blocks: list[_Block], start_idx: int, at_top: bool, usabl
 
 def _render_pages(blocks: list[_Block]) -> list[bytes]:
     """Pagina os blocos em A4 respeitando cadeia keep_with_next e MAX_PDF_PAGES."""
+    return _render_pages_with_links(blocks)[0]
+
+
+_LinkRect = tuple[float, float, float, float, str]
+
+
+def _render_pages_with_links(blocks: list[_Block]) -> tuple[list[bytes], list[list[_LinkRect]]]:
+    """Como _render_pages, mais as áreas clicáveis (x0, y0, x1, y1, endereço) de cada página."""
     pages: list[list[bytes]] = [[]]
+    page_links: list[list[_LinkRect]] = [[]]
     y = PAGE_HEIGHT - MARGIN_TOP
     at_top = True
     usable_height = PAGE_HEIGHT - MARGIN_TOP - MARGIN_BOTTOM
@@ -507,6 +527,7 @@ def _render_pages(blocks: list[_Block]) -> list[bytes]:
         if len(pages) >= MAX_PDF_PAGES:
             raise ValueError(f"O CV em PDF passa do limite de {MAX_PDF_PAGES} páginas.")
         pages.append([])
+        page_links.append([])
         y = PAGE_HEIGHT - MARGIN_TOP
         at_top = True
 
@@ -533,6 +554,14 @@ def _render_pages(blocks: list[_Block]) -> list[bytes]:
                 f"1 0 0 1 {x:.2f} {baseline_y:.2f} Tm "
             ).encode("ascii") + encode_pdf_literal(line) + b" Tj ET\n"
             pages[-1].append(cmd)
+            bold = block.font_name == "/F2"
+            for shown, url in block.links:
+                pos = line.find(shown)
+                if pos < 0 or not shown:
+                    continue
+                x0 = x + _measure_text_pt(line[:pos], block.font_size, bold)
+                x1 = x0 + _measure_text_pt(shown, block.font_size, bold)
+                page_links[-1].append((x0, baseline_y - 2.0, x1, baseline_y + block.font_size, url))
             y -= block.leading
             at_top = False
 
@@ -548,10 +577,21 @@ def _render_pages(blocks: list[_Block]) -> list[bytes]:
 
         y -= block.space_after
 
-    return [b"".join(cmds) for cmds in pages]
+    return [b"".join(cmds) for cmds in pages], page_links
 
 
-def _assemble_pdf(page_streams: list[bytes], metadata: CvMetadata) -> bytes:
+def _pdf_uri(url: str) -> bytes:
+    """Endereço como string literal PDF: só ASCII (o resto vira %XX) e parênteses/barras escapados."""
+    ascii_url = "".join(ch if 0x21 <= ord(ch) < 0x7F else "".join(f"%{b:02X}" for b in ch.encode("utf-8")) for ch in url)
+    escaped = ascii_url.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    return b"(" + escaped.encode("ascii") + b")"
+
+
+def _assemble_pdf(
+    page_streams: list[bytes],
+    metadata: CvMetadata,
+    page_links: list[list[_LinkRect]] | None = None,
+) -> bytes:
     """Monta arquivo PDF 1.4 válido com tabela xref exata e Info Dictionary UTF-16BE."""
     # Objetos fixos: 1=Catalog, 2=Pages, 3=Helvetica, 4=Helvetica-Bold
     objects: dict[int, bytes] = {
@@ -560,11 +600,21 @@ def _assemble_pdf(page_streams: list[bytes], metadata: CvMetadata) -> bytes:
     }
     page_ids: list[int] = []
     next_id = 5
-    for stream_bytes in page_streams:
+    for page_idx, stream_bytes in enumerate(page_streams):
         compressed = zlib.compress(stream_bytes, level=6)
         content_id = next_id
         page_id = next_id + 1
         next_id += 2
+        annot_ids: list[int] = []
+        links_here = page_links[page_idx] if page_links and page_idx < len(page_links) else []
+        for x0, y0, x1, y1, url in links_here:
+            objects[next_id] = (
+                f"<< /Type /Annot /Subtype /Link /Rect [{x0:.2f} {y0:.2f} {x1:.2f} {y1:.2f}] "
+                "/Border [0 0 0] /A << /S /URI /URI "
+            ).encode("ascii") + _pdf_uri(url) + b" >> >>"
+            annot_ids.append(next_id)
+            next_id += 1
+        annots = f" /Annots [{' '.join(f'{a} 0 R' for a in annot_ids)}]" if annot_ids else ""
         objects[content_id] = (
             f"<< /Length {len(compressed)} /Filter /FlateDecode >>\nstream\n".encode("ascii")
             + compressed
@@ -572,7 +622,7 @@ def _assemble_pdf(page_streams: list[bytes], metadata: CvMetadata) -> bytes:
         )
         objects[page_id] = (
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_WIDTH:.2f} {PAGE_HEIGHT:.2f}] "
-            f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content_id} 0 R >>"
+            f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content_id} 0 R{annots} >>"
         ).encode("ascii")
         page_ids.append(page_id)
 
@@ -631,6 +681,6 @@ def build_cv_pdf(
 ) -> bytes:
     """Gera bytes de um PDF 1.4 ATS-ready (1 coluna, A4, WinAnsiEncoding, FlateDecode)."""
     blocks = _build_blocks(cv, contact, name, location=location)
-    page_streams = _render_pages(blocks)
+    page_streams, page_links = _render_pages_with_links(blocks)
     meta = metadata if metadata is not None else default_cv_metadata(cv, name)
-    return _assemble_pdf(page_streams, meta)
+    return _assemble_pdf(page_streams, meta, page_links)
