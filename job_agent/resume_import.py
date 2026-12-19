@@ -49,6 +49,7 @@ MAX_PDF_STREAMS = 400
 MAX_PDF_STREAM_BYTES = 2 * 1024 * 1024
 MAX_PDF_TOTAL_BYTES = 10 * 1024 * 1024
 MAX_XML_DEPTH = 256
+MAX_CMAP_BYTES = 128 * 1024
 MAX_CMAP_RANGE = 4096
 MAX_CMAP_ENTRIES = 16_384
 MAX_CMAP_SRC_HEX = 8
@@ -331,14 +332,44 @@ def _hex_to_utf16(hex_str: str) -> str:
         return ""
 
 
+_CMAP_BFCHAR_PAIR_RE = re.compile(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>")
+_CMAP_RANGE_HEAD_RE = re.compile(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*([\[<])")
+_CMAP_HEX_RE = re.compile(r"<([0-9A-Fa-f]+)>")
+_HEX_CHARS = frozenset("0123456789abcdefABCDEF")
+
+
+def _iter_cmap_blocks(text: str, start_marker: str, end_marker: str):
+    """Itera blocos delimitados em tempo linear; para ao não encontrar o fim."""
+    pos = 0
+    start_len = len(start_marker)
+    end_len = len(end_marker)
+    text_len = len(text)
+    while pos < text_len:
+        start_idx = text.find(start_marker, pos)
+        if start_idx == -1:
+            break
+        after_start = start_idx + start_len
+        if after_start < text_len and (text[after_start].isalnum() or text[after_start] == "_"):
+            pos = after_start
+            continue
+        end_idx = text.find(end_marker, after_start)
+        if end_idx == -1:
+            break
+        yield text[after_start:end_idx]
+        pos = end_idx + end_len
+
+
 def _parse_cmap(stream_bytes: bytes) -> dict[bytes, str]:
-    """Lê tabelas beginbfchar / beginbfrange de um stream /ToUnicode com tetos anti-DoS."""
+    """Lê tabelas beginbfchar / beginbfrange de um stream /ToUnicode em tempo linear com tetos anti-DoS."""
+    if len(stream_bytes) > MAX_CMAP_BYTES:
+        stream_bytes = stream_bytes[:MAX_CMAP_BYTES]
     text = stream_bytes.decode("latin-1")
     cmap: dict[bytes, str] = {}
-    for block_m in re.finditer(r"beginbfchar\b(.*?)endbfchar", text, re.DOTALL):
-        for src_hex, dst_hex in re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", block_m.group(1)):
+    for block in _iter_cmap_blocks(text, "beginbfchar", "endbfchar"):
+        for pair_m in _CMAP_BFCHAR_PAIR_RE.finditer(block):
             if len(cmap) >= MAX_CMAP_ENTRIES:
                 return cmap
+            src_hex, dst_hex = pair_m.groups()
             if len(src_hex) > MAX_CMAP_SRC_HEX or len(dst_hex) > MAX_CMAP_DST_HEX:
                 continue
             src_padded = src_hex if len(src_hex) % 2 == 0 else "0" + src_hex
@@ -350,15 +381,31 @@ def _parse_cmap(stream_bytes: bytes) -> dict[bytes, str]:
             if src_bytes and dst_text:
                 cmap[src_bytes] = dst_text
 
-    range_pattern = re.compile(
-        r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:\[(.*?)\]|<([0-9A-Fa-f]+)>)",
-        re.DOTALL,
-    )
-    for block_m in re.finditer(r"beginbfrange\b(.*?)endbfrange", text, re.DOTALL):
-        for m in range_pattern.finditer(block_m.group(1)):
-            if len(cmap) >= MAX_CMAP_ENTRIES:
-                return cmap
-            s_hex, e_hex, arr_body, d_hex = m.groups()
+    for block in _iter_cmap_blocks(text, "beginbfrange", "endbfrange"):
+        pos = 0
+        block_len = len(block)
+        while pos < block_len and len(cmap) < MAX_CMAP_ENTRIES:
+            m = _CMAP_RANGE_HEAD_RE.search(block, pos)
+            if not m:
+                break
+            s_hex, e_hex, kind = m.groups()
+            if kind == "[":
+                close_idx = block.find("]", m.end())
+                if close_idx == -1:
+                    break
+                arr_body: str | None = block[m.end() : close_idx]
+                d_hex: str | None = None
+                pos = close_idx + 1
+            else:
+                close_idx = block.find(">", m.end())
+                if close_idx == -1:
+                    break
+                d_hex = block[m.end() : close_idx]
+                arr_body = None
+                pos = close_idx + 1
+                if not d_hex or not all(ch in _HEX_CHARS for ch in d_hex):
+                    continue
+
             if len(s_hex) > MAX_CMAP_SRC_HEX or len(e_hex) > MAX_CMAP_SRC_HEX:
                 continue
             s_pad = s_hex if len(s_hex) % 2 == 0 else "0" + s_hex
@@ -370,7 +417,7 @@ def _parse_cmap(stream_bytes: bytes) -> dict[bytes, str]:
             remaining = MAX_CMAP_ENTRIES - len(cmap)
             span = min(end - start + 1, remaining)
             if arr_body is not None:
-                items = re.findall(r"<([0-9A-Fa-f]+)>", arr_body)
+                items = _CMAP_HEX_RE.findall(arr_body)
                 for offset, item_hex in enumerate(items[: min(len(items), span)]):
                     if len(item_hex) > MAX_CMAP_DST_HEX:
                         continue

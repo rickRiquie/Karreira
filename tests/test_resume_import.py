@@ -1177,5 +1177,62 @@ class TestResumeImportSectionsExtraction(unittest.TestCase):
             self.assertEqual(p["certifications"][1].get("status"), "em andamento", label)
 
 
+class TestCmapLinearParsing(unittest.TestCase):
+    """Regressão anti-ReDoS no _parse_cmap: tempo linear sem perder CMaps legítimos."""
+
+    def test_valid_cmap_bfchar_and_bfrange_still_parse(self) -> None:
+        from job_agent.resume_import import _parse_cmap
+
+        valid_cmap = (
+            b"1 beginbfchar\n"
+            b"<0001> <0041>\n"
+            b"endbfchar\n"
+            b"2 beginbfrange\n"
+            b"<0010> <0012> <0042>\n"
+            b"<0020> <0021> [<0058> <0059>]\n"
+            b"endbfrange\n"
+        )
+        parsed = _parse_cmap(valid_cmap)
+        self.assertEqual(parsed[b"\x00\x01"], "A")
+        self.assertEqual(parsed[b"\x00\x10"], "B")
+        self.assertEqual(parsed[b"\x00\x11"], "C")
+        self.assertEqual(parsed[b"\x00\x12"], "D")
+        self.assertEqual(parsed[b"\x00\x20"], "X")
+        self.assertEqual(parsed[b"\x00\x21"], "Y")
+
+    def test_malicious_unterminated_cmap_runs_in_linear_time_and_respects_size_cap(self) -> None:
+        import time
+        import zlib
+        from job_agent.resume_import import MAX_CMAP_BYTES, _parse_cmap, extract_pdf_text_pure
+
+        # 1) PDF comprimido (~454 B) cujo stream /ToUnicode expande em beginbfchar sem endbfchar
+        cmap_no_end = b"beginbfchar " * 12_000
+        compressed = zlib.compress(cmap_no_end, level=9)
+        pdf = (
+            b"%PDF-1.4\n"
+            b"1 0 obj << /Type /Font /ToUnicode 2 0 R >> endobj\n"
+            b"2 0 obj << /Filter /FlateDecode /Length "
+            + str(len(compressed)).encode()
+            + b" >>\nstream\n"
+            + compressed
+            + b"\nendstream\nendobj\n%%EOF\n"
+        )
+        t0 = time.perf_counter()
+        extract_pdf_text_pure(pdf)
+        elapsed_pdf = time.perf_counter() - t0
+        self.assertLess(elapsed_pdf, 1.0, f"PDF malicioso demorou {elapsed_pdf:.3f}s")
+
+        # 2) beginbfrange sem endbfrange e com '[' sem ']' repetido
+        bfrange_no_bracket = b"beginbfrange " + (b"<0001><0002>[" * 12_000) + b" endbfrange"
+        t1 = time.perf_counter()
+        self.assertEqual(_parse_cmap(bfrange_no_bracket), {})
+        elapsed_range = time.perf_counter() - t1
+        self.assertLess(elapsed_range, 1.0, f"beginbfrange sem ']' demorou {elapsed_range:.3f}s")
+
+        # 3) Respeita teto MAX_CMAP_BYTES (entrada além do teto não é processada)
+        oversized = (b" " * (MAX_CMAP_BYTES + 64)) + b"beginbfchar <0001> <0041> endbfchar"
+        self.assertEqual(_parse_cmap(oversized), {})
+
+
 if __name__ == "__main__":
     unittest.main()
