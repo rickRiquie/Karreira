@@ -13,6 +13,7 @@ from pathlib import Path
 from job_agent.ai_providers.base import AIProviderError
 from job_agent.ai_providers.cli_runner import CLIResult, run_cli
 from job_agent.ai_providers.codex_cli import (
+    DISABLED_FEATURES,
     REQUIRED_FLAGS,
     CodexCLIProvider,
     classify_failure,
@@ -92,10 +93,33 @@ class TestCodexCLIProvider(unittest.TestCase):
         self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
         self.assertIn("--ephemeral", argv)
         self.assertIn("--skip-git-repo-check", argv)
+        self.assertIn("--ignore-user-config", argv)
         self.assertEqual(argv[argv.index("--output-schema") + 1], "{TMPDIR}/schema.json")
         self.assertIn('approval_policy="never"', argv)
         self.assertIn("mcp_servers={}", argv)
         self.assertIn('web_search="disabled"', argv)
+        disabled_in_argv = [
+            argv[idx + 1]
+            for idx, token in enumerate(argv[:-1])
+            if token == "--disable"
+        ]
+        self.assertEqual(disabled_in_argv, list(DISABLED_FEATURES))
+        for expected_feature in (
+            "shell_tool",
+            "unified_exec",
+            "apps",
+            "plugins",
+            "remote_plugin",
+            "browser_use",
+            "computer_use",
+            "hooks",
+            "image_generation",
+            "multi_agent",
+            "tool_suggest",
+            "view_image",
+            "goals",
+        ):
+            self.assertIn(expected_feature, disabled_in_argv)
         self.assertEqual(argv[argv.index("--model") + 1], "gpt-5.4-mini")
         self.assertEqual(argv[-1], "-")
 
@@ -178,10 +202,23 @@ class TestCodexCLIProvider(unittest.TestCase):
         st = CodexCLIProvider(which=lambda _n: None).status()
         self.assertEqual((st["state"], st["installed"]), ("not_installed", False))
 
-        # unavailable
+        # unavailable (sem todas as flags)
         p_unavail, _ = self._provider([CLIResult(0, "codex-cli 0.25.0", ""), CLIResult(0, "Usage: codex exec --json", "")])
         st = p_unavail.status()
         self.assertEqual((st["state"], st["installed"], st["version"]), ("unavailable", True, "0.25.0"))
+
+        # unavailable quando falta --ignore-user-config ou --disable (versão antiga do Codex)
+        self.assertIn("--ignore-user-config", REQUIRED_FLAGS)
+        self.assertIn("--disable", REQUIRED_FLAGS)
+        old_help = "Usage: codex exec --json --sandbox --ephemeral --skip-git-repo-check --output-schema --model"
+        p_old, _ = self._provider([CLIResult(0, "codex-cli 0.120.0", ""), CLIResult(0, old_help, "")])
+        st_old = p_old.status()
+        self.assertEqual((st_old["state"], st_old["installed"]), ("unavailable", True))
+        self.assertIn("Atualize o Codex", st_old["last_error"])
+
+        help_no_disable = old_help + " --ignore-user-config"
+        p_no_dis, _ = self._provider([CLIResult(0, "codex-cli 0.140.0", ""), CLIResult(0, help_no_disable, "")])
+        self.assertEqual(p_no_dis.status()["state"], "unavailable")
 
         # not_logged_in
         p_login, _ = self._provider(
@@ -236,7 +273,17 @@ class TestCodexCLIProvider(unittest.TestCase):
         self.assertEqual(classify_failure("429 rate_limit exceeded"), "rate_limited")
         self.assertEqual(classify_failure("Not logged in, run codex login"), "not_logged_in")
         self.assertEqual(classify_failure("model_not_found: gpt-99"), "config")
+        self.assertEqual(classify_failure("Error: Unknown feature flag: shell_tool"), "config")
         self.assertEqual(classify_failure("erro genérico"), "unknown")
+
+        # Feature desconhecida no --disable falha explicitamente (sem execução desprotegida)
+        p_unknown_feat, _ = self._provider(
+            [CLIResult(1, "", "Error: Unknown feature flag: view_image")]
+        )
+        with self.assertRaises(AIProviderError) as feat_ctx:
+            p_unknown_feat.evaluate_job(SAMPLE_JOB, SAMPLE_PROFILE)
+        self.assertEqual(feat_ctx.exception.kind, "config")
+        self.assertIn("isolamento", str(feat_ctx.exception))
 
         for result, expected_kind in (
             (_codex_ndjson(error_event={"type": "turn.failed", "error": {"message": "quota exceeded"}}, returncode=1), "quota"),

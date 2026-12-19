@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/testes-539%20Python%20%2B%20270%20front--end-C8B08A?style=flat-square&labelColor=181816" alt="Testes" />
+  <img src="https://img.shields.io/badge/testes-542%20Python%20%2B%20270%20front--end-C8B08A?style=flat-square&labelColor=181816" alt="Testes" />
   <img src="https://img.shields.io/badge/IA-opcional-C8B08A?style=flat-square&labelColor=181816" alt="IA opcional" />
   <img src="https://img.shields.io/badge/licen%C3%A7a-MIT-C8B08A?style=flat-square&labelColor=181816" alt="Licença MIT" />
 </p>
@@ -110,7 +110,7 @@ As buscas são montadas a partir do seu perfil (trilhas, níveis e cidades), com
 - **Sem IA:** pontuação heurística instantânea e offline. Ponto forte é uma tecnologia que a vaga pede e você tem; lacuna é uma que a vaga pede e você ainda não tem.
 - **Com IA (opcional):** nota de 0 a 100, resumo, pontos fortes, lacunas, dicas de currículo e uma mensagem para o recrutador. Funciona com:
   - a **Gemini API**, com a sua [chave do AI Studio](https://aistudio.google.com/apikey) (tem cota gratuita e é a única que faz busca web de vagas);
-  - ou a **assinatura que você já paga**: Claude (Claude Code), Gemini (CLI `agy`) ou ChatGPT (Codex CLI). A CLI roda sem ferramentas, numa pasta temporária vazia, e cada busca limita quantas vagas vão para a IA para não gastar a sua cota.
+  - ou a **assinatura que você já paga**: Claude (Claude Code), Gemini (CLI `agy`) ou ChatGPT (Codex CLI). A CLI roda numa pasta temporária vazia, configurada para bloquear terminal, busca web e ferramentas externas, e cada busca limita quantas vagas vão para a IA para não gastar a sua cota.
 - O modelo padrão é sempre o mais barato de cada provedor. Se a IA falhar ou a cota acabar, a vaga fica com a nota local e a busca termina normalmente.
 
 **Currículo e candidatura**
@@ -276,7 +276,7 @@ Para buscar vagas todo dia útil às 8h30, adicione ao `crontab -e`:
 ### Desenvolvimento
 
 ```bash
-python3 -m unittest discover -s tests -v       # 539 testes do back-end
+python3 -m unittest discover -s tests -v       # 542 testes do back-end
 cd frontend && npm install && npm test          # 270 testes do front-end (Vitest)
 npm run dev                                     # front em modo dev (com python3 run.py web rodando)
 npm run build                                   # gera o build em job_agent/web/static/

@@ -1,8 +1,11 @@
 """Adaptador do OpenAI Codex CLI (`codex exec`) usando o login da assinatura ChatGPT do usuário.
 
 Nunca lê ~/.codex: o status de login vem só de `codex login status` (sem extrair e-mail/org).
-Executa em modo `--sandbox read-only --ephemeral --skip-git-repo-check`, sem MCP e sem busca web,
-com `--output-schema` gravado em arquivo temporário 0o600 dentro do `tmpdir` e prompt via `stdin`.
+Executa com `--sandbox read-only --ephemeral --skip-git-repo-check --ignore-user-config`,
+`approval_policy="never"`, `mcp_servers={}`, `web_search="disabled"` e `--disable` para os
+recursos de execução/integração (`DISABLED_FEATURES`), removendo terminal, MCP, leitura de
+imagem e metas (na versão 0.174 do Codex resta apenas `request_user_input`). O `--output-schema`
+é gravado em arquivo temporário 0o600 dentro do `tmpdir` e o prompt vai apenas via `stdin`.
 """
 
 from __future__ import annotations
@@ -50,8 +53,25 @@ REQUIRED_FLAGS: tuple[str, ...] = (
     "--sandbox",
     "--ephemeral",
     "--skip-git-repo-check",
+    "--ignore-user-config",
+    "--disable",
     "--output-schema",
     "--model",
+)
+DISABLED_FEATURES: tuple[str, ...] = (
+    "shell_tool",
+    "unified_exec",
+    "apps",
+    "plugins",
+    "remote_plugin",
+    "browser_use",
+    "computer_use",
+    "hooks",
+    "image_generation",
+    "multi_agent",
+    "tool_suggest",
+    "view_image",
+    "goals",
 )
 _VERSION_RE = re.compile(r"\d+(?:\.\d+){1,3}")
 
@@ -82,6 +102,11 @@ _CONFIG_MARKERS = (
     "invalid model",
     "404",
 )
+_UNSUPPORTED_OPTION_MARKERS = (
+    "unknown feature flag",
+    "unexpected argument",
+    "unrecognized option",
+)
 
 EVALUATE_SYSTEM_SUFFIX = (
     "\n\nResponda somente com o objeto JSON pedido pelo schema, sem texto fora dele. "
@@ -98,6 +123,8 @@ def classify_failure(text: str) -> str:
         return "rate_limited"
     if any(m in lowered for m in _LOGIN_MARKERS):
         return "not_logged_in"
+    if any(m in lowered for m in _UNSUPPORTED_OPTION_MARKERS):
+        return "config"
     if any(m in lowered for m in _CONFIG_MARKERS):
         return "config"
     return "unknown"
@@ -146,7 +173,7 @@ class CodexCLIProvider:
         return path
 
     def build_argv(self, binary: str, model: str | None = None) -> list[str]:
-        """argv exato da seção 2.2: só texto nosso; o prompt vai pelo stdin (`-`)."""
+        """Monta o argv isolado do `codex exec`: só texto nosso; o prompt vai pelo stdin (`-`)."""
         chosen = self.model if model is None else (model if is_valid_optional_model_name(model) else "")
         argv = [
             binary,
@@ -156,6 +183,7 @@ class CodexCLIProvider:
             "read-only",
             "--ephemeral",
             "--skip-git-repo-check",
+            "--ignore-user-config",
             "--output-schema",
             "{TMPDIR}/schema.json",
             "-c",
@@ -165,6 +193,8 @@ class CodexCLIProvider:
             "-c",
             'web_search="disabled"',
         ]
+        for feature in DISABLED_FEATURES:
+            argv.extend(["--disable", feature])
         if chosen:
             argv.extend(["--model", chosen])
         argv.append("-")
@@ -203,6 +233,11 @@ class CodexCLIProvider:
 
     def _error(self, kind: str, detail: str) -> AIProviderError:
         safe = redact_provider_message(detail, max_len=200)
+        if any(m in (detail or "").lower() for m in _UNSUPPORTED_OPTION_MARKERS):
+            message = "Esta versão do Codex CLI não suporta as opções de isolamento necessárias. Atualize o Codex."
+            if safe:
+                message = f"{message} Detalhe: {safe}"
+            return AIProviderError(message, kind="config", provider=self.id)
         message = _FRIENDLY.get(kind, _FRIENDLY["unknown"])
         if safe and kind in ("unknown", "config"):
             message = f"{message} Detalhe: {safe}"
