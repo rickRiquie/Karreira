@@ -3,6 +3,8 @@
 .env.*
 !.env.example
 .*.tmp
+*.pem
+*.key
 
 # Banco de dados SQLite local e arquivos auxiliares
 data/*.db
@@ -34,9 +36,12 @@ frontend/dist/
 data/*
 !data/.gitkeep
 /*.docx
+/*.pdf
 
 # Notas internas de planejamento e ferramentas de design (ficam só locais)
 .impeccable/
 docs/superpowers/
 PRODUCT.md
 DESIGN.md
+.agents/
+.claude/
