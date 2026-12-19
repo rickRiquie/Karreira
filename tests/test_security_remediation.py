@@ -674,6 +674,26 @@ class TestAuditHardeningRemediation(_ServerMixin, unittest.TestCase):
         self.assertIn("javascript", js_headers.get("content-type", ""))
         self.assertIn("karreira_theme", js_body)
 
+    def test_panel_loads_fonts_locally_without_external_hosts(self) -> None:
+        import re
+        import urllib.request
+
+        host = {"Host": f"127.0.0.1:{self.port}"}
+        code, headers, html = self._http("GET", "/", host)
+        self.assertEqual(code, 200)
+        self.assertNotIn("http", headers.get("content-security-policy", "http"))
+        self.assertNotRegex(html, r"""(?:src|href)=["'](?:https?:)?//""")
+
+        css_path = re.search(r'href="(/static/assets/[^"]+\.css)"', html).group(1)
+        _, _, css = self._http("GET", css_path, host)
+        fonts = re.findall(r"url\([\"']?([^)\"']+\.woff2)", css)
+        self.assertEqual(len(fonts), 4)
+        for path in fonts:
+            self.assertTrue(path.startswith("/static/fonts/"), path)
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=5) as res:
+                self.assertEqual(res.headers.get("Content-Type"), "font/woff2")
+                self.assertEqual(res.read(4), b"wOF2")
+
     def test_search_deduplicates_and_rejects_unknown_sources(self) -> None:
         calls = {"n": 0}
 

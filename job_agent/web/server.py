@@ -105,8 +105,8 @@ AUTH_MAX_FAILURES = 15
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; "
     "script-src 'self'; "
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-    "font-src 'self' https://fonts.gstatic.com data:; "
+    "style-src 'self' 'unsafe-inline'; "
+    "font-src 'self'; "
     "img-src 'self' data:; "
     "connect-src 'self'; "
     "frame-ancestors 'none'; "
@@ -945,6 +945,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 ".png": "image/png",
                 ".webp": "image/webp",
                 ".ico": "image/x-icon",
+                ".woff2": "font/woff2",
             }
             ctype = explicit_types.get(ext)
             if not ctype:
