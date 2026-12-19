@@ -887,6 +887,32 @@ class TestWebAPI(unittest.TestCase):
         data = json.loads(raw)
         self.assertEqual(data, mock_payload)
 
+    def test_invalid_job_ids_never_return_500(self) -> None:
+        """IDs enormes (> int64 do SQLite), dígitos não-ASCII (², ٢) ou zero retornam 400/404, nunca 500."""
+        bad_ids = (
+            "9" * 30,
+            "9" * 5_000,  # acima do limite de dígitos que o int() do Python converte
+            str((1 << 63)),  # 1 acima do teto signed 64-bit do SQLite
+            "%C2%B2",  # '²' (passa em str.isdigit(), falha em int())
+            "%D9%A2",  # '٢' (dígito árabe não-ASCII)
+            "0",
+        )
+        for bad in bad_ids:
+            for method, path, payload in (
+                ("GET", f"/api/jobs/{bad}", None),
+                ("POST", f"/api/jobs/{bad}/analyze", {}),
+                ("PATCH", f"/api/jobs/{bad}", {"notes": "x"}),
+                ("DELETE", f"/api/jobs/{bad}", None),
+                ("GET", f"/api/jobs/{bad}/kit", None),
+                ("GET", f"/api/jobs/{bad}/ats", None),
+            ):
+                code, raw, _ = self._request(method, path, payload)
+                self.assertIn(
+                    code,
+                    (400, 404),
+                    f"{method} {path} devolveu {code} (esperado 400 ou 404): {raw}",
+                )
+
 
 class TestRedFlagsAPI(unittest.TestCase):
     """Contrato `red_flags` (Fase A, determinístico) em GET /api/jobs e GET /api/jobs/{id}."""

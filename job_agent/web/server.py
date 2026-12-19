@@ -173,20 +173,36 @@ def _collect_ai_settings_updates(body: dict[str, Any], updates: dict[str, str], 
 KIT_AI_MIN_INTERVAL_SECONDS = 30.0
 # Provedor indisponível (sem chamada real): não conta no intervalo anti-abuso.
 KIT_AI_UNCOUNTED_ERROR_KINDS = frozenset({"config", "not_installed", "not_logged_in"})
-_KIT_ROUTE_RE = re.compile(r"^/api/jobs/(\d{1,12})/(kit|kit\.md|kit\.docx|kit\.pdf)$")
-_ATS_ROUTE_RE = re.compile(r"^/api/jobs/(\d{1,12})/ats$")
+_MAX_SQLITE_INT = (1 << 63) - 1
+_MAX_JOB_ID_DIGITS = len(str(_MAX_SQLITE_INT))
+_KIT_ROUTE_RE = re.compile(r"^/api/jobs/([0-9]{1,12})/(kit|kit\.md|kit\.docx|kit\.pdf)$")
+_ATS_ROUTE_RE = re.compile(r"^/api/jobs/([0-9]{1,12})/ats$")
+
+
+def _parse_job_id(raw: str) -> int | None:
+    """Valida ID numérico ASCII inteiro positivo dentro do limite signed 64-bit do SQLite."""
+    # O teto de tamanho vem antes do int(): o Python recusa converter números com milhares de dígitos.
+    if not raw or len(raw) > _MAX_JOB_ID_DIGITS or not raw.isascii() or not raw.isdigit():
+        return None
+    value = int(raw)
+    if value <= 0 or value > _MAX_SQLITE_INT:
+        return None
+    return value
 
 
 def _kit_route(path: str) -> tuple[int, str] | None:
     """('/api/jobs/12/kit' → (12, 'kit')); None se não for rota de pacote."""
     match = _KIT_ROUTE_RE.match(path)
-    return (int(match.group(1)), match.group(2)) if match else None
+    if not match:
+        return None
+    job_id = _parse_job_id(match.group(1))
+    return (job_id, match.group(2)) if job_id is not None else None
 
 
 def _ats_route(path: str) -> int | None:
     """('/api/jobs/12/ats' → 12); None se não for rota de avaliação ATS."""
     match = _ATS_ROUTE_RE.match(path)
-    return int(match.group(1)) if match else None
+    return _parse_job_id(match.group(1)) if match else None
 
 
 def _write_private_bytes(target: Path, data: bytes) -> None:
@@ -1250,11 +1266,11 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path.startswith("/api/jobs/"):
-                job_id_str = path.removeprefix("/api/jobs/").strip("/")
-                if not job_id_str.isdigit():
+                job_id = _parse_job_id(path.removeprefix("/api/jobs/").strip("/"))
+                if job_id is None:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "ID de vaga inválido"})
                     return
-                job = ctx.db.get_job(int(job_id_str))
+                job = ctx.db.get_job(job_id)
                 if not job:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
                     return
@@ -1618,10 +1634,10 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
 
             if path.startswith("/api/jobs/") and path.endswith("/analyze"):
                 inner = path.removeprefix("/api/jobs/").removesuffix("/analyze").strip("/")
-                if not inner.isdigit():
+                job_id = _parse_job_id(inner)
+                if job_id is None:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "ID de vaga inválido"})
                     return
-                job_id = int(inner)
                 settings = load_settings(ctx.env_path)
                 profile = load_profile(ctx.profile_path)
                 pipeline = JobSearchPipeline(
@@ -1733,8 +1749,8 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Rota não encontrada"})
                 return
 
-            job_id_str = path.removeprefix("/api/jobs/").strip("/")
-            if not job_id_str.isdigit():
+            job_id = _parse_job_id(path.removeprefix("/api/jobs/").strip("/"))
+            if job_id is None:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "ID de vaga inválido"})
                 return
 
@@ -1754,7 +1770,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
             notes = body.get("notes") if "notes" in body else None
             try:
                 updated = ctx.db.update_job_user_fields(
-                    int(job_id_str), status=status, notes=notes
+                    job_id, status=status, notes=notes
                 )
             except ValueError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -1899,12 +1915,12 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Rota não encontrada"})
                 return
 
-            job_id_str = path.removeprefix("/api/jobs/").strip("/")
-            if not job_id_str.isdigit():
+            job_id = _parse_job_id(path.removeprefix("/api/jobs/").strip("/"))
+            if job_id is None:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "ID de vaga inválido"})
                 return
 
-            deleted = ctx.db.delete_job(int(job_id_str))
+            deleted = ctx.db.delete_job(job_id)
             if not deleted:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
                 return
