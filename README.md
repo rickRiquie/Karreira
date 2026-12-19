@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Agente local-first que busca, filtra e avalia vagas de tecnologia no Brasil</strong><br />
+  <strong>Agente local-first que busca, filtra e avalia vagas de tecnologia no Brasil e remotas no exterior</strong><br />
   do estágio à liderança, com análise opcional por IA (Gemini, Claude ou Codex) e um painel web que roda no seu computador.
 </p>
 
