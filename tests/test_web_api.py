@@ -964,6 +964,25 @@ class TestRedFlagsAPI(unittest.TestCase):
         evidence = detail["red_flags"]["items"][1]["evidence"]
         self.assertEqual(evidence["text"][evidence["match_start"] : evidence["match_end"]], "CPF")
 
+    def test_jobs_carry_tags_covered_by_profile(self) -> None:
+        job_id, _ = self.db.upsert_job({
+            "source": "manual", "title": "Dev Node", "company": "Delta", "url": "https://x.io/node",
+            "description": "Node.js com MySQL.", "tags": ["Node.js", "MySQL / SQL", "Django"],
+        })
+        listed = {j["id"]: j for j in self._jobs()["jobs"]}[job_id]
+        self.assertEqual(listed["profile_tags"], ["Node.js", "MySQL / SQL"])
+        code, raw, _ = self._request("GET", f"/api/jobs/{job_id}")
+        self.assertEqual(code, 200, raw)
+        self.assertEqual(json.loads(raw)["job"]["profile_tags"], ["Node.js", "MySQL / SQL"])
+
+        for broken in ("{", None):  # perfil ilegível e perfil ausente: a lista continua abrindo
+            if broken is None:
+                self.ctx.profile_path.unlink()
+            else:
+                self.ctx.profile_path.write_text(broken, encoding="utf-8")
+            listed = {j["id"]: j for j in self._jobs()["jobs"]}[job_id]
+            self.assertEqual(listed["profile_tags"], [])
+
     def test_hide_flags_strong(self) -> None:
         body = self._jobs("?hide_flags=strong")
         ids = {j["id"] for j in body["jobs"]}

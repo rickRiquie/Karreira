@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from job_agent.config import AppSettings, load_profile
 from job_agent.gemini_client import GeminiClient, _extract_response_text, build_rubric
-from job_agent.scorer import heuristic_analyze
+from job_agent.scorer import heuristic_analyze, owned_tag_keys
 from job_agent.tracks import get_tracks, load_track_file
 
 # Perfil fictício: os testes não dependem do data/profile.json (dados pessoais, fora do Git)
@@ -37,6 +37,14 @@ class TestScorerAndGemini(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.profile = load_profile(PROFILE_PATH)
+
+    def test_owned_tag_keys_follow_the_score_rule(self) -> None:
+        owned = owned_tag_keys({"core_skills": ["MySQL", "Git", "AWS", "JavaScript", "Elixir"]})
+        for tag in ("mysql / sql", "sql", "git / github", "nuvem (aws / azure / gcp)", "elixir"):
+            self.assertIn(tag, owned)
+        for tag in ("java", "mongodb / nosql", "redis / cache"):  # JavaScript não vira Java
+            self.assertNotIn(tag, owned)
+        self.assertEqual(owned_tag_keys({}), frozenset())
 
     def test_heuristic_scores_strong_match_above_80(self) -> None:
         strong_job = {

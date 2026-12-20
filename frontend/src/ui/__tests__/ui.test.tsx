@@ -194,6 +194,23 @@ describe("detalhe da vaga", () => {
     expect(p.onChangeStatus).toHaveBeenCalledWith(7, "aplicada");
   });
 
+  it("destaca os requisitos que o back-end marcou como cobertos, mesmo com nome diferente no perfil", () => {
+    renderDetail({
+      job: { ...job, tags: ["MySQL / SQL", "Django"], profile_tags: ["MySQL / SQL"] },
+      candidateSkills: ["MySQL"],
+    });
+    const icon = (tag: string) => screen.getByText(tag).parentElement!.querySelector("svg")!;
+    expect(icon("MySQL / SQL")).toHaveClass("lucide-check");
+    expect(icon("Django")).toHaveClass("lucide-plus");
+  });
+
+  it("reserva largura para o título, deixando os botões descerem de linha", () => {
+    renderDetail();
+    const [titleBlock, actions] = Array.from(document.querySelector("[data-job-header]")!.children);
+    expect(titleBlock).toHaveClass("basis-80");
+    expect(actions).not.toHaveClass("shrink-0");
+  });
+
   it("exibe abas ARIA completas, navega com setas ←/→ e destaca skill do perfil", () => {
     renderDetail();
     expect(screen.getByText("Python")).toBeInTheDocument();

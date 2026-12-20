@@ -937,6 +937,7 @@ export function useKarreira() {
     try {
       const res = await api.saveProfile(nextProfile);
       setProfile(res.profile);
+      void loadJobsRef.current().catch(() => undefined); // requisitos cobertos mudam com o perfil
       pushToast("Perfil salvo com sucesso.", "success");
     } catch (err) {
       pushToast(err instanceof Error ? err.message : String(err), "error");
@@ -947,6 +948,7 @@ export function useKarreira() {
     try {
       const res = await api.saveProfile(nextProfile);
       setProfile(res.profile);
+      void loadJobsRef.current().catch(() => undefined);
       pushToast("Perfil salvo. Iniciando busca...", "success");
       await handleStartSearch();
     } catch (err) {

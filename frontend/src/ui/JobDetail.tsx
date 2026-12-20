@@ -76,7 +76,9 @@ interface JobDetailProps {
   inDrawer?: boolean;
 }
 
-function matchesCandidateSkill(tag: string, candidateSkills: string[]): boolean {
+/** O back-end diz quais tags o perfil cobre; sem esse dado (versão antiga), compara o texto exato. */
+function isTagInProfile(job: Job, tag: string, candidateSkills: string[]): boolean {
+  if (job.profile_tags) return job.profile_tags.includes(tag);
   const cleanTag = tag.trim().toLowerCase();
   if (!cleanTag) return false;
   return candidateSkills.some((s) => s.trim().toLowerCase() === cleanTag);
@@ -315,8 +317,9 @@ export function JobDetail({
   return (
     <section aria-label="Detalhe da vaga" className="space-y-5">
       {/* Cabeçalho de decisão */}
-      <div className="flex flex-wrap items-start justify-between gap-3.5">
-        <div className="flex items-start gap-3.5 min-w-0 flex-1">
+      <div data-job-header className="flex flex-wrap items-start justify-between gap-3.5">
+        {/* Base de 20rem: sem espaço para o título, os botões descem em vez de espremê-lo */}
+        <div className="flex items-start gap-3.5 min-w-0 grow-[999] basis-80">
           <span
             aria-hidden="true"
             className="w-11 h-11 rounded-xl border border-[var(--k-border-subtle)] flex items-center justify-center font-bold text-xs shrink-0"
@@ -362,7 +365,7 @@ export function JobDetail({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
+        <div className="flex flex-wrap items-center gap-2 grow max-w-full">
           {canQuickSave && (
             <button
               type="button"
@@ -412,7 +415,7 @@ export function JobDetail({
             onClick={onClose}
             className={`k-press ${
               inDrawer ? "inline-flex" : "inline-flex lg:hidden"
-            } min-w-11 min-h-11 sm:min-w-10 sm:min-h-10 rounded-full items-center justify-center cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)]`}
+            } ml-auto min-w-11 min-h-11 sm:min-w-10 sm:min-h-10 rounded-full items-center justify-center cursor-pointer bg-[var(--k-surface-2)] border border-[var(--k-border-control)] text-[var(--k-ink-2)] hover:text-[var(--k-ink)]`}
           >
             <X size={16} strokeWidth={1.9} aria-hidden="true" />
           </button>
@@ -439,7 +442,7 @@ export function JobDetail({
           </div>
           <div className="flex flex-wrap gap-1.5">
             {job.tags.map((tag) => {
-              const hit = matchesCandidateSkill(tag, candidateSkills);
+              const hit = isTagInProfile(job, tag, candidateSkills);
               return (
                 <span
                   key={tag}

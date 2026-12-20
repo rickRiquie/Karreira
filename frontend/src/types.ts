@@ -62,6 +62,8 @@ export interface Job {
   salary_info?: SalaryInfo | null;
   description: string;
   tags: string[];
+  /** Subconjunto de `tags` que o perfil cobre, calculado pelo back-end com a mesma regra da nota. */
+  profile_tags?: string[];
   match_score: number;
   analysis_source: string;
   /** "Heurística" | "Gemini" | "Claude" | "Codex"… calculado pelo back-end na leitura. */

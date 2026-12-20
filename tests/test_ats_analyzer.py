@@ -123,6 +123,18 @@ class TestAtsAnalyzer(unittest.TestCase):
         self.assertEqual(by_id["experience_bullets"]["status"], "warn")
         self.assertEqual(by_id["length_budget"]["status"], "warn")
 
+    def test_same_label_accepts_any_track_rule(self) -> None:
+        self.profile["core_skills"] = ["MySQL"]
+        self.profile["summary"] = "Modelagem de dados em MySQL."
+        self.job["description"] = "Experiência com bancos SQL e Terraform."
+        cv = build_base_cv(self.profile)
+
+        keywords = analyze_ats(self.job, cv, self.profile)["keywords"]
+        self.assertIn("SQL", [k["label"] for k in keywords["present"]])
+        gaps = [k["label"] for k in keywords["profile_gaps"]]
+        self.assertNotIn("SQL", gaps)
+        self.assertIn("Terraform / IaC", gaps)
+
     def test_metadata_never_includes_profile_gaps_or_missing_cv_terms(self) -> None:
         cv = build_base_cv(self.profile)
         cv["skills"] = [s for s in cv["skills"] if s.lower() != "docker"]

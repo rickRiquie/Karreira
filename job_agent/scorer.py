@@ -9,7 +9,7 @@ from typing import Any
 from job_agent.filters import extract_min_years_experience, is_english_text, match_tracks, normalize_text
 from job_agent.models import LEVELS, JobAnalysis
 from job_agent.profile_prefs import ResolvedPreferences, resolve_preferences
-from job_agent.tracks import Track, resolve_tracks
+from job_agent.tracks import Track, get_tracks, resolve_tracks
 
 DEFAULT_PROFILE_SKILL_WEIGHT = 5
 ENGLISH_GAP_PENALTY = 10
@@ -40,6 +40,17 @@ def _profile_skills(profile: dict[str, Any]) -> list[tuple[str, str]]:
         if norm:
             skills.append((label, norm))
     return skills
+
+
+def owned_tag_keys(profile: dict[str, Any]) -> frozenset[str]:
+    """Tags (normalizadas) que o perfil cobre, pela mesma regra da nota: "MySQL" cobre "MySQL / SQL"."""
+    norms = [norm for _label, norm in _profile_skills(profile)]
+    owned = set(norms)
+    for track in get_tracks().values():
+        for skill in track.skills:
+            if any(skill.pattern.search(norm) for norm in norms):
+                owned.add(normalize_text(skill.label))
+    return frozenset(owned)
 
 
 def _has_good_english(profile: dict[str, Any]) -> bool:

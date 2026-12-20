@@ -76,6 +76,7 @@ from job_agent.docx_writer import (
     safe_slug,
 )
 from job_agent.exporter import export_csv, export_markdown
+from job_agent.filters import normalize_text
 from job_agent.gemini_client import GeminiAPIError, GeminiClient
 from job_agent.models import VALID_SOURCES, VALID_STATUSES
 from job_agent.pdf_writer import PDF_MIME, build_cv_pdf
@@ -84,6 +85,7 @@ from job_agent.profile_prefs import apply_preference_defaults
 from job_agent.resume_import import ResumeImportError, import_resume
 from job_agent.red_flags import build_repost_index, clear_red_flags_cache, detect_red_flags
 from job_agent.salary_estimator import build_radar_index, estimate_salary
+from job_agent.scorer import owned_tag_keys
 from job_agent.sources import SOURCE_REGISTRY
 from job_agent.sources.base import JobSource
 from job_agent.tracks import get_tracks
@@ -284,9 +286,9 @@ def _generate_kit(ctx: Any, job: dict[str, Any], mode: str) -> tuple[HTTPStatus,
     return HTTPStatus.OK, payload
 
 
-def _enrich_job(db: JobDatabase, job: dict[str, Any]) -> dict[str, Any]:
-    """Anexa `salary_info` e `red_flags` a uma única vaga (radar e histórico locais)."""
-    return _enrich_jobs(db, [job])[0]
+def _enrich_job(ctx: WebAppContext, job: dict[str, Any]) -> dict[str, Any]:
+    """Anexa os campos calculados na leitura a uma única vaga (radar, histórico e perfil locais)."""
+    return _enrich_jobs(ctx, [job])[0]
 
 
 _AI_ERROR_HTTP: dict[str, HTTPStatus] = {
@@ -326,18 +328,31 @@ def _ai_health(settings: Any, store: Any) -> dict[str, Any]:
     }
 
 
-def _enrich_jobs(db: JobDatabase, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Anexa `salary_info` e `red_flags` (Fase A, determinístico) carregando radar e histórico 1 vez."""
+def _enrich_jobs(ctx: WebAppContext, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Anexa `salary_info`, `red_flags` e `profile_tags`, carregando radar, histórico e perfil 1 vez."""
     if not jobs:
         return jobs
-    radar = build_radar_index(db.list_salary_samples())
-    repost_index = build_repost_index(db.list_job_identities())
+    radar = build_radar_index(ctx.db.list_salary_samples())
+    repost_index = build_repost_index(ctx.db.list_job_identities())
+    try:
+        owned_tags = owned_tag_keys(load_profile(ctx.profile_path))
+    except (OSError, ValueError):  # perfil ausente ou ilegível não pode derrubar a lista de vagas
+        owned_tags = frozenset()
     today = date.today()
     enriched: list[dict[str, Any]] = []
     for job in jobs:
         salary_info = estimate_salary(job, radar=radar)
         red_flags = detect_red_flags(job, salary_info=salary_info, repost_index=repost_index, today=today)
-        enriched.append({**job, "salary_info": salary_info, "red_flags": red_flags, "ai_red_flags": []})
+        profile_tags = [tag for tag in job.get("tags") or [] if normalize_text(str(tag)) in owned_tags]
+        enriched.append(
+            {
+                **job,
+                "salary_info": salary_info,
+                "red_flags": red_flags,
+                "ai_red_flags": [],
+                "profile_tags": profile_tags,
+            }
+        )
     return enriched
 
 
@@ -1222,7 +1237,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 except ValueError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
-                enriched = _enrich_jobs(ctx.db, jobs)
+                enriched = _enrich_jobs(ctx, jobs)
                 # Filtro roda depois do LIMIT do SQL: a lista pode vir com menos que `limit` itens
                 # (limitação aceita na Fase A; o padrão é 200 e os sinais não ficam no banco).
                 hidden = 0
@@ -1274,7 +1289,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 if not job:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vaga não encontrada"})
                     return
-                self._send_json(HTTPStatus.OK, {"job": _enrich_job(ctx.db, job)})
+                self._send_json(HTTPStatus.OK, {"job": _enrich_job(ctx, job)})
                 return
 
             if path == "/api/search/status":
@@ -1532,7 +1547,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     return
                 self._send_json(
                     HTTPStatus.OK,
-                    {"job": _enrich_job(ctx.db, updated_job), "stats": ctx.db.get_stats()},
+                    {"job": _enrich_job(ctx, updated_job), "stats": ctx.db.get_stats()},
                 )
                 return
 
@@ -1580,7 +1595,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 self._send_json(
                     HTTPStatus.CREATED,
                     {
-                        "job": _enrich_job(ctx.db, res["job"]),
+                        "job": _enrich_job(ctx, res["job"]),
                         "ai_error": res["ai_error"],
                         "stats": ctx.db.get_stats(),
                     },
@@ -1657,7 +1672,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                     return
                 self._send_json(
                     HTTPStatus.OK,
-                    {"job": _enrich_job(ctx.db, job), "stats": ctx.db.get_stats()},
+                    {"job": _enrich_job(ctx, job), "stats": ctx.db.get_stats()},
                 )
                 return
 
@@ -1781,7 +1796,7 @@ def create_handler(ctx: WebAppContext) -> type[BaseHTTPRequestHandler]:
                 return
             self._send_json(
                 HTTPStatus.OK,
-                {"job": _enrich_job(ctx.db, updated), "stats": ctx.db.get_stats()},
+                {"job": _enrich_job(ctx, updated), "stats": ctx.db.get_stats()},
             )
 
         def _handle_put(self) -> None:

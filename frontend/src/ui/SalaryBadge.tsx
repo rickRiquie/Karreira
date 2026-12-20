@@ -152,7 +152,7 @@ export function SalaryBadge({
     >
       <span
         title={tooltip}
-        className={`inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-full text-xs leading-snug ${chipStyle}`}
+        className={`inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-2xl text-xs leading-snug ${chipStyle}`}
       >
         {data.isEstimate &&
           (isGeminiEstimate ? (

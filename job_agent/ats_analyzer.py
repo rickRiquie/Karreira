@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Mapping
 
 from job_agent.docx_writer import (
@@ -174,6 +174,7 @@ def _extract_job_keywords(job: Mapping[str, Any], profile: Mapping[str, Any]) ->
     profile_tracks = set(resolve_preferences(profile.get("preferences")).tracks)
 
     by_key: dict[str, _ExtractedKeyword] = {}
+    patterns_by_key: dict[str, list[str]] = {}
     all_tracks = get_tracks()
     for track_id in sorted(all_tracks):
         track = all_tracks[track_id]
@@ -181,6 +182,9 @@ def _extract_job_keywords(job: Mapping[str, Any], profile: Mapping[str, Any]) ->
         for skill in track.skills:
             if "(" in skill.label:
                 continue
+            known_patterns = patterns_by_key.setdefault(normalize_text(skill.label), [])
+            if skill.pattern.pattern not in known_patterns:
+                known_patterns.append(skill.pattern.pattern)
             matches = skill.pattern.findall(job_norm)
             if not matches:
                 continue
@@ -206,6 +210,13 @@ def _extract_job_keywords(job: Mapping[str, Any], profile: Mapping[str, Any]) ->
                 prev.job_occurrences,
             ):
                 by_key[norm_key] = cand
+
+    # O mesmo rótulo pode ter regras diferentes por trilha: "SQL" aceita "MySQL" em algumas e não em outras.
+    # Vale qualquer uma delas, como no destaque de requisitos da vaga.
+    for norm_key, kw in by_key.items():
+        if len(patterns_by_key[norm_key]) > 1:
+            merged = "|".join(f"(?:{pattern})" for pattern in patterns_by_key[norm_key])
+            by_key[norm_key] = replace(kw, pattern=re.compile(merged))
 
     # Remove rótulos compostos redundantes ("Node.js / TypeScript" quando "TypeScript" já foi extraído).
     simple_keys = {k.norm_key for k in by_key.values() if " / " not in k.label}
