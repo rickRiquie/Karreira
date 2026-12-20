@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/testes-542%20Python%20%2B%20270%20front--end-C8B08A?style=flat-square&labelColor=181816" alt="Testes" />
+  <img src="https://img.shields.io/badge/testes-545%20Python%20%2B%20273%20front--end-C8B08A?style=flat-square&labelColor=181816" alt="Testes" />
   <img src="https://img.shields.io/badge/IA-opcional-C8B08A?style=flat-square&labelColor=181816" alt="IA opcional" />
   <img src="https://img.shields.io/badge/licen%C3%A7a-MIT-C8B08A?style=flat-square&labelColor=181816" alt="Licença MIT" />
 </p>
@@ -123,6 +123,28 @@ As buscas são montadas a partir do seu perfil (trilhas, níveis e cidades), com
 **Painel web local**
 
 React + TypeScript + Tailwind, com temas claro e escuro, busca e filtros, detalhes da vaga, anotações, histórico de execuções e funil por status: `nova` → `salva` → `aplicada` → `entrevista` (ou `ignorada`). Exporta relatórios em **Markdown** e **CSV**.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/readme/painel-lista-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/readme/painel-lista-light.webp" />
+    <img alt="Painel do Karreira com a lista de vagas à esquerda e, à direita, a vaga aberta com nota, etapa da candidatura e requisitos" src="./docs/readme/painel-lista-light.webp" width="100%" />
+  </picture>
+  <br />
+  <sub>Lista de vagas com a nota de aderência e os requisitos que já estão no perfil.</sub>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/readme/painel-ats-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/readme/painel-ats-light.webp" />
+    <img alt="Termômetro ATS com as palavras-chave presentes no currículo, as lacunas da vaga e o checklist de estrutura" src="./docs/readme/painel-ats-light.webp" width="70%" />
+  </picture>
+  <br />
+  <sub>Termômetro ATS: o que a vaga pede, o que o currículo já mostra e o que falta de verdade.</sub>
+</p>
+
+<p align="center"><sub>Vagas, empresas e perfil dos prints são fictícios.</sub></p>
 
 ---
 
@@ -276,8 +298,8 @@ Para buscar vagas todo dia útil às 8h30, adicione ao `crontab -e`:
 ### Desenvolvimento
 
 ```bash
-python3 -m unittest discover -s tests -v       # 542 testes do back-end
-cd frontend && npm install && npm test          # 270 testes do front-end (Vitest)
+python3 -m unittest discover -s tests -v       # 545 testes do back-end
+cd frontend && npm install && npm test          # 273 testes do front-end (Vitest)
 npm run dev                                     # front em modo dev (com python3 run.py web rodando)
 npm run build                                   # gera o build em job_agent/web/static/
 ```
