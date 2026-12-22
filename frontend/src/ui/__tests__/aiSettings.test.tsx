@@ -9,6 +9,7 @@ import { SearchScreen } from "../SearchScreen";
 import { SettingsScreen } from "../SettingsScreen";
 import {
   aiUnavailableReason,
+  DIRECT_SEARCH_SOURCES,
   geminiGroundingAvailable,
   ofProvider,
   searchDefaultsFromHealth,
@@ -521,6 +522,13 @@ describe("Usar IA na busca (health.ai_active)", () => {
     expect(searchDefaultsFromHealth({ gemini_configured: true }).useAi).toBe(true);
     expect(searchDefaultsFromHealth({ gemini_configured: true }).sources).toContain("gemini_search");
     expect(searchDefaultsFromHealth({ gemini_configured: false }).useAi).toBe(false);
+  });
+
+  it("deixa o LinkedIn desligado por padrão, mas disponível para ligar na busca", () => {
+    expect(DIRECT_SEARCH_SOURCES).toContain("linkedin");
+    expect(searchDefaultsFromHealth({ gemini_configured: false }).sources).not.toContain("linkedin");
+    expect(searchDefaultsFromHealth({ gemini_configured: true }).sources).not.toContain("linkedin");
+    expect(searchDefaultsFromHealth({ gemini_configured: false }).sources).toContain("gupy");
   });
 
   it("SearchScreen com Claude ativo e sem chave Gemini: switch de IA liberado, Glassdoor & Indeed bloqueado", () => {

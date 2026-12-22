@@ -68,6 +68,15 @@ export const DIRECT_SEARCH_SOURCES = [
   "99jobs",
 ] as const;
 
+/** Fontes que só entram na busca quando a pessoa liga de propósito. O LinkedIn usa a API pública de
+ *  visitante, que pode ir contra os termos de uso do site e quebra quando ele muda. */
+export const OPT_IN_SEARCH_SOURCES: readonly string[] = ["linkedin"];
+
+/** Fontes ligadas por padrão na tela de busca (todas as diretas, menos as opcionais). */
+export const DEFAULT_SEARCH_SOURCES: string[] = DIRECT_SEARCH_SOURCES.filter(
+  (src) => !OPT_IN_SEARCH_SOURCES.includes(src),
+);
+
 export const SOURCE_LABELS: Record<string, string> = {
   linkedin: "LinkedIn",
   programathor: "ProgramaThor",
@@ -241,10 +250,17 @@ export function searchDefaultsFromHealth(health: {
   const useAi = typeof health.ai_active === "boolean" ? health.ai_active : geminiKey;
   return {
     sources: geminiGroundingAvailable(health)
-      ? [...DIRECT_SEARCH_SOURCES, "gemini_search"]
-      : [...DIRECT_SEARCH_SOURCES],
+      ? [...DEFAULT_SEARCH_SOURCES, "gemini_search"]
+      : [...DEFAULT_SEARCH_SOURCES],
     useAi,
   };
+}
+
+/** Aplica as escolhas salvas da pessoa sobre as fontes padrão. Guardar só o que ela mudou deixa fontes
+ *  novas seguirem o padrão; a busca web com IA continua exigindo a chave, mesmo se foi ligada antes. */
+export function applySourceChoices(defaults: string[], choices: Record<string, boolean>): string[] {
+  const available = [...DIRECT_SEARCH_SOURCES, ...defaults.filter((src) => src === "gemini_search")];
+  return available.filter((src) => choices[src] ?? defaults.includes(src));
 }
 
 /** A fonte Glassdoor & Indeed (grounding) só roda com a chave da Gemini API e com ela como IA escolhida

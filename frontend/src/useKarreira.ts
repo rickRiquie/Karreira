@@ -4,9 +4,10 @@ import { api, ApiError } from "./api";
 import { NoteDrafts, type SaveNote } from "./noteDrafts";
 import {
   analysisProviderLabel,
+  applySourceChoices,
   chosenAiProvider,
   compareKanbanPosition,
-  DIRECT_SEARCH_SOURCES,
+  DEFAULT_SEARCH_SOURCES,
   ofProvider,
   providerShortLabel,
   searchDefaultsFromHealth,
@@ -44,6 +45,32 @@ function readViewMode(): ViewMode {
 function saveViewMode(mode: ViewMode): void {
   try {
     localStorage.setItem(VIEW_STORAGE_KEY, mode);
+  } catch {
+    // Armazenamento indisponível em navegação restrita
+  }
+}
+
+const SOURCE_CHOICES_STORAGE_KEY = "karreira_source_choices";
+
+/** Fontes que a pessoa ligou ou desligou na tela de busca, ex.: `{ linkedin: true }`. */
+function readSourceChoices(): Record<string, boolean> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(SOURCE_CHOICES_STORAGE_KEY) ?? "{}");
+    if (typeof saved !== "object" || saved === null || Array.isArray(saved)) return {};
+    return Object.fromEntries(
+      Object.entries(saved).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean")
+    );
+  } catch {
+    return {};
+  }
+}
+
+function saveSourceChoice(src: string, enabled: boolean): void {
+  try {
+    localStorage.setItem(
+      SOURCE_CHOICES_STORAGE_KEY,
+      JSON.stringify({ ...readSourceChoices(), [src]: enabled })
+    );
   } catch {
     // Armazenamento indisponível em navegação restrita
   }
@@ -159,7 +186,9 @@ export function useKarreira() {
   const [hiddenByFlags, setHiddenByFlags] = useState(0);
   const [sort, setSort] = useState("score");
 
-  const [enabledSources, setEnabledSources] = useState<string[]>([...DIRECT_SEARCH_SOURCES]);
+  const [enabledSources, setEnabledSources] = useState<string[]>(() =>
+    applySourceChoices(DEFAULT_SEARCH_SOURCES, readSourceChoices())
+  );
   const [useAiOnSearch, setUseAiOnSearch] = useState(false);
   const [searchRunning, setSearchRunning] = useState(false);
   const [searchCancelling, setSearchCancelling] = useState(false);
@@ -232,7 +261,7 @@ export function useKarreira() {
     const data = await api.health();
     setHealth(data);
     const defaults = searchDefaultsFromHealth(data);
-    setEnabledSources(defaults.sources);
+    setEnabledSources(applySourceChoices(defaults.sources, readSourceChoices()));
     setUseAiOnSearch(defaults.useAi);
   }, []);
 
@@ -1024,8 +1053,10 @@ export function useKarreira() {
   };
 
   const toggleSource = (src: string) => {
+    const enabled = !enabledSources.includes(src);
+    saveSourceChoice(src, enabled);
     setEnabledSources((prev) =>
-      prev.includes(src) ? prev.filter((item) => item !== src) : [...prev, src]
+      enabled ? [...prev.filter((item) => item !== src), src] : prev.filter((item) => item !== src)
     );
   };
 

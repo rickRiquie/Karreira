@@ -288,7 +288,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument(
         "--sources",
         default=None,
-        help="Lista de fontes separadas por vírgula (ex.: linkedin,programathor,vagas_com,gupy,github,catho,geekhunter,remotar,99jobs,gemini_search)",
+        help="Lista de fontes separadas por vírgula (ex.: programathor,vagas_com,gupy,github,catho,geekhunter,remotar,99jobs,gemini_search). O LinkedIn fica desligado por padrão; inclua linkedin para usá-lo.",
     )
     p_search.add_argument(
         "--no-ai",

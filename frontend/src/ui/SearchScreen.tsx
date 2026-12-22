@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowLeft, Check, CircleStop, Clock, Lock, RefreshCw, Search, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Job, SearchRun } from "../types";
-import { DIRECT_SEARCH_SOURCES, formatElapsed, formatRelativeDate, SOURCE_LABELS } from "../utils";
+import { DEFAULT_SEARCH_SOURCES, DIRECT_SEARCH_SOURCES, formatElapsed, formatRelativeDate, SOURCE_LABELS } from "../utils";
 import { CapyMascot } from "./CapyMascot";
 
 interface SearchScreenProps {
@@ -71,7 +71,7 @@ export function SearchScreen({
     return () => window.clearInterval(id);
   }, [running, startedAt]);
 
-  const activeSources = sources.length > 0 ? sources : [...DIRECT_SEARCH_SOURCES];
+  const activeSources = sources.length > 0 ? sources : [...DEFAULT_SEARCH_SOURCES];
   const elapsedText = formatElapsed(effectiveStart, nowMs);
 
   return (

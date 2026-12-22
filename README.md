@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/testes-545%20Python%20%2B%20273%20front--end-C8B08A?style=flat-square&labelColor=181816" alt="Testes" />
+  <img src="https://img.shields.io/badge/testes-549%20Python%20%2B%20277%20front--end-C8B08A?style=flat-square&labelColor=181816" alt="Testes" />
   <img src="https://img.shields.io/badge/IA-opcional-C8B08A?style=flat-square&labelColor=181816" alt="IA opcional" />
   <img src="https://img.shields.io/badge/licen%C3%A7a-MIT-C8B08A?style=flat-square&labelColor=181816" alt="Licença MIT" />
 </p>
@@ -86,7 +86,7 @@ O painel abre em `http://127.0.0.1:8765`. Clique em **Buscar vagas**.
 
 | Fonte | Como coleta |
 | :--- | :--- |
-| **LinkedIn** | Busca pública de vagas (sem login), com descrição completa das mais promissoras |
+| **LinkedIn** (desligado por padrão) | Busca pública de vagas (sem login), com descrição completa das mais promissoras |
 | **Gupy** | Portal público `portal.gupy.io` |
 | **ProgramaThor** | Listagem de vagas nos níveis escolhidos |
 | **Vagas.com.br** | Listagens pelos termos das suas trilhas e pela sua cidade |
@@ -94,6 +94,9 @@ O painel abre em `http://127.0.0.1:8765`. Clique em **Buscar vagas**.
 | **GitHub** | Issues abertas nos repositórios de vagas da comunidade, como [`backend-br/vagas`](https://github.com/backend-br/vagas), [`frontendbr/vagas`](https://github.com/frontendbr/vagas) e [`qa-brasil/vagas`](https://github.com/qa-brasil/vagas) |
 | **Busca web com Gemini** | Google Search Grounding (opcional, exige chave) |
 | **Cadastro manual** | Cole qualquer vaga no painel e receba a análise na hora |
+
+> [!WARNING]
+> **LinkedIn fica desligado por padrão.** A coleta usa a API pública de visitante do LinkedIn, que não é uma API oficial. Esse uso pode ir contra os termos de uso do LinkedIn, e a fonte quebra sem aviso quando o site muda. Se decidir usar mesmo assim, por sua conta, ligue o botão **LinkedIn** em **Radar → Fontes da próxima busca** (o painel lembra da escolha). Na linha de comando, rode `python3 run.py search --sources linkedin` ou inclua `"linkedin"` em `preferences.enabled_sources` no `data/profile.json`. Vagas do LinkedIn também podem entrar pelo **cadastro manual**.
 
 As buscas são montadas a partir do seu perfil (trilhas, níveis e cidades), com limite de requisições por fonte em cada execução. Uma busca em andamento pode ser cancelada a qualquer momento, sem perder o que já foi coletado.
 
@@ -241,7 +244,7 @@ Define quem você é e o que procura. Também pode ser editado na aba **Perfil**
 | `preferences.allow_remote_international` | Aceita vagas remotas de empresas do exterior (padrão: `false`) |
 | `preferences.max_required_years` | Máximo de anos de experiência exigidos (0 = sem limite) |
 | `preferences.search_queries` | Termos de busca extras, somados aos das trilhas |
-| `preferences.enabled_sources` | Fontes usadas por padrão |
+| `preferences.enabled_sources` | Fontes usadas por padrão na linha de comando (no painel, a escolha fica na tela de busca) |
 | `preferences.min_keyword_score` | Pontuação heurística mínima para salvar a vaga |
 
 </details>
@@ -298,8 +301,8 @@ Para buscar vagas todo dia útil às 8h30, adicione ao `crontab -e`:
 ### Desenvolvimento
 
 ```bash
-python3 -m unittest discover -s tests -v       # 545 testes do back-end
-cd frontend && npm install && npm test          # 273 testes do front-end (Vitest)
+python3 -m unittest discover -s tests -v       # 549 testes do back-end
+cd frontend && npm install && npm test          # 277 testes do front-end (Vitest)
 npm run dev                                     # front em modo dev (com python3 run.py web rodando)
 npm run build                                   # gera o build em job_agent/web/static/
 ```

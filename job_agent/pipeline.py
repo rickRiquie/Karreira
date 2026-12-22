@@ -36,6 +36,23 @@ def cancelled_summary_message(new_jobs: int, ai_analyzed: int) -> str:
     return f"Busca cancelada. {vagas}, {analisadas}."
 
 
+# Fontes usadas quando o perfil não define `enabled_sources` e nenhuma fonte é pedida.
+# O LinkedIn fica de fora: a coleta usa a API pública de visitante, que pode ir contra os
+# termos de uso do site e quebra quando ele muda. Para usar, ative a fonte de propósito
+# (botão na tela de busca, `--sources linkedin` na CLI ou `enabled_sources` no perfil, lido pela CLI).
+OPT_IN_SOURCES: tuple[str, ...] = ("linkedin",)
+DEFAULT_SOURCES: tuple[str, ...] = (
+    "programathor",
+    "vagas_com",
+    "gupy",
+    "github",
+    "catho",
+    "geekhunter",
+    "remotar",
+    "99jobs",
+)
+
+
 class JobSearchPipeline:
     """Coordena fontes, filtros, deduplicação SQLite e avaliação com Gemini."""
 
@@ -80,17 +97,7 @@ class JobSearchPipeline:
         cancel: threading.Event,
     ) -> dict[str, Any]:
         prefs = self.profile.get("preferences") or {}
-        default_sources = prefs.get("enabled_sources") or [
-            "linkedin",
-            "programathor",
-            "vagas_com",
-            "gupy",
-            "github",
-            "catho",
-            "geekhunter",
-            "remotar",
-            "99jobs",
-        ]
+        default_sources = prefs.get("enabled_sources") or list(DEFAULT_SOURCES)
         requested = selected_sources if selected_sources is not None else list(default_sources)
 
         provider_id = resolve_provider_id(self.settings)
@@ -118,17 +125,7 @@ class JobSearchPipeline:
             raise ValueError("Nenhuma fonte de busca válida foi informada.")
 
         if not active_sources:
-            active_sources = [
-                "linkedin",
-                "programathor",
-                "vagas_com",
-                "gupy",
-                "github",
-                "catho",
-                "geekhunter",
-                "remotar",
-                "99jobs",
-            ]
+            active_sources = list(DEFAULT_SOURCES)
 
         if (
             selected_sources is None
