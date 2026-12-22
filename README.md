@@ -20,6 +20,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/rickRiquie/Karreira/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/rickRiquie/Karreira/ci.yml?branch=main&style=flat-square&label=CI&labelColor=181816" alt="Resultado do CI" /></a>
   <img src="https://img.shields.io/badge/testes-549%20Python%20%2B%20277%20front--end-C8B08A?style=flat-square&labelColor=181816" alt="Testes" />
   <img src="https://img.shields.io/badge/IA-opcional-C8B08A?style=flat-square&labelColor=181816" alt="IA opcional" />
   <img src="https://img.shields.io/badge/licen%C3%A7a-MIT-C8B08A?style=flat-square&labelColor=181816" alt="Licença MIT" />
